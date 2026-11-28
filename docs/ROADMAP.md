@@ -6,7 +6,7 @@
 | 1A | Premium mobile experience, including local personalization and clearly labeled previews. |
 | 1B | Local PostgreSQL account schema, JWT access, rotating sessions, onboarding, profile, interests, goals, and preference APIs and mobile flows. |
 | 2 | Provider-independent AI Engine, InferHub, streaming Assistant, and AI usage and budgets. |
-| 3 | Persistent conversations, personal memory, and context retrieval. |
+| 3 | Persistent conversations, consented memory with provenance and review, personal projects, bounded context retrieval, and user-managed transcript retention. |
 | 4 | Discovery feeds, source research, and personalization. |
 | 5 | Proactive briefing delivery and notifications. |
 | 6 | External integrations and consented permissions. |

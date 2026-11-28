@@ -1,6 +1,6 @@
 # JARVIS database
 
-PostgreSQL stores account data and durable product state. Phase 1B targets the local Docker Compose service at `127.0.0.1:55432/jarvis_dev`. Planned tables below describe the target design. The Phase 1B migration creates the account tables. The Phase 2 migration adds four AI tables through the same JARVIS Knex metadata.
+PostgreSQL stores account data and durable product state. Phase 1B targets the local Docker Compose service at `127.0.0.1:55432/jarvis_dev`. Planned tables below describe the target design. The Phase 1B migration creates the account tables. Phases 2 and 3 add AI accounting and Assistant data through the same JARVIS Knex metadata.
 
 ## Implemented schema
 
@@ -35,7 +35,7 @@ All six tables have non-null `created_at` and `updated_at` as `timestamptz`, def
 | `jarvis_budgets` | Scope key and period form the PK. Nullable user FK, cap in USD micros, and update time. Scope is an account UUID or the app. Period is daily or monthly. | Operator-controlled application caps and optional personal overrides. Users can read only their effective personal limits. |
 | `jarvis_token_usage` | UUID PK, request UUID, nullable user FK, provider FK, composite provider/model FK, purpose, simulation flag, input/output/cached counts, reserved and charged micros, cost kind, status, error code, lease expiry, creation and completion timestamps. Unique user/request ID with indexes for user and date, simulation and date, active leases, and provider/model. | Private per-user accounting. Account removal clears the FK while retaining the app’s financial record. Content is excluded. |
 
-The AI migration is `202611280002_phase_2_ai_engine.cjs`. Its rollback removes these four tables and their data. The existing `jarvis_knex_migrations` and lock table remain shared by both JARVIS migrations. [AI accounting and reservation rules](AI_ENGINE.md) describe the UTC windows and unreported usage holds.
+The AI migration is `202611280002_phase_2_ai_engine.cjs`. Phase 3 references its model table and must be rolled back first. Every JARVIS migration uses `jarvis_knex_migrations` and its lock table. [AI accounting and reservation rules](AI_ENGINE.md) describe the UTC windows and unreported usage holds.
 
 ## Ownership, retention, and access
 
@@ -47,19 +47,38 @@ The AI migration is `202611280002_phase_2_ai_engine.cjs`. Its rollback removes t
 
 ## Migration and backup strategy
 
-`202611280001_phase_1b_accounts.cjs` runs transactionally. `jarvis_knex_migrations` and `jarvis_knex_migrations_lock` record and serialize JARVIS migrations. Shared production deployment should use a direct, verified TLS PostgreSQL connection for migrations and explicitly target the JARVIS schema. Review privileges, lock waits, forward compatibility, and backup restore before applying. Recorded migrations are immutable. Make subsequent changes additive and use forward fixes in production. The local rollback removes the six Phase 1B tables and their data.
+`202611280001_phase_1b_accounts.cjs` runs transactionally. `jarvis_knex_migrations` and `jarvis_knex_migrations_lock` record and serialize JARVIS migrations. Shared production deployment should use a direct, verified TLS PostgreSQL connection for migrations and explicitly target the JARVIS schema. Review privileges, lock waits, forward compatibility, and backup restore before applying. Recorded migrations are immutable. Make subsequent changes additive and use forward fixes in production. A local rollback removes the tables and data created by the selected migration batch.
 
 Take encrypted, schema-scoped logical backups with JARVIS-specific credentials. Record migration version and backup time. Restore into an isolated database, verify counts, foreign keys, login mechanics, and ownership permissions, then transfer only the JARVIS schema after reviewing deltas. Avoid restoring a shared infrastructure snapshot over the live Lapse database. Rotate the JWT signing key and revoke restored session rows after recovery. Keep backup access restricted and retention bounded by the agreed data policy. For local development, the Compose named volume persists between runs. Rebuild disposable test data using migrations.
 
-## Planned relationships
+## Phase 3 Assistant tables
+
+Migration `202611280003_phase_3_assistant.cjs` adds five private tables. Each has a UUID primary key, an owner FK, and UTC creation time. Composite FKs enforce same-owner links. Evidence additionally requires a user-role message.
 
 ```mermaid
 erDiagram
   JARVIS_USERS ||--o{ JARVIS_CONVERSATIONS : owns
   JARVIS_CONVERSATIONS ||--o{ JARVIS_MESSAGES : contains
+  JARVIS_MESSAGES ||--o{ JARVIS_MEMORY_PROVENANCE : supports
+  JARVIS_MEMORIES ||--o{ JARVIS_MEMORY_PROVENANCE : records
   JARVIS_USERS ||--o{ JARVIS_MEMORIES : owns
-  JARVIS_MEMORIES ||--o{ JARVIS_MEMORY_PROVENANCE : evidences
   JARVIS_USERS ||--o{ JARVIS_PROJECTS : owns
+```
+
+| Table | Main fields and constraints |
+| --- | --- |
+| `jarvis_conversations` | Title, text or voice channel, archive time, last activity, and update time. Indexed by owner and last activity. |
+| `jarvis_messages` | Conversation FK, sequence, role, text body, parent user message, request UUID, generation status, provider/model FK, error code, lease and completion times. Sequence is unique in a conversation. The request ID is unique per user. A partial index allows one generation per conversation. Durable extraction fields store state, request ID, attempts, and lease or retry time. A suppression flag excludes associated historical turns from retrieval. |
+| `jarvis_memories` | Lineage UUID, kind, canonical and exact-content hashes, text, status, origin, proposed action, revision, confirmation, expiry, and update time. An active canonical key is unique within an owner and kind. Revision is unique within an owned lineage. An active-text PostgreSQL GIN index supports lexical retrieval. |
+| `jarvis_memory_provenance` | Unique memory and user-message pair. Both references cascade on removal, leaving independently confirmed notes intact. |
+| `jarvis_projects` | Title, summary, active/paused/completed/archived status, optional target date, and update time. Indexed by owner and status. |
+
+Retention is based on last conversation activity, with a 30, 90, or 365 day setting and a default of 90. Expired conversations are hidden from the app and retrieval. An authenticated, explicit deletion permanently removes expired transcripts. There is no automatic destructive maintenance. The account is capped at 500 conversations, roughly 2,000 message rows per conversation, 5,000 memory and suppression rows, and 200 projects. Memory deletion removes content and evidence, including history, and preserves owner-scoped hashes to suppress revival. See [Memory Engine](MEMORY_ENGINE.md) and [Context Engine](CONTEXT_ENGINE.md).
+
+## Planned relationships
+
+```mermaid
+erDiagram
   JARVIS_SOURCES ||--o{ JARVIS_ARTICLES : publishes
   JARVIS_SOURCES ||--o{ JARVIS_POLLING_LOGS : polls
   JARVIS_USERS ||--o{ JARVIS_FEED : receives
@@ -83,11 +102,6 @@ Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed
 
 | Planned table | Columns and key/index plan | Ownership and retention |
 | --- | --- | --- |
-| `jarvis_conversations` | user FK, title, channel, archive time, last activity, optional project FK. Index user and last activity. | Private. Delete conversation and messages together. |
-| `jarvis_messages` | user/conversation FK, client ID, sequence, role, body, nullable model FK, status, channel. Unique conversation and sequence or client ID. | Private transcript. Voice shares this table after consent. Raw audio has no default storage. |
-| `jarvis_memories` | user FK, kind, canonical key, text, status, revision, corrected/superseded links, optional sensitivity scope, last confirmed and expiry. Unique active user/kind/key. Index user/status/update. | Private user-controlled facts. Propose facts selectively and require provenance. Corrections version prior claims, consolidation links duplicates, archive excludes from retrieval, deletion purges text, embeddings, and references. |
-| `jarvis_memory_provenance` | user/memory FK, nullable message/source reference, extraction job reference, evidence type, date, consent. Index user/memory. | Cascades with memory. A deleted message removes evidence or nulls the pointer, according to the consent and deletion policy. |
-| `jarvis_projects` | user FK, title, summary, status, dates. Index user/status. | Private and user-deletable. |
 | `jarvis_sources` | normalized endpoint, connector type, display name, topics, interval, next/last poll, failure count, ETag, Last-Modified, lease owner/expiry/token, status. Unique normalized endpoint/type, partial due-time index, topic GIN. | Shared public catalog. Keep public URLs and sanitized metadata. Disable sources before removing them. |
 | `jarvis_articles` | source FK, remote ID, canonical URL, content fingerprint, sanitized title/body/excerpt, author, published/fetched times, topics, language. Partial unique source/remote ID and canonical URL/fingerprint dedup keys, topic GIN and published index. | Shared metadata and permitted content. Respect removal and rights requests, retaining minimal tombstones when required. |
 | `jarvis_polling_logs` | source FK, attempt ID, outcome, timestamps, response status, total items, sanitized failure code. Index source and start time. | Operational only. Keep short retention and redact URLs containing secrets. |

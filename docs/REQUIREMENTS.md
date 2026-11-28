@@ -28,3 +28,12 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Show approved models, personal usage, reported cost source, and remaining budget. Label simulated usage when using the mock.
 - Keep profile details private unless explicitly typed into chat. Honor the personalization setting when including prior turns.
 - Verify the full path locally with a deterministic mock and provider transport fixtures. Persistent conversations and memory, live Radar, briefing delivery, plugins, and voice remain future phases.
+
+
+## Phase 3
+
+- Resume account-owned conversations after restart. Search by title, rename, archive, or delete, and retry the latest unfinished generation explicitly.
+- Use relevant owned history, profile fields, active interests, goals, projects, and confirmed memories within the configured context budget. Personalization off sends the current message alone.
+- Keep automatic extraction and automatic confirmation off by default. With consent, review eligible user-authored evidence through the existing AI Engine. Save confirmed notes and manage corrections, provenance, archives, and deletion in Personal.
+- Independently manage projects and transcript retention. Exclude deleted and superseded facts from memory retrieval and linked context. Keep destructive transcript cleanup user-initiated.
+- Use local PostgreSQL and mock inference for verification. Live discovery, notification delivery, plugins, and voice remain separate phases.

@@ -16,9 +16,9 @@ const settings = [
   { id: 'voice', title: 'Voice preferences', description: 'Transcript and feedback', icon: AudioLines },
   { id: 'notifications', title: 'Notifications', description: 'Briefings and reminders', icon: Bell },
   { id: 'discovery', title: 'Discovery', description: 'Exploration preferences', icon: Radar },
-  { id: 'privacy', title: 'Privacy and security', description: 'What stays on this device', icon: LockKeyhole },
+  { id: 'privacy', title: 'Privacy and security', description: 'Personal context, memory, and chat retention', icon: LockKeyhole },
   { id: 'backup', title: 'Knowledge backup', description: 'Review what a backup would include', icon: CloudDownload },
-  { id: 'about', title: 'About', description: 'JARVIS Phase 2', icon: Info },
+  { id: 'about', title: 'About', description: 'JARVIS Phase 3', icon: Info },
 ] as const satisfies readonly { id: string; title: string; description: string; icon: LucideIcon }[];
 
 export function Settings() {
@@ -37,7 +37,7 @@ export function Settings() {
 export function Preference() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { prefs, account, savePreferences, saveProfile, logout, conversations } = useJarvis();
+  const { prefs, account, savePreferences, saveProfile, logout } = useJarvis();
   const action = useAction();
   const preferences = account?.preferences;
   const [confirmAll, setConfirmAll] = useState(false);
@@ -96,22 +96,35 @@ export function Preference() {
         <Row title="Profile and preferences" subtitle="Saved to your JARVIS account." icon={LockKeyhole} />
         <Option label="Allow personalization" selected={preferences?.privacy.personalization ?? true}
           onPress={() => action.run(() => savePreferences({ privacy: { personalization: !preferences?.privacy.personalization } }))} />
-        <Row title="Temporary conversations" subtitle={`${conversations.length} in this session. You can clear them in Conversation history.`}
-          icon={LockKeyhole} onPress={() => router.push('/history')} />
-        <Notice text="Assistant messages are processed by its external provider in live mode. Chat history stays in this app session. Voice Mode is a preview." />
+        <Copy tone="muted">With personalization off, Assistant sends only your current message and automatic extraction pauses.</Copy>
+        <Option label="Suggest memories from chat" selected={preferences?.privacy.automaticMemory ?? false}
+          onPress={() => action.run(() => savePreferences({ privacy: { automaticMemory: !preferences?.privacy.automaticMemory } }))} />
+        <Copy tone="muted">Enable this to let the AI provider review eligible statements. Turning it off keeps your existing memories.</Copy>
+        {!!preferences?.privacy.automaticMemory && <Option label="Auto-confirm clear preferences" selected={preferences.privacy.memoryAutoConfirm}
+          onPress={() => action.run(() => savePreferences({ privacy: { memoryAutoConfirm: !preferences.privacy.memoryAutoConfirm } }))} />}
+        <Row title="Manage memories" subtitle="Review, correct, or delete what JARVIS remembers." icon={LockKeyhole}
+          onPress={() => router.push({ pathname: '/personal', params: { section: 'Memory' } })} />
+        <SectionHeading title="Conversation retention" />
+        <Copy tone="muted">Older conversations are hidden. Open History to delete them permanently.</Copy>
+        {([30, 90, 365] as const).map(days => <Option key={days} label={`${days} days`}
+          selected={(preferences?.privacy.conversationRetentionDays ?? 90) === days}
+          onPress={() => action.run(() => savePreferences({ privacy: { conversationRetentionDays: days } }))} />)}
+        <Row title="Conversation history" subtitle="Open, archive, or permanently delete transcripts." onPress={() => router.push('/history')} />
+        <Notice text="In live mode, the configured provider processes messages and relevant personal context. Deleted records can remain in restricted backups until those backups expire." />
+
       </>}
       {page.id === 'backup' && <>
         <Notice icon={CloudDownload} text="This preview shows what would be included. It doesn’t create or transfer any files." />
         <Button label={backup ? 'Hide backup contents' : 'Preview backup contents'} kind="outline" onPress={() => setBackup(value => !value)} />
         {backup && <>
           <Row title="Profile and preferences" subtitle="Name, interests, goals, appearance, and language." />
-          <Row title={`${prefs.memories.length} notes · ${prefs.projects.length} projects`} subtitle="Personal items stored on this device." />
+          <Row title="Personal memory and projects" subtitle="Items saved to your JARVIS account." />
           <Row title={`${prefs.saved.length} saved articles`} subtitle="Bookmarks from this preview." />
         </>}
       </>}
       {page.id === 'about' && <>
         <Tag>Version 0.1.0</Tag>
-        <Copy>JARVIS is an independent personal intelligence companion. Phase 2 adds Assistant chat and AI usage.</Copy>
+        <Copy>JARVIS is an independent personal intelligence companion. Phase 3 adds saved conversations, personal memory, and projects.</Copy>
       </>}
     </View>
   </Screen>;

@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { AccessGuard } from './auth';
 import { DB } from './config';
 import { ApiError, type AuthenticatedRequest, validate } from './http';
-import { goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, uuid } from './schemas';
+import { calendarDate, goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, uuid } from './schemas';
 
 type ProfilePatch = z.output<typeof profilePatch>;
 type InterestPatch = z.output<typeof interestPatch>;
@@ -63,11 +63,6 @@ function publicInterest(row: InterestRow) {
   return { id: row.id, topic: row.topic, priority: row.priority, active: row.active, origin: row.origin };
 }
 
-function calendarDate(value: GoalRow['target_date']) {
-  if (!(value instanceof Date)) return value;
-  return [value.getFullYear(), value.getMonth() + 1, value.getDate()].map((part, index) => String(part).padStart(index ? 2 : 4, '0')).join('-');
-}
-
 function publicGoal(row: GoalRow) {
   return {
     id: row.id, title: row.title, description: row.description, priority: row.priority,
@@ -78,7 +73,7 @@ function publicGoal(row: GoalRow) {
 function publicPreferences(row: PreferencesRow) {
   return {
     theme: row.theme, notifications: { briefing: false, reminders: false, ...row.notifications },
-    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, ...row.privacy },
+    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
     voice: { transcript: false, haptics: true, ...row.voice },
   };
 }

@@ -4,18 +4,17 @@ import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, 
 import { AccessibilityInfo, Platform } from 'react-native';
 import { type Account, type AccountPreferences, type Goal, type Interest, loadAccount, type OnboardingInput, type PreferenceInput, type Profile } from './account';
 import { errorMessage, SessionClient } from './session';
-import { type AiMetadata, type AiUsage, type Conversation, useAssistantSession } from './brain';
+import type { AiMetadata, AiUsage } from './brain';
 import { useAppTheme } from './theme';
 
 type Vote = 'like' | 'dislike';
-export type Entry = { id: string; text: string; date: string };
 type Preview = {
   saved: string[]; watchlist: string[]; votes: Partial<Record<string, Vote>>;
-  memories: Entry[]; projects: Entry[]; plugins: string[];
+  plugins: string[];
 };
 
 const defaults: Preview = {
-  saved: [], watchlist: ['earth', 'studio'], votes: {}, memories: [], projects: [], plugins: [],
+  saved: [], watchlist: ['earth', 'studio'], votes: {}, plugins: [],
 };
 
 type AppState = ReturnType<typeof useAppTheme> & {
@@ -41,11 +40,8 @@ type AppState = ReturnType<typeof useAppTheme> & {
   online: boolean;
   reducedMotion: boolean;
   storageError: boolean;
-  conversations: Conversation[];
-  startConversation: (prompt: string, retryOf?: string) => void;
-  stopConversation: () => void;
+  client: SessionClient;
   ai: { config: () => Promise<AiMetadata>; usage: () => Promise<AiUsage> };
-  clearConversations: () => void;
 };
 
 const Context = createContext<AppState | null>(null);
@@ -76,7 +72,6 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [storageError, setStorageError] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const owner = account?.user.id;
-  const assistant = useAssistantSession(client, owner, account?.preferences.privacy.personalization !== false);
   const ai = useMemo(() => ({
     config: () => client.request<AiMetadata>('/ai/config'),
     usage: () => client.request<AiUsage>('/ai/usage'),
@@ -101,6 +96,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     setStorageError(false);
     if (!previewKey || !owner) { setLocal(null); return; }
     AsyncStorage.getItem(previewKey).then(value => {
+      // Keep existing device-only preview entries on disk. Phase 3 screens use only server records.
       if (active) setLocal({ owner, preview: value ? { ...defaults, ...JSON.parse(value) } : defaults });
     }).catch(() => {
       if (!active) return;
@@ -192,7 +188,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     })),
     removeItem: (list, id) => mutate<void>(`/${list}/${id}`, 'DELETE', undefined,
       current => ({ ...current, [list]: current[list].filter(item => item.id !== id) })),
-    online, reducedMotion, storageError, ai, ...assistant,
+    online, reducedMotion, storageError, ai, client,
   }}>{children}</Context.Provider>;
 }
 

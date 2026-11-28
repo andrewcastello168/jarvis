@@ -60,12 +60,12 @@ export function readAiConfig(env: NodeJS.ProcessEnv) {
     : mode === 'mock' ? [mockModel] : [];
   const routes: Partial<Record<Purpose, string>> = value.JARVIS_AI_ROUTES_JSON?.trim()
     ? parseJson(z.partialRecord(z.enum(purposes), modelId), value.JARVIS_AI_ROUTES_JSON, 'JARVIS_AI_ROUTES_JSON')
-    : mode === 'mock' && !value.JARVIS_AI_MODELS_JSON?.trim() ? { assistant_chat: mockModel.id } : {};
+    : mode === 'mock' && !value.JARVIS_AI_MODELS_JSON?.trim() ? { assistant_chat: mockModel.id, memory_extraction: mockModel.id } : {};
   const byId = new Map(models.map(model => [model.id, model]));
   if (byId.size !== models.length) throw new Error('Duplicate model in JARVIS_AI_MODELS_JSON');
   for (const [purpose, id] of Object.entries(routes)) {
     const model = byId.get(id);
-    if (!model?.enabled || (purpose === 'assistant_chat' && !model.streaming)) {
+    if (!model?.enabled || (purpose === 'assistant_chat' && !model.streaming) || (purpose === 'memory_extraction' && !model.structuredOutput)) {
       throw new Error(`JARVIS_AI_ROUTES_JSON has no compatible enabled model for ${purpose}`);
     }
   }

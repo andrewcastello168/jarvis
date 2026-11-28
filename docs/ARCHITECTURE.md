@@ -31,9 +31,9 @@ Personal routes require a bearer token. Ownership is derived from the verified s
 
 The protected Expo Router stack separates signed-out screens, onboarding, and the five signed-in tabs. Registration, login, and account changes use the existing editorial components. The client keeps access tokens in memory, uses SecureStore for native refresh, and uses the browser cookie for web. It restores sessions on startup and shares one pending refresh per app instance. On browsers with Web Locks, auth operations also serialize across tabs. Refresh rejects account changes before repeating protected requests. Network errors preserve an existing refresh credential.
 
-Account profile, interests, goals, and preferences come from the API. Device-scoped preview data is kept in an account-scoped AsyncStorage key. Anonymous Phase 1A preview data stays separate from account data. Assistant conversation history stays in memory for the current session. In live mode, the API sends bounded chat context to the configured provider. The welcome, typography, themes, orb, and motion settings still follow the [Design system](DESIGN_SYSTEM.md).
+Account profile, interests, goals, and preferences come from the API. Device-scoped preview data is kept in an account-scoped AsyncStorage key. Anonymous Phase 1A preview data stays separate from account data. Assistant conversation history is stored in the account database and current streams are rendered in app memory. In live mode, the API sends bounded chat context to the configured provider. The welcome, typography, themes, orb, and motion settings still follow the [Design system](DESIGN_SYSTEM.md).
 
-Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Radar, Voice, memory, and plugins continue to use labeled previews. The future integration boundary is the API, with separate credentials and privileges for each service.
+Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Radar, Voice, and plugins continue to use labeled previews. The future integration boundary is the API, with separate credentials and privileges for each service.
 
 ## Development boundaries
 
@@ -49,4 +49,13 @@ Chromium verified registration, signed-out and pre-onboarding routes, saved onbo
 
 The `apps/api/src/ai` module manages authenticated chat and usage, purpose routes, provider-specific transport, timeouts, and transactional accounting. Inference accepts only approved server configuration. [AI Engine](AI_ENGINE.md) documents the NDJSON endpoint, pricing and concurrency rules, mock verification, and InferHub integration.
 
-The mobile Assistant keeps a bounded session history and uses an authenticated stream. It handles provider errors, cancellation, and retry and renders Markdown without running model instructions. The mobile settings surface reads provider configuration and per-user daily and monthly budget data from the API.
+Phase 2 established authenticated streaming. Phase 3 moves transcript history to the server. It handles provider errors, cancellation, and retry and renders Markdown without running model instructions. The mobile settings surface reads provider configuration and per-user daily and monthly budget data from the API.
+
+
+## Phase 3 Persistent Assistant
+
+The protected conversation, memory, and project APIs derive ownership from the active session. The Assistant controller creates a durable request and publishes the completed reply only after the Phase 2 AI Engine settles it. Interruptions retain their status, with a lease for crash recovery and explicit retry using a new ID. Context comes from owned server records. No database transaction remains open during inference.
+
+Personal uses owned memory and project APIs. Its privacy settings let the user choose personalization, automatic extraction, optional auto-confirmation, and transcript retention independently. The worker uses the same provider routes, budgets and accounting as interactive chat. [Memory Engine](MEMORY_ENGINE.md) · [Context Engine](CONTEXT_ENGINE.md) · [AI Engine](AI_ENGINE.md)
+
+Chromium exercised the exported web app with local PostgreSQL and the mock provider. The walkthrough covered persistence after reload, search, rename, archive and restore, memory consent and provenance, correction, project creation, and deletion. The captures show dark and light themes at 320, 390, and 430 px. Native device behavior and live InferHub still need verification. [Dark browser captures](screenshots/phase-3-dark.jpg) · [Light browser captures](screenshots/phase-3-light.jpg)

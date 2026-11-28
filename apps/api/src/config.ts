@@ -9,6 +9,7 @@ const schema = z.object({
   JARVIS_REFRESH_TTL_SECONDS: z.coerce.number().int().min(60).max(7776000).default(2592000),
   JARVIS_API_HOST: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
   JARVIS_API_PORT: z.coerce.number().int().min(1024).max(65535).default(3100),
+  JARVIS_CONTEXT_TOKENS: z.coerce.number().int().min(0).max(8192).default(2400),
   JARVIS_WEB_ORIGINS: z.string().default('http://localhost:8088,http://127.0.0.1:8088'),
 });
 
@@ -34,6 +35,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     host: value.JARVIS_API_HOST,
     port: value.JARVIS_API_PORT,
     webOrigins,
+    contextTokens: value.JARVIS_CONTEXT_TOKENS,
     ai: readAiConfig(env),
   };
 }

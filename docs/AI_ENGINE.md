@@ -4,7 +4,7 @@ Phase 2 connects Assistant chat to a provider-independent engine. `AiProvider` d
 
 ## Model routing
 
-A server-controlled map selects one enabled allowlisted model for each purpose. `assistant_chat` is the only product route in Phase 2. The other supported purpose keys are `memory_extraction`, `article_classification`, `radar_scoring`, `daily_briefing`, and `complex_reasoning`. Future features can call the engine with a purpose and bounded messages. Adding a provider entails an adapter and server configuration.
+A server-controlled map selects one enabled allowlisted model for each purpose. Phase 3 runs `assistant_chat` and the optional structured `memory_extraction` route. The future purpose keys are `article_classification`, `radar_scoring`, `daily_briefing`, and `complex_reasoning`. Future features can call the engine with a purpose and bounded messages. Adding a provider entails an adapter and server configuration.
 
 InferHub uses the fixed `https://api.inferhub.dev/v1` endpoint, Bearer authentication, and OpenAI-compatible chat completions. The adapter reads SSE frames, including in-stream errors and usage, and requires the stream terminator. It requests strict HTTP status, skips the upstream capacity queue, and sends the model’s maximum input and output price in dollars per million tokens on every request. Use exact model IDs with an upstream prefix. JARVIS makes no model substitutions. InferHub can route the approved model among its eligible serving publishers. [InferHub docs](https://inferhub.dev/docs)
 
@@ -22,7 +22,7 @@ For InferHub, use `JARVIS_AI_MODE=inferhub`, set `JARVIS_INFERHUB_API_KEY` on th
 | --- | --- |
 | `JARVIS_AI_MODE` | `disabled`, `mock`, or `inferhub`. Default `disabled`. |
 | `JARVIS_INFERHUB_API_KEY` | Server-only key. Blank by default. |
-| `JARVIS_AI_MODELS_JSON` | JSON array of approved model objects. Mock mode has one built-in model. |
+| `JARVIS_AI_MODELS_JSON` | JSON array of approved model objects. Mock mode has one built-in model for both Phase 3 purposes. |
 | `JARVIS_AI_ROUTES_JSON` | Map from purpose to enabled model ID, such as `{"assistant_chat":"upstream/model-id"}`. |
 | `JARVIS_AI_USER_DAILY_MICROS` | Default personal UTC-day limit, 1,000,000 micros. |
 | `JARVIS_AI_USER_MONTHLY_MICROS` | Default personal UTC-month limit, 10,000,000 micros. |
@@ -31,6 +31,7 @@ For InferHub, use `JARVIS_AI_MODE=inferhub`, set `JARVIS_INFERHUB_API_KEY` on th
 | `JARVIS_AI_REQUESTS_PER_MINUTE` | Accepted requests per user over a rolling minute. Default 8. |
 | `JARVIS_AI_USER_CONCURRENCY` | Per-user active requests. Default 1. |
 | `JARVIS_AI_APP_CONCURRENCY` | App-wide active requests. Default 8. |
+| `JARVIS_CONTEXT_TOKENS` | Upper bound for personal excerpts and earlier turns. Default 2400. |
 
 Each model object requires `id`, `name`, `enabled`, `streaming`, `maxInputTokens`, `maxOutputTokens`, `timeoutMs`, `inputMicrosPerMillion`, and `outputMicrosPerMillion`. Optional properties are `structuredOutput`, `streamUsageOption`, `outputParameter` (either `max_tokens` or `max_completion_tokens`), and `cachedMicrosPerMillion`. Live models require explicit positive bid ceilings. For example, a verified price ceiling of $0.50 per million input tokens is expressed by `inputMicrosPerMillion: 500000`. This describes the unit rather than quoting the price of any model. Set budgets to amounts you have approved, and use provider-side key allowlists and budget controls as a separate boundary. Personal budget overrides are operator-managed rows in `jarvis_budgets`.
 
@@ -40,9 +41,20 @@ Each model object requires `id`, `name`, `enabled`, `streaming`, `maxInputTokens
 | --- | --- |
 | `GET /ai/config` | Provider configured status, approved enabled models, and the selected Assistant model. The status indicates configuration, not a live health probe. |
 | `GET /ai/usage` | The signed-in user’s daily and monthly requests, known token counts, cost totals by source, and remaining personal budget. Application-wide financial settings stay server-side. |
-| `POST /ai/chat` | Accepts `requestId` (UUID) and a bounded array of alternating `user` and `assistant` messages that ends with a user message. The server selects the model. |
+| `POST /ai/chat` | Accepts `conversationId` and `requestId` UUIDs with `message` (up to 4,000 characters) or the latest unfinished request as `retryOf`. The server selects the model and assembles history. |
 
-The chat response uses UTF-8 NDJSON. Each line is a text `delta`, a terminal `done` containing request ID and accounting, or a terminal sanitized `error` with code, message, and retryability. Admission failures use the regular API error envelope and HTTP status 400, 402, 409, 429, or 503 as applicable. After headers are sent, failures appear in the stream. Clients abort the HTTP response to stop generation. A disconnect aborts the provider and settles the request. Capture a terminal event before marking a reply complete.
+The chat response uses UTF-8 NDJSON. Each line is a source-category `context` event, a text `delta`, a terminal `done` containing request ID and accounting, or a terminal sanitized `error` with code, message, and retryability. Admission failures use the regular API error envelope and HTTP status 400, 402, 409, 429, or 503 as applicable. After headers are sent, failures appear in the stream. Clients abort the HTTP response to stop generation. A disconnect aborts the provider and settles the request. The server writes the reply before the terminal event. On disconnect, reload the owned transcript to confirm its status before retrying.
+
+## Conversation lifecycle API
+
+| Method and route | Behavior |
+| --- | --- |
+| `GET /conversations`, `POST /conversations` | List/search recent or archived chats by title, or create a text chat. List queries accept `q`, `archived`, and `offset`. |
+| `GET /conversations/:id` | Read conversation metadata and up to 40 turns. Use the returned `before` sequence to page back. Each turn includes request ID, prompt ID, status, channel, and a model when that attempt completes. |
+| `PATCH /conversations/:id` | Rename, archive or restore. Archived chat is read-only until restored. |
+| `DELETE /conversations/:id`, `DELETE /conversations/expired` | Delete a transcript or explicitly purge the caller's expired transcripts. |
+
+A durable attempt and user turn are stored before reservation. The API processes one generation at a time per chat and uses the ledger to enforce the broader limits. Failed or stopped attempts retain their state. A stale lease becomes interrupted during read or the next send. Reusing an accepted request ID does not call the provider again. An explicit retry targets the last unsuccessful attempt with a new ID and reuses its original persisted prompt. Previously billed attempts remain in the ledger.
 
 ## Usage and admission
 
@@ -50,17 +62,17 @@ Accounting uses integer USD micros, including the documented minimum charge on p
 
 A PostgreSQL transaction and application-scoped advisory lock serialize budget checks, concurrency admission, rate checks, and idempotency across instances. The request ID is unique per user. A repeated accepted ID cannot initiate new upstream work. Daily and monthly windows use UTC and attribute spend to the reservation time. The app and personal caps include pending reservations. The API guards positive spend even if concurrent calls enter together.
 
-A documented `usage.cost` is a provider-confirmed charge. Complete token counts without a cost yield an estimate at the configured rates. The estimate keeps the ordinary input cap for cached tokens. The vendor’s final bill can differ. If an interruption, timeout, or unknown outcome has no confirmed cost, the original reserve stays charged in the budget as an unreported hold. Known unbilled rejections release the hold. An expired activity lease frees concurrency on subsequent API activity while keeping its budget hold. A later trusted settlement can reconcile it. There are no background AI calls or recovery workers.
+A documented `usage.cost` is a provider-confirmed charge. Complete token counts without a cost yield an estimate at the configured rates. The estimate keeps the ordinary input cap for cached tokens. The vendor’s final bill can differ. If an interruption, timeout, or unknown outcome has no confirmed cost, the original reserve stays charged in the budget as an unreported hold. Known unbilled rejections release the hold. An expired activity lease frees concurrency on subsequent API activity while keeping its budget hold. A later trusted settlement can reconcile it. The optional Phase 3 memory worker uses the same ledger. It dispatches only after successful chat settlement and consent checks.
 
 One retry is allowed only for InferHub’s documented unbilled `429 capacity_saturated` with bounded delay, under the original deadline and reservation. Catalog reads can retry once. Ambiguous POST outcomes are surfaced for a deliberate user retry. A user retry starts a new request and reserves its own budget. [InferHub routing and pricing](https://inferhub.dev/docs)
 
 ## Privacy and scope
 
-InferHub and its upstream services process messages sent in live mode. The server sends a brief generic system prompt, the current user message, and up to six completed turns included by the app. Disabling personalization reduces the request to the current user message. The engine does not attach profile, goals, interests, or chat history from another session. Upstream data handling is governed by the provider and upstream policies. [InferHub privacy policy](https://inferhub.dev/privacy)
+InferHub and its upstream services process messages sent in live mode. The server uses owned, relevant records under a bounded context budget and a separate generic system instruction. Personalization off excludes all earlier turns and saved personal context. The server ignores client-supplied history by rejecting the legacy request shape. Upstream data handling is governed by the provider and upstream policies. [InferHub privacy policy](https://inferhub.dev/privacy)
 
-JARVIS keeps the current chat in app memory and stores only usage metadata in PostgreSQL. Prompts, responses, passwords, keys, and authorization headers are excluded from logs and usage rows. The mobile app renders provider output as text and supported Markdown. Code can be copied. Links and HTML stay inert, remote images are not loaded, and responses cannot execute tools or actions. Assistant uses an authenticated access token, while refresh credentials stay in the existing browser-cookie or SecureStore flow.
+JARVIS stores account-owned chat transcripts separately from the metadata-only PostgreSQL usage ledger. Prompts, responses, passwords, keys, and authorization headers are excluded from logs and usage rows. The mobile app renders provider output as text and supported Markdown. Code can be copied. Links and HTML stay inert, remote images are not loaded, and responses cannot execute tools or actions. Assistant uses an authenticated access token, while refresh credentials stay in the existing browser-cookie or SecureStore flow.
 
-Phase 3 owns durable conversations, memory extraction, retrieval, and consolidation. Discovery, Radar scoring, briefings, plugins, and voice remain previews. Production deployment still needs approved models, verified limits and rates, provider credentials and egress, and live integration validation.
+See the [conversation and context design](CONTEXT_ENGINE.md) and the [memory worker and lifecycle](MEMORY_ENGINE.md). Discovery, Radar scoring, briefings, plugins, and voice remain previews. Production deployment still needs approved models, verified limits and rates, provider credentials and egress, and live integration validation.
 
 ## Browser verification
 

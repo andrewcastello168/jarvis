@@ -171,7 +171,7 @@ export function Option({ label, selected, onPress }: { label: string; selected: 
   </Pressable>;
 }
 
-export function Segments<T extends string>({ values, current, onChange }: { values: readonly T[]; current: T; onChange: (value: T) => void }) {
+export function Segments<T extends string>({ values, current, onChange, compact }: { values: readonly T[]; current: T; onChange: (value: T) => void; compact?: boolean }) {
   const { colors } = useJarvis();
   const tactile = useTactile();
   const [focused, setFocused] = useState<T | null>(null);
@@ -179,7 +179,7 @@ export function Segments<T extends string>({ values, current, onChange }: { valu
     {values.map(value => (
       <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: value === current }}
         onFocus={() => setFocused(value)} onBlur={() => setFocused(null)} onPress={() => { tactile(); onChange(value); }}
-        style={({ pressed }) => [styles.segment, {
+        style={({ pressed }) => [styles.segment, compact && { paddingHorizontal: 6 }, {
           borderBottomColor: value === current ? colors.accent : 'transparent',
           backgroundColor: pressed || focused === value ? colors.surface : 'transparent',
         }]}>

@@ -5,16 +5,15 @@ import { z } from 'zod';
 import { AccessGuard } from '../auth';
 import { ApiError, type AuthenticatedRequest, validate } from '../http';
 import { AiFailure } from './contracts';
+import { ConversationService } from '../assistant/conversations';
+import { MemoryWorker } from '../assistant/memory-worker';
 import { BrainService } from './service';
 
-const chatBody = z.strictObject({
-  requestId: z.uuid(),
-  messages: z.array(z.strictObject({
-    role: z.enum(['user', 'assistant']), content: z.string().trim().min(1).max(4000),
-  })).min(1).max(13),
-}).refine(input => input.messages.length % 2 === 1 &&
-  input.messages.every((message, index) => message.role === (index % 2 === 0 ? 'user' : 'assistant')),
-{ path: ['messages'], message: 'Send alternating user and assistant messages ending with your message.' });
+const identifiers = { requestId: z.uuid(), conversationId: z.uuid() };
+const chatBody = z.union([
+  z.strictObject({ ...identifiers, message: z.string().trim().min(1).max(4000) }),
+  z.strictObject({ ...identifiers, retryOf: z.uuid() }),
+]);
 
 function normalized(error: unknown) {
   return error instanceof AiFailure ? error : new AiFailure('PROVIDER_UNAVAILABLE');
@@ -23,7 +22,7 @@ function normalized(error: unknown) {
 @Controller('ai')
 @UseGuards(AccessGuard)
 export class BrainController {
-  constructor(private readonly brain: BrainService) {}
+  constructor(private readonly brain: BrainService, private readonly conversations: ConversationService, private readonly memory: MemoryWorker) {}
 
   @Get('config')
   config() { return this.brain.metadata(); }
@@ -39,31 +38,37 @@ export class BrainController {
     response.once('close', disconnected);
     if (response.destroyed) controller.abort();
 
+    let attempt: Awaited<ReturnType<ConversationService['start']>> | undefined;
     try {
-      const run = await this.brain.chat(request.identity.userId, input.requestId, input.messages, controller.signal);
-      try {
-        if (!controller.signal.aborted) {
-          response.status(200);
-          response.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-          response.setHeader('X-Accel-Buffering', 'no');
-          response.flushHeaders();
-        }
-        const result = await run.execute(async (text, signal) => {
-          signal.throwIfAborted();
-          if (!response.write(JSON.stringify({ type: 'delta', text }) + '\n')) {
-            await once(response, 'drain', { signal });
-          }
-        });
-        if (!response.destroyed) response.end(JSON.stringify({ type: 'done', requestId: input.requestId, usage: result.usage }) + '\n');
-      } catch (error) {
-        if (!response.destroyed) {
-          const failure = normalized(error);
-          response.end(JSON.stringify({ type: 'error', error: { code: failure.code, message: failure.message, retryable: failure.retryable } }) + '\n');
-        }
+      const userId = request.identity.userId;
+      attempt = await this.conversations.start(userId, input);
+      await this.memory.yieldToChat(userId);
+      const { run, sources } = await this.conversations.prepare(userId, attempt, controller.signal);
+      if (!controller.signal.aborted) {
+        response.status(200);
+        response.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        response.setHeader('X-Accel-Buffering', 'no');
+        response.flushHeaders();
+        response.write(JSON.stringify({ type: 'context', sources }) + '\n');
       }
+      const result = await run.execute(async (text, signal) => {
+        signal.throwIfAborted();
+        if (!response.write(JSON.stringify({ type: 'delta', text }) + '\n')) {
+          await once(response, 'drain', { signal });
+        }
+      });
+      const saved = await this.conversations.finish(attempt, { text: result.text, model: run.model });
+      if (!saved) throw new AiFailure('AI_CANCELLED');
+      if (!response.destroyed) response.end(JSON.stringify({ type: 'done', requestId: input.requestId, usage: result.usage }) + '\n');
     } catch (error) {
-      if (response.destroyed) return;
       const failure = normalized(error);
+      if (attempt) await this.conversations.finish(attempt, failure).catch(() => { /* The persisted lease covers interrupted writes. */ });
+      if (response.destroyed) return;
+      if (response.headersSent) {
+        response.end(JSON.stringify({ type: 'error', error: { code: failure.code, message: failure.message, retryable: failure.retryable } }) + '\n');
+        return;
+      }
+      if (error instanceof ApiError) throw error;
       throw new ApiError(failure.status, failure.code, failure.message);
     } finally {
       response.off('close', disconnected);
