@@ -8,19 +8,24 @@
     "typecheck": "tsc --noEmit",
     "db:check": "node scripts/check-db.cjs",
     "db:migrate": "knex --knexfile knexfile.cjs migrate:latest",
-    "db:status": "knex --knexfile knexfile.cjs migrate:list"
+    "db:status": "knex --knexfile knexfile.cjs migrate:list",
+    "db:rollback": "knex --knexfile knexfile.cjs migrate:rollback",
+    "test": "pnpm run build && node --test test/*.test.cjs"
   },
   "dependencies": {
     "@nestjs/common": "12.0.3",
     "@nestjs/core": "12.0.3",
     "@nestjs/platform-express": "12.0.3",
+    "jose": "^6.2.18",
     "knex": "3.3.0",
     "pg": "8.23.0",
     "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2"
+    "rxjs": "7.8.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@nestjs/cli": "12.0.3",
+    "@types/express": "^5.0.6",
     "@types/node": "24.13.6",
     "typescript": "6.0.3"
   }

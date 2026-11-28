@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "engines": {
-    "node": "^24.3.0",
+    "node": "^24.7.0",
     "pnpm": "11.25.0"
   },
   "scripts": {
@@ -13,6 +13,12 @@
     "build:api": "pnpm --filter @jarvis/api build",
     "db:up": "docker compose up -d --wait postgres",
     "db:check": "pnpm --filter @jarvis/api db:check",
-    "db:stop": "docker compose stop postgres"
+    "db:stop": "docker compose stop postgres",
+    "lint": "eslint apps/api/src apps/api/test apps/api/migrations apps/mobile/app apps/mobile/src",
+    "test": "pnpm --filter @jarvis/api test"
+  },
+  "devDependencies": {
+    "eslint": "^10.15.0",
+    "typescript-eslint": "^8.74.0"
   }
 }

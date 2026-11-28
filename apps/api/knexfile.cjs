@@ -22,6 +22,7 @@ module.exports = {
     connectionTimeoutMillis: 3000,
   },
   migrations: {
+    tableName: 'jarvis_knex_migrations',
     directory: path.join(__dirname, 'migrations'),
   },
 };

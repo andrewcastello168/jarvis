@@ -1,9 +1,9 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { AudioLines, Bell, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Settings2, Sparkles, UserRound, type LucideIcon } from '../icons';
+import { AudioLines, Bell, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Radar, Sparkles, UserRound, type LucideIcon } from '../icons';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { languages } from '../data';
-import { useJarvis } from '../state';
+import { useAction, useJarvis } from '../state';
 import { type Appearance, space } from '../theme';
 import { BackButton, Button, Copy, Notice, Option, PageHeading, Row, Screen, SectionHeading, StateView, Tag } from '../ui';
 
@@ -14,9 +14,10 @@ const settings = [
   { id: 'models', title: 'AI providers and models', description: 'Provider preferences', icon: Sparkles },
   { id: 'voice', title: 'Voice preferences', description: 'Transcript and feedback', icon: AudioLines },
   { id: 'notifications', title: 'Notifications', description: 'Briefings and reminders', icon: Bell },
+  { id: 'discovery', title: 'Discovery', description: 'Exploration preferences', icon: Radar },
   { id: 'privacy', title: 'Privacy and security', description: 'What stays on this device', icon: LockKeyhole },
   { id: 'backup', title: 'Knowledge backup', description: 'Review what a backup would include', icon: CloudDownload },
-  { id: 'about', title: 'About', description: 'JARVIS Phase 1A', icon: Info },
+  { id: 'about', title: 'About', description: 'JARVIS Phase 1B', icon: Info },
 ] as const satisfies readonly { id: string; title: string; description: string; icon: LucideIcon }[];
 
 export function Settings() {
@@ -24,10 +25,10 @@ export function Settings() {
   return <Screen full>
     <PageHeading title="Settings" description="Make JARVIS work the way you prefer." back={<BackButton />} />
     <SectionHeading title="Your experience" />
-    {settings.slice(0, 6).map(item => <Row key={item.id} icon={item.icon} title={item.title} subtitle={item.description}
+    {settings.slice(0, 7).map(item => <Row key={item.id} icon={item.icon} title={item.title} subtitle={item.description}
       onPress={() => router.push({ pathname: '/preference/[id]', params: { id: item.id } })} />)}
     <View style={{ marginTop: space.xl }}><SectionHeading title="Data and app" /></View>
-    {settings.slice(6).map(item => <Row key={item.id} icon={item.icon} title={item.title} subtitle={item.description}
+    {settings.slice(7).map(item => <Row key={item.id} icon={item.icon} title={item.title} subtitle={item.description}
       onPress={() => router.push({ pathname: '/preference/[id]', params: { id: item.id } })} />)}
   </Screen>;
 }
@@ -35,7 +36,10 @@ export function Settings() {
 export function Preference() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { prefs, update, conversations } = useJarvis();
+  const { prefs, account, savePreferences, saveProfile, logout, conversations } = useJarvis();
+  const action = useAction();
+  const preferences = account?.preferences;
+  const [confirmAll, setConfirmAll] = useState(false);
   const [backup, setBackup] = useState(false);
   const page = settings.find(entry => entry.id === id);
 
@@ -46,31 +50,33 @@ export function Preference() {
   return <Screen full>
     <PageHeading title={page.title} description={page.description} back={<BackButton fallback="/settings" />} />
     <View style={styles.group}>
+      {!!action.error && <Notice danger text={action.error} />}
       {page.id === 'appearance' && <>
         <Copy tone="muted">Choose a theme for your JARVIS experience.</Copy>
         {(['dark', 'light', 'system'] as Appearance[]).map(appearance => <Option key={appearance}
           label={appearance[0].toUpperCase() + appearance.slice(1)}
-          selected={prefs.appearance === appearance} onPress={() => update(current => ({ ...current, appearance }))} />)}
+          selected={prefs.appearance === appearance} onPress={() => action.run(() => savePreferences({ theme: appearance }))} />)}
       </>}
       {page.id === 'language' && <>
         <Copy tone="muted">This updates date formatting now. Translated screens and responses will come later.</Copy>
         {languages.map(language => <Option key={language} label={language} selected={language === prefs.profile.language}
-          onPress={() => update(current => ({ ...current, profile: { ...current.profile, language } }))} />)}
+          onPress={() => action.run(() => saveProfile({ language }))} />)}
       </>}
       {page.id === 'voice' && <>
         <Notice icon={AudioLines} text="Voice Mode is a scripted preview. It doesn’t use the microphone." />
         <Option label="Show transcript by default" selected={prefs.transcripts}
-          onPress={() => update(current => ({ ...current, transcripts: !current.transcripts }))} />
+          onPress={() => action.run(() => savePreferences({ voice: { transcript: !prefs.transcripts } }))} />
         <Option label="Haptic feedback" selected={prefs.haptics}
-          onPress={() => update(current => ({ ...current, haptics: !current.haptics }))} />
+          onPress={() => action.run(() => savePreferences({ voice: { haptics: !prefs.haptics } }))} />
         <Button label="Open Voice Mode" kind="outline" icon={AudioLines} onPress={() => router.push('/voice')} />
       </>}
       {page.id === 'account' && <>
-        <Notice icon={UserRound} text="Accounts arrive in Phase 1B. Your preview profile is stored locally." />
-        <Row title={prefs.profile.name} subtitle="Local profile" icon={UserRound}
-          onPress={() => router.push({ pathname: '/onboarding', params: { editing: 'true' } })} />
-        <Button label="Preview sign in" kind="outline" onPress={() => router.push('/login')} />
-        <Button label="Preview registration" kind="outline" onPress={() => router.push('/register')} />
+        <Row title={prefs.profile.name} subtitle={account?.user.email} icon={UserRound} onPress={() => router.push('/profile-edit')} />
+        <Button label="Sign out" kind="outline" disabled={action.busy} onPress={() => action.run(() => logout(false))} />
+        {confirmAll && <Notice text="This will sign out every device connected to this account." />}
+        <Button label={confirmAll ? 'Confirm sign out on all devices' : 'Sign out on all devices'} kind="quiet" disabled={action.busy}
+          onPress={() => { if (confirmAll) action.run(() => logout(true)); else setConfirmAll(true); }} />
+        {confirmAll && <Button label="Cancel" kind="quiet" disabled={action.busy} onPress={() => setConfirmAll(false)} />}
       </>}
       {page.id === 'models' && <>
         <Tag>Planned provider</Tag>
@@ -78,16 +84,24 @@ export function Preference() {
         <Notice text="This build doesn’t make provider requests or accept API keys." />
       </>}
       {page.id === 'notifications' && <>
-        <Tag>Preview settings</Tag>
-        <Row title="Daily briefing" subtitle="A planned notification for your daily summary." icon={Bell} />
-        <Row title="Personal reminders" subtitle="A planned notification for things you choose to track." icon={Bell} />
-        <Notice text="JARVIS doesn’t request notification permission in this preview." />
+        <Option label="Daily briefing" selected={preferences?.notifications.briefing ?? false}
+          onPress={() => action.run(() => savePreferences({ notifications: { briefing: !preferences?.notifications.briefing } }))} />
+        <Option label="Personal reminders" selected={preferences?.notifications.reminders ?? false}
+          onPress={() => action.run(() => savePreferences({ notifications: { reminders: !preferences?.notifications.reminders } }))} />
+        <Notice text="These choices are saved for when notification delivery becomes available." />
+      </>}
+      {page.id === 'discovery' && <>
+        <Option label="Explore related topics" selected={preferences?.discovery.explore ?? true}
+          onPress={() => action.run(() => savePreferences({ discovery: { explore: !preferences?.discovery.explore } }))} />
+        <Notice text="This choice is saved for live discovery. Radar currently shows sample stories." />
       </>}
       {page.id === 'privacy' && <>
-        <Row title="Profile and preferences" subtitle="Stored on this device." icon={LockKeyhole} />
+        <Row title="Profile and preferences" subtitle="Saved to your JARVIS account." icon={LockKeyhole} />
+        <Option label="Allow personalization" selected={preferences?.privacy.personalization ?? true}
+          onPress={() => action.run(() => savePreferences({ privacy: { personalization: !preferences?.privacy.personalization } }))} />
         <Row title="Preview conversations" subtitle={`${conversations.length} in this session. You can clear them in Conversation history.`}
           icon={LockKeyhole} onPress={() => router.push('/history')} />
-        <Notice text="No accounts, audio recordings, or external app credentials are collected by this preview." />
+        <Notice text="Preview conversations and local notes stay on this device. Voice Mode uses a scripted sample." />
       </>}
       {page.id === 'backup' && <>
         <Notice icon={CloudDownload} text="This preview shows what would be included. It doesn’t create or transfer any files." />
@@ -100,8 +114,7 @@ export function Preference() {
       </>}
       {page.id === 'about' && <>
         <Tag>Version 0.1.0</Tag>
-        <Copy>JARVIS is an independent personal intelligence companion. Phase 1A previews the mobile experience.</Copy>
-        <Button label="Revisit welcome" kind="outline" icon={Settings2} onPress={() => router.push('/welcome')} />
+        <Copy>JARVIS is an independent personal intelligence companion. Phase 1B adds accounts and personal profiles.</Copy>
       </>}
     </View>
   </Screen>;

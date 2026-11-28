@@ -1,0 +1,112 @@
+# JARVIS database
+
+PostgreSQL stores account data and durable product state. Phase 1B targets the local Docker Compose service at `127.0.0.1:55432/jarvis_dev`. Planned tables below describe the target design. The Phase 1B migration creates only the six account tables and Knex’s JARVIS metadata tables.
+
+## Implemented schema
+
+```mermaid
+erDiagram
+  JARVIS_USERS ||--|| JARVIS_PROFILES : owns
+  JARVIS_USERS ||--|| JARVIS_PREFERENCES : owns
+  JARVIS_USERS ||--o{ JARVIS_SESSIONS : authenticates
+  JARVIS_USERS ||--o{ JARVIS_INTERESTS : follows
+  JARVIS_USERS ||--o{ JARVIS_GOALS : sets
+```
+
+All six tables have non-null `created_at` and `updated_at` as `timestamptz`, defaulting to `now()`. Application updates set `updated_at`. PostgreSQL stores instants independently of session timezone. The profile carries the user’s explicit IANA timezone. Goal dates are calendar days, stored as `date`. Every `user_id` below is a non-null UUID FK to `jarvis_users.id` with cascading deletion. Primary and unique keys create their own indexes.
+
+| Table | Remaining columns | Constraints and indexes |
+| --- | --- | --- |
+| `jarvis_users` | `id uuid`, `email varchar(254)`, `password_hash text`, `status varchar(12)` | PK `id`. Unique normalized email with lowercase/trim check. Status is active or disabled. Password hash is required. |
+| `jarvis_sessions` | `id uuid`, `user_id`, `family_id uuid`, `refresh_token_hash varchar(64)`, `device_label varchar(80)?`, `expires_at timestamptz`, `rotated_at timestamptz?`, `revoked_at timestamptz?` | PK `id`. Unique SHA-256 token digest. Index `(user_id, family_id)` and expiration index. Partial unique index allows only one unrotated, unrevoked generation per user and family. |
+| `jarvis_profiles` | `user_id`, `display_name varchar(64)`, `occupation varchar(120)?`, `description varchar(1000)?`, `language varchar(32)`, `timezone varchar(80)`, `onboarded_at timestamptz?` | PK/FK `user_id`. Display name must be nonblank. API validates supported language and IANA timezone. A completion timestamp is the authoritative onboarding state. |
+| `jarvis_interests` | `id uuid`, `user_id`, `topic varchar(80)`, `normalized_topic varchar(240)`, `priority smallint`, `origin varchar(12)`, `active boolean` | PK `id`. Unique `(user_id, normalized_topic)` after NFKC, whitespace normalization, and lowercasing in the API. Priority 1–5. Origin onboarding, manual, or AI. Creation APIs assign the first two origins. |
+| `jarvis_goals` | `id uuid`, `user_id`, `title varchar(120)`, `description varchar(1000)?`, `priority smallint`, `status varchar(12)`, `target_date date?` | PK `id`. Nonblank title, priority 1–5, active/paused/completed status. Index `(user_id, status)`. A user can reuse goal titles. |
+| `jarvis_preferences` | `user_id`, `theme varchar(12)`, `notifications jsonb`, `discovery jsonb`, `privacy jsonb`, `voice jsonb` | PK/FK `user_id`. Theme dark/light/system. Each preferences value is an object. API accepts documented keys and merges changes under a row lock. |
+
+`?` denotes a nullable column. Email and account status live in users. Personal details live in profiles. Interests and goals retain their own rows. The preferences table owns settings such as theme and Voice transcript display. The client keeps account data in memory. Preview content on the device is scoped to the signed-in user and has no authoritative profile fields.
+
+## Ownership, retention, and access
+
+- The NestJS service derives the user ID from the verified access token and active session family. Personal queries scope reads, updates, and deletes to that ID. IDs in a request path name resources within the caller’s ownership boundary. There are no direct mobile database connections.
+- Each login creates a new family. Rotation holds an owning-user row lock, marks the old generation, and inserts its successor in a single transaction. Verified reuse revokes the family and commits before returning 401. Logout and logout-all use the same lock order. Rotated token hashes remain through family expiration for reuse detection. Production cleanup should remove expired sessions after a short operational window. Phase 1B has no background cleanup job.
+- Phase 1B delete APIs hard-delete the caller’s interests and goals. An authorized account deletion procedure can remove the user and cascade these tables. End-user account deletion and automated backup expiry are operational work for a later release. Encrypted backups will expire on a defined schedule, with deletion replay on authorized restoration.
+- For the shared Supabase project, provision a dedicated `jarvis` schema and keep the `jarvis_` prefix. Create independent migration and API credentials. Grant the migration identity DDL on the JARVIS schema, and the API identity only required sequence usage and table DML. Remove unintended inherited/public privileges and restrict schema search path. Keep the schema out of the Supabase Data API’s exposed schemas. Lapse retains its own roles, schema, migrations, and deployment.
+- Before production, test effective privileges and TLS verification with staging credentials. Use server-side request ownership now and consider RLS on private tables as defense in depth once a transaction-scoped tenant strategy is designed. Shared article readers and polling workers should have distinct roles.
+
+## Migration and backup strategy
+
+`202611280001_phase_1b_accounts.cjs` runs transactionally. `jarvis_knex_migrations` and `jarvis_knex_migrations_lock` record and serialize JARVIS migrations. Shared production deployment should use a direct, verified TLS PostgreSQL connection for migrations and explicitly target the JARVIS schema. Review privileges, lock waits, forward compatibility, and backup restore before applying. Recorded migrations are immutable. Make subsequent changes additive and use forward fixes in production. The local rollback removes the six Phase 1B tables and their data.
+
+Take encrypted, schema-scoped logical backups with JARVIS-specific credentials. Record migration version and backup time. Restore into an isolated database, verify counts, foreign keys, login mechanics, and ownership permissions, then transfer only the JARVIS schema after reviewing deltas. Avoid restoring a shared infrastructure snapshot over the live Lapse database. Rotate the JWT signing key and revoke restored session rows after recovery. Keep backup access restricted and retention bounded by the agreed data policy. For local development, the Compose named volume persists between runs. Rebuild disposable test data using migrations.
+
+## Planned relationships
+
+```mermaid
+erDiagram
+  JARVIS_USERS ||--o{ JARVIS_CONVERSATIONS : owns
+  JARVIS_CONVERSATIONS ||--o{ JARVIS_MESSAGES : contains
+  JARVIS_USERS ||--o{ JARVIS_MEMORIES : owns
+  JARVIS_MEMORIES ||--o{ JARVIS_MEMORY_PROVENANCE : evidences
+  JARVIS_USERS ||--o{ JARVIS_PROJECTS : owns
+  JARVIS_SOURCES ||--o{ JARVIS_ARTICLES : publishes
+  JARVIS_SOURCES ||--o{ JARVIS_POLLING_LOGS : polls
+  JARVIS_USERS ||--o{ JARVIS_FEED : receives
+  JARVIS_ARTICLES ||--o{ JARVIS_FEED : ranks
+  JARVIS_USERS ||--o{ JARVIS_FEEDBACK : writes
+  JARVIS_ARTICLES ||--o{ JARVIS_FEEDBACK : receives
+  JARVIS_USERS ||--o{ JARVIS_WATCHLISTS : follows
+  JARVIS_SOURCES ||--o{ JARVIS_WATCHLISTS : watched
+  JARVIS_PROVIDERS ||--o{ JARVIS_MODELS : offers
+  JARVIS_MODELS ||--o{ JARVIS_TOKEN_USAGE : meters
+  JARVIS_USERS ||--o{ JARVIS_BUDGETS : allocates
+  JARVIS_USERS ||--o{ JARVIS_INSIGHTS : receives
+  JARVIS_USERS ||--o{ JARVIS_BRIEFINGS : receives
+  JARVIS_BACKGROUND_JOBS ||--o{ JARVIS_JOB_RUNS : executes
+  JARVIS_USERS ||--o{ JARVIS_DEVICES : registers
+  JARVIS_DEVICES ||--o{ JARVIS_NOTIFICATION_HISTORY : receives
+  JARVIS_PLUGINS ||--o{ JARVIS_PLUGIN_CONNECTIONS : enables
+  JARVIS_USERS ||--o{ JARVIS_PLUGIN_CONNECTIONS : authorizes
+  JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_PERMISSIONS : scopes
+  JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_AUDIT : records
+```
+
+Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed user FK and use a same-owner composite FK when linking private records. Tables have UTC creation/update timestamps unless append-only. Payload columns store bounded, versioned data. Exact types and retention durations become release requirements before their migrations.
+
+| Planned table | Columns and key/index plan | Ownership and retention |
+| --- | --- | --- |
+| `jarvis_conversations` | user FK, title, channel, archive time, last activity, optional project FK. Index user and last activity. | Private. Delete conversation and messages together. |
+| `jarvis_messages` | user/conversation FK, client ID, sequence, role, body, nullable model FK, status, channel. Unique conversation and sequence or client ID. | Private transcript. Voice shares this table after consent. Raw audio has no default storage. |
+| `jarvis_memories` | user FK, kind, canonical key, text, status, revision, corrected/superseded links, optional sensitivity scope, last confirmed and expiry. Unique active user/kind/key. Index user/status/update. | Private user-controlled facts. Propose facts selectively and require provenance. Corrections version prior claims, consolidation links duplicates, archive excludes from retrieval, deletion purges text, embeddings, and references. |
+| `jarvis_memory_provenance` | user/memory FK, nullable message/source reference, extraction job reference, evidence type, date, consent. Index user/memory. | Cascades with memory. A deleted message removes evidence or nulls the pointer, according to the consent and deletion policy. |
+| `jarvis_projects` | user FK, title, summary, status, dates. Index user/status. | Private and user-deletable. |
+| `jarvis_sources` | normalized endpoint, connector type, display name, topics, interval, next/last poll, failure count, ETag, Last-Modified, lease owner/expiry/token, status. Unique normalized endpoint/type, partial due-time index, topic GIN. | Shared public catalog. Keep public URLs and sanitized metadata. Disable sources before removing them. |
+| `jarvis_articles` | source FK, remote ID, canonical URL, content fingerprint, sanitized title/body/excerpt, author, published/fetched times, topics, language. Partial unique source/remote ID and canonical URL/fingerprint dedup keys, topic GIN and published index. | Shared metadata and permitted content. Respect removal and rights requests, retaining minimal tombstones when required. |
+| `jarvis_polling_logs` | source FK, attempt ID, outcome, timestamps, response status, total items, sanitized failure code. Index source and start time. | Operational only. Keep short retention and redact URLs containing secrets. |
+| `jarvis_feed` | user/article FK, rank score, reason, policy/version, seen time, expiry. Unique user/article, index user/score/freshness. | Private qualifying recommendations and bounded history. |
+| `jarvis_feedback` | user/article FK, vote, bookmark, timestamps. Unique user/article, index user and bookmarks. | Private, user can retract. Decay older relevance signals. |
+| `jarvis_watchlists` | user/source FK, enabled, preference settings. Unique user/source, index source for dependency cleanup. | Private; following a source does not duplicate its polling. |
+| `jarvis_providers` | unique provider key, name, API family, enabled, secret reference, endpoint policy. | Restricted administrator configuration. Initially InferHub through an adapter. Secrets belong in a vault. |
+| `jarvis_models` | provider FK, external model ID, capabilities, limits, version, price metadata. Unique provider/external ID. | Shared approved catalog, disable retired models. |
+| `jarvis_token_usage` | user/model FK, request/idempotency key, input/output tokens, cost, purpose, recorded time. Unique request, index user/date and provider/model/date. | Bounded billing/operational retention. Store counts and cost, not prompts. |
+| `jarvis_budgets` | user FK or service scope, period, cap, currency, counters/version. Unique scope/period. | Enforce limits transactionally before provider calls with usage reconciliation. |
+| `jarvis_insights` | user FK, kind, body, provenance label, priority, status, expiry. Index user/status/expiry. | Private; expire old insights and honor source deletion. |
+| `jarvis_briefings` | user FK, local date and time zone, version, body, references, delivery state. Unique user/date/version. | Private, configurable expiry. |
+| `jarvis_background_jobs` | nullable user FK, kind, idempotency key, scheduled/run times, state, attempt, lease fencing token, bounded arguments. Unique idempotency key, runnable partial index. | Service-only. Remove arguments after completion and keep short metadata history. |
+| `jarvis_job_runs` | job FK, attempt number, start/end, sanitized outcome. Unique job/attempt. | Append-only operational history with bounded retention. |
+| `jarvis_devices` | user FK, platform, encrypted push address, address digest, permission state, last seen, revoked time. Unique address digest, index user/active. | Private, delete addresses after revocation or expiry. |
+| `jarvis_notification_history` | user/device FK, event key, delivery result and send time. Unique device/event key, index user/sent time. | Short retention, keep delivery metadata instead of sensitive content. |
+| `jarvis_plugins` | unique slug, version, endpoints and declarative capabilities, status. | Shared approved catalog. Version and disable retired plugins. |
+| `jarvis_plugin_connections` | user/plugin FK, external identity reference, vault reference, state, timestamps. Unique user/plugin/external identity. | Private, revoke and remove vault credentials on disconnect. |
+| `jarvis_plugin_permissions` | connection FK, scope, grant/revoke times, policy version. Unique connection/scope. | Private, explicit scoped grants and checked at action time. |
+| `jarvis_plugin_audit` | user/connection FK, action ID, scope, outcome, sanitized reference, timestamp. Unique action ID, index connection/date. | Restricted append-only audit history with documented deletion and retention. |
+
+## Planned Radar and integrations
+
+A scheduler enqueues due public sources. Workers claim each source once with a short lease and fencing token, issue bounded conditional HTTP requests with ETag and Last-Modified, parse RSS/Atom or a supported API connector, and deduplicate before storage. A 304 updates scheduling without writing articles. Retry uses capped exponential backoff with jitter. Expired leases allow recovery and stale leases cannot write. Polling and article storage are deterministic and require zero AI calls.
+
+Candidate selection first applies inexpensive topic, keyword, time, language, watchlist, and duplicate filters. A bounded batch of candidates then goes to a provider-independent scorer with compact, consented personal context. Rank thresholds are configurable heuristics. Include direct interest matches, related matches, and a capped exploration share. Store only qualifying recommendations. Feedback changes filtering and ranking weights. Automatic Source Discovery uses a separately configured search provider to find public feeds, then validates, deduplicates, and registers eligible RSS or Atom sources for ordinary scheduled polling.
+
+All future fetchers use a restricted outbound client. Require allowed schemes and ports, validate resolved addresses and every redirect, and prevent connections to local, private, link-local, metadata, and other nonpublic targets. Use connection, redirect, decompressed-size, XML depth, and execution limits. Disable XML external entities and DTD resolution. Treat titles, HTML, and feed payloads as hostile content, sanitize rendering, and keep content separate from AI instructions. Execute allowlisted connector types with validated settings.
+
+Lapse remains an independent service. A future plugin uses its authenticated API with scope checks, revocation, and action audits. JARVIS needs no grants on Lapse tables.

@@ -28,13 +28,13 @@ function EntryList({ kind }: { kind: 'memories' | 'projects' }) {
   }
 
   return <>
-    <Notice icon={memory ? BookOpen : FolderOpen} text={memory ? 'JARVIS knows the preferences and notes you enter here. Notes stay on this device.' : 'Projects are kept on this device for the preview.'} />
+    <Notice icon={memory ? BookOpen : FolderOpen} text={memory ? 'Memory preview. Notes you add here stay on this device.' : 'Projects are kept on this device for the preview.'} />
     {!entries.length && !editing && <StateView icon={memory ? BookOpen : FolderOpen}
       title={memory ? 'Your memory starts here.' : 'Make space for a project.'}
       description={memory ? 'Save an idea, routine, or preference you want to keep in view.' : 'Add a project you’d like to keep in view.'} />}
     {entries.map(entry => <View key={entry.id}>
       <Row icon={memory ? BookOpen : FolderOpen} title={entry.text}
-        subtitle={formatDay(new Date(entry.date), prefs.profile.language)}
+        subtitle={formatDay(new Date(entry.date), prefs.profile.language, prefs.profile.timezone)}
         trailing={<IconButton icon={Trash} label={memory ? 'Remove memory' : 'Remove project'} onPress={() => setConfirm(entry.id)} />} />
       {confirm === entry.id && <View style={styles.confirm}>
         <Copy tone="danger">Remove this {memory ? 'memory' : 'project'}?</Copy>
@@ -58,10 +58,11 @@ function EntryList({ kind }: { kind: 'memories' | 'projects' }) {
 
 export function Personal() {
   const router = useRouter();
-  const { colors, prefs } = useJarvis();
+  const { colors, prefs, account } = useJarvis();
   const [current, setCurrent] = useState<(typeof views)[number]>('Overview');
   const initial = Array.from(prefs.profile.name.trim())[0]?.toUpperCase() || 'J';
-  const editProfile = () => router.push({ pathname: '/onboarding', params: { editing: 'true' } });
+  const interests = account?.interests.filter(item => item.active) ?? [];
+  const goals = account?.goals ?? [];
   const timeline = [
     ...prefs.memories.map(entry => ({ ...entry, kind: 'Memory added' })),
     ...prefs.projects.map(entry => ({ ...entry, kind: 'Project added' })),
@@ -75,20 +76,21 @@ export function Personal() {
       <View style={[styles.profile, { borderColor: colors.border }]}>
         <View style={[styles.avatar, { backgroundColor: colors.accentWash }]}><Display size={34} accent>{initial}</Display></View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Label accent>LOCAL PROFILE</Label>
+          <Label accent>YOUR PROFILE</Label>
           <Display size={36}>{prefs.profile.name}</Display>
-          <Copy tone="muted" style={{ fontSize: 12 }}>{prefs.profile.language}</Copy>
+          <Copy tone="muted" style={{ fontSize: 12 }}>{account?.profile.occupation || prefs.profile.language}</Copy>
         </View>
       </View>
-      <Row icon={CircleUserRound} title="Edit profile and preferences" onPress={editProfile} />
+      {!!account?.profile.description && <Copy tone="muted" style={{ marginTop: 10 }}>{account.profile.description}</Copy>}
+      <Row icon={CircleUserRound} title="Edit profile" onPress={() => router.push('/profile-edit')} />
       <View style={styles.section}>
-        <SectionHeading title="Interests" />
-        {prefs.profile.interests.length ? <View style={styles.tags}>{prefs.profile.interests.map(item => <Tag key={item}>{item}</Tag>)}</View> :
+        <SectionHeading title="Interests" action="Manage" onPress={() => router.push('/interests')} />
+        {interests.length ? <View style={styles.tags}>{interests.map(item => <Tag key={item.id}>{item.topic}</Tag>)}</View> :
           <Copy tone="muted">Add interests in your profile when you’re ready.</Copy>}
       </View>
       <View style={styles.section}>
-        <SectionHeading title="Goals" />
-        {prefs.profile.goals.length ? prefs.profile.goals.map(goal => <Row key={goal} icon={Target} title={goal} />) :
+        <SectionHeading title="Goals" action="Manage" onPress={() => router.push('/goals')} />
+        {goals.length ? goals.map(goal => <Row key={goal.id} icon={Target} title={goal.title} subtitle={goal.status} />) :
           <Copy tone="muted">Add a goal in your profile when you’re ready.</Copy>}
       </View>
     </>}
@@ -96,7 +98,7 @@ export function Personal() {
     {current === 'Projects' && <EntryList key="project" kind="projects" />}
     {current === 'Timeline' && (timeline.length ?
       timeline.map(entry => <Row key={`${entry.kind}-${entry.id}`} icon={CalendarClock} title={entry.kind}
-        subtitle={`${formatDay(new Date(entry.date), prefs.profile.language)} · ${entry.text}`} />) :
+        subtitle={`${formatDay(new Date(entry.date), prefs.profile.language, prefs.profile.timezone)} · ${entry.text}`} />) :
       <StateView icon={CalendarClock} title="Your timeline is clear." description="Memories and projects you add will appear here."
         action="Go to Memory" onPress={() => setCurrent('Memory')} />)}
   </Screen>;

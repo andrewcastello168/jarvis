@@ -1,0 +1,46 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { z } from 'zod';
+
+const schema = z.object({
+  JARVIS_JWT_SECRET: z.string().regex(/^[a-fA-F0-9]{64}$/),
+  JARVIS_ACCESS_TTL_SECONDS: z.coerce.number().int().min(1).max(3600).default(900),
+  JARVIS_REFRESH_TTL_SECONDS: z.coerce.number().int().min(60).max(7776000).default(2592000),
+  JARVIS_API_HOST: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
+  JARVIS_API_PORT: z.coerce.number().int().min(1024).max(65535).default(3100),
+  JARVIS_WEB_ORIGINS: z.string().default('http://localhost:8088,http://127.0.0.1:8088'),
+});
+
+export function readConfig(env: NodeJS.ProcessEnv = process.env) {
+  const result = schema.safeParse(env);
+  if (!result.success) {
+    throw new Error(`Invalid JARVIS environment: ${result.error.issues.map(issue => issue.path.join('.')).join(', ')}`);
+  }
+  const value = result.data;
+  const webOrigins = [...new Set(value.JARVIS_WEB_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean))];
+  for (const origin of webOrigins) {
+    let url: URL;
+    try { url = new URL(origin); } catch { throw new Error('Invalid JARVIS_WEB_ORIGINS'); }
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (origin !== url.origin || (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))) {
+      throw new Error('JARVIS_WEB_ORIGINS requires exact HTTPS origins or loopback HTTP origins');
+    }
+  }
+  return {
+    jwtSecret: Buffer.from(value.JARVIS_JWT_SECRET, 'hex'),
+    accessTtl: value.JARVIS_ACCESS_TTL_SECONDS,
+    refreshTtl: value.JARVIS_REFRESH_TTL_SECONDS,
+    host: value.JARVIS_API_HOST,
+    port: value.JARVIS_API_PORT,
+    webOrigins,
+  };
+}
+
+export function loadRootEnv() {
+  const filename = resolve(__dirname, '../../../.env');
+  if (existsSync(filename)) process.loadEnvFile(filename);
+}
+
+export type Config = ReturnType<typeof readConfig>;
+export const CONFIG = Symbol('JARVIS_CONFIG');
+export const DB = Symbol('JARVIS_DB');

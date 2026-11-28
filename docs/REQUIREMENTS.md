@@ -12,3 +12,11 @@ JARVIS is a personal intelligence companion for people with technical and nontec
 - Settings covers account, appearance, language, AI providers and models, voice, notifications, privacy, knowledge backup, and app information.
 
 Accounts, live AI, feed collection, audio capture, notifications, backup export, and external integration connections are deferred. Phase 1A uses representative samples and local preferences. Language choice currently affects date formatting. The interface is authored in English.
+
+## Phase 1B
+
+- Register and sign in with independent JARVIS credentials. Restore a secure session, revoke the current device, or sign out every device.
+- Protect private routes and authorize profile, interest, goal, and preference operations using the current authenticated user.
+- Persist completed onboarding, preferred name, occupation, description, language, timezone, interests, goals, and settings. Use the account timezone and language for date formatting.
+- Continue using the premium Phase 1A design. Keep live discovery, AI, memory extraction, voice, notification delivery, and external integrations for later phases.
+- Verify authentication security and migration behavior against local PostgreSQL. Inspect the connected mobile screens in a browser. Native haptics and native secure storage need device verification.

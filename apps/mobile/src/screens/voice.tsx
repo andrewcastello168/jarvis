@@ -3,7 +3,7 @@ import { Captions, CircleAlert, Mic, Square, Volume2, VolumeX, X } from '../icon
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Orb } from '../orb';
-import { useJarvis } from '../state';
+import { useAction, useJarvis } from '../state';
 import { BackButton, Button, Copy, Display, IconButton, Label, Notice, Screen } from '../ui';
 
 type Stage = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'error';
@@ -53,7 +53,8 @@ function Waveform({ active }: { active: boolean }) {
 
 export function Voice() {
   const router = useRouter();
-  const { colors, prefs, update } = useJarvis();
+  const { colors, prefs, savePreferences } = useJarvis();
+  const action = useAction();
   const { width, height } = useWindowDimensions();
   const [stage, setStage] = useState<Stage>('idle');
   const [muted, setMuted] = useState(false);
@@ -81,9 +82,10 @@ export function Voice() {
     <View style={styles.voiceTop}>
       <BackButton fallback="/assistant" />
       <Label accent>VOICE PREVIEW</Label>
-      <IconButton icon={Captions} label={prefs.transcripts ? 'Hide transcript' : 'Show transcript'} selected={prefs.transcripts}
-        onPress={() => update(current => ({ ...current, transcripts: !current.transcripts }))} />
+      <IconButton icon={Captions} label={prefs.transcripts ? 'Hide transcript' : 'Show transcript'} selected={prefs.transcripts} disabled={action.busy}
+        onPress={() => action.run(() => savePreferences({ voice: { transcript: !prefs.transcripts } }))} />
     </View>
+    {!!action.error && <Notice danger text={action.error} />}
     <View style={styles.hero}>
       <View style={[styles.orbFrame, { width: size + 20, height: size + 20, backgroundColor: '#19251D', borderColor: '#425545' }]}>
         <Orb size={size} active={moving} />
