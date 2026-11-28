@@ -20,7 +20,8 @@ export function useAiResource<T>(load: () => Promise<T>) {
     });
     return () => { active = false; };
   }, [load, attempt]));
-  return { data, error, retry: () => setAttempt(value => value + 1) };
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
+  return { data, error, retry };
 }
 
 export function AiModels() {

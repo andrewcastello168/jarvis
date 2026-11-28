@@ -105,6 +105,12 @@ export class AiLedger {
         throw new AiFailure('AI_CAPACITY', true);
       }
 
+      if (purpose === 'memory_extraction') {
+        const interactive = await trx('jarvis_messages').where({ status: 'generating' }).where('lease_until', '>', now).first('id');
+        if (interactive || (this.config.appConcurrency > 1 && Number(all?.count) >= this.config.appConcurrency - 1)) {
+          throw new AiFailure('AI_CAPACITY', true);
+        }
+      }
       const limits = await this.limits(trx, userId);
       for (const period of periods) {
         const start = since(period, now);

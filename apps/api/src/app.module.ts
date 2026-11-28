@@ -5,6 +5,11 @@ import { CONFIG, DB, type Config } from './config';
 import { PersonalController, PersonalService } from './personal';
 import { BrainController } from './ai/controller';
 import { AI_PROVIDER_OVERRIDE, BrainService } from './ai/service';
+import { AssistantController } from './assistant/controller';
+import { ConversationService } from './assistant/conversations';
+import { ContextService } from './assistant/context';
+import { MemoryService } from './assistant/memories';
+import { MemoryWorker } from './assistant/memory-worker';
 import type { AiProvider } from './ai/contracts';
 
 @Controller('health')
@@ -18,8 +23,8 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, PersonalController, BrainController],
-      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService,
+      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController],
+      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker,
         { provide: AI_PROVIDER_OVERRIDE, useValue: provider },
         { provide: DB, useValue: db }, { provide: CONFIG, useValue: config }],
     };

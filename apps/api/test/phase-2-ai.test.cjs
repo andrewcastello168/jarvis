@@ -57,7 +57,7 @@ before(async () => {
   db = knex({ ...local, searchPath: [schema], migrations: { ...local.migrations, schemaName: schema } });
   const [, files] = await db.migrate.latest();
   migrated = true;
-  assert.deepEqual(files, ['202611280001_phase_1b_accounts.cjs', '202611280002_phase_2_ai_engine.cjs']);
+  assert.deepEqual(files, ['202611280001_phase_1b_accounts.cjs', '202611280002_phase_2_ai_engine.cjs', '202611280003_phase_3_assistant.cjs']);
   app = await createApp(db, config, true, probe);
   await app.listen(0, '127.0.0.1');
   origin = await app.getUrl();
@@ -100,16 +100,20 @@ async function signup(name) {
   return response.json();
 }
 
-const prompt = 'private fixture message must never be written to the database';
-function chat(token, requestId = randomUUID(), messages = [{ role: 'user', content: prompt }], signal) {
-  return request('/ai/chat', { token, signal, method: 'POST', body: { requestId, messages } });
+const prompt = 'private fixture message must never be written to the usage ledger';
+async function chat(token, requestId = randomUUID(), messages = [{ role: 'user', content: prompt }], signal) {
+  const created = token ? await request('/conversations', { token, method: 'POST', body: {} }) : undefined;
+  const conversationId = created ? (await created.json()).id : randomUUID();
+  if (created) assert.equal(created.status, 201);
+  return request('/ai/chat', { token, signal, method: 'POST', body: { requestId, conversationId, message: messages.at(-1).content } });
 }
 async function events(response) {
   return (await response.text()).trim().split('\n').map(line => JSON.parse(line));
 }
 
-test('Phase 2 migration creates precisely the approved engine tables over Phase 1B', async () => {
-  assert.deepEqual(await tables(), [
+test('Phase 2 AI tables survive the Phase 3 migration unchanged', async () => {
+  const phaseThree = new Set(['jarvis_conversations', 'jarvis_messages', 'jarvis_memories', 'jarvis_memory_provenance', 'jarvis_projects']);
+  assert.deepEqual((await tables()).filter(name => !phaseThree.has(name)), [
     'jarvis_budgets', 'jarvis_goals', 'jarvis_interests', 'jarvis_knex_migrations', 'jarvis_knex_migrations_lock',
     'jarvis_models', 'jarvis_preferences', 'jarvis_profiles', 'jarvis_providers', 'jarvis_sessions', 'jarvis_token_usage', 'jarvis_users',
   ]);

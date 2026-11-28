@@ -93,3 +93,10 @@ See [Requirements](docs/REQUIREMENTS.md), [Architecture and routes](docs/ARCHITE
 Apply the Knex migrations with `pnpm --filter @jarvis/api db:migrate`. Set `JARVIS_AI_MODE=mock` in the ignored root `.env` and restart the API to try streaming locally without a provider key. Open Assistant to chat and Settings → AI providers and models → View AI usage to inspect your account. By default, AI is disabled.
 
 For live InferHub, configure the server-only key, the approved model list, price ceilings, and the Assistant purpose route. See [AI Engine](docs/AI_ENGINE.md) for the configuration fields, endpoints, budget behavior, and privacy boundary. Run `pnpm test` against local PostgreSQL to verify the engine without paid calls.
+
+
+## Phase 3 Assistant and Personal
+
+Apply the new migration with `pnpm --filter @jarvis/api db:migrate`. The mock routes support chat and memory with `JARVIS_AI_MODE=mock`. If using explicitly configured model routes, add a `memory_extraction` route to an approved model with structured output enabled. `JARVIS_CONTEXT_TOKENS` defaults to 2400.
+
+Assistant saves chats to your account. Open its history to search, rename, archive, or delete them. Personal manages memory and projects. Settings → Privacy and security controls context, extraction consent, optional automatic confirmation, and conversation retention. Existing device-only memory and project previews stay on the original device. Phase 3 screens read account data and do not import preview entries. See [Memory Engine](docs/MEMORY_ENGINE.md) and [Context Engine](docs/CONTEXT_ENGINE.md).

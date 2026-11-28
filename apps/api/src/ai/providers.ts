@@ -200,7 +200,12 @@ export class MockProvider implements AiProvider {
 
   async complete(request: CompletionRequest, signal: AbortSignal) {
     signal.throwIfAborted();
-    const text = request.structured ? JSON.stringify({ summary: 'A little clarity' }) : mockText;
+    const evidence = request.messages.at(-1)?.content ?? '';
+    const hint = request.messages[0]?.content.match(/Local relationship: (equivalent|different|archive)$/)?.[1];
+    const action = hint === 'equivalent' ? 'MERGE' : hint === 'different' ? 'UPDATE' : hint === 'archive' ? 'ARCHIVE' : 'CREATE';
+    const text = request.structured?.name === 'jarvis_memory_decision'
+      ? JSON.stringify({ action, confidence: 0.99, evidence })
+      : request.structured ? JSON.stringify({ summary: 'A little clarity' }) : mockText;
     const usage = {
       inputTokens: request.messages.reduce((count, message) => count + Math.ceil(Buffer.byteLength(message.content) / 4), 0),
       outputTokens: Math.ceil(Buffer.byteLength(text) / 4),

@@ -1,1 +1,1 @@
-export { History as default } from '../src/screens/assistant';
+export { History as default } from '../src/screens/conversations';

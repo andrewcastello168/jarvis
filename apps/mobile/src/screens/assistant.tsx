@@ -1,29 +1,33 @@
 import { useRouter } from 'expo-router';
-import { ArrowUp, ArrowUpRight, AudioLines, Clock3, RotateCcwClock as HistoryIcon, MessageCircle, Orbit, Sparkles, Square } from '../icons';
+import { ArrowUp, ArrowUpRight, AudioLines, RotateCcwClock as HistoryIcon, Orbit, Plus, Square } from '../icons';
 import { type ComponentRef, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useConversation } from '../assistant-session';
 import { suggestions } from '../data';
 import { OrbitMark } from '../orb';
 import { useJarvis } from '../state';
 import { font, space } from '../theme';
 import { useAiResource } from './ai';
 import { MarkdownResponse } from './markdown';
-import { BackButton, Button, Copy, Display, IconButton, Label, Notice, PageHeading, Row, Screen, StateView, Tag, useTactile } from '../ui';
+import { Button, Copy, Display, IconButton, Label, LoadingView, Notice, PageHeading, Screen, Tag, useTactile } from '../ui';
 
 export function Assistant() {
   const router = useRouter();
-  const { colors, conversations, startConversation, stopConversation, reducedMotion, online, ai, account } = useJarvis();
+  const { colors, reducedMotion, online, ai, account } = useJarvis();
+  const chat = useConversation();
+  const conversations = chat.turns;
+  const memory = chat.chat?.memory;
   const [prompt, setPrompt] = useState('');
   const [focused, setFocused] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const tactile = useTactile();
   const metadata = useAiResource(ai.config);
-  const pending = conversations.some(item => item.status === 'thinking' || item.status === 'responding');
-  const canSend = !!prompt.trim() && !pending && online && metadata.data?.available === true;
+  const pending = chat.generating;
+  const canSend = !!prompt.trim() && !pending && online && metadata.data?.available === true && !chat.chat?.archivedAt && !chat.loading && (!chat.id || !!chat.chat);
 
   function send() {
     if (!canSend) return;
-    startConversation(prompt.trim());
+    void chat.send(prompt.trim());
     setPrompt('');
     Keyboard.dismiss();
   }
@@ -33,25 +37,43 @@ export function Assistant() {
       <TextInput ref={input} style={[styles.composerInput, { color: colors.ink }]}
         accessibilityLabel="Message JARVIS" placeholder="Ask JARVIS anything…" placeholderTextColor={colors.faint}
         multiline maxLength={600} value={prompt} onChangeText={setPrompt} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
-      {pending ? <IconButton icon={Square} label="Stop generation" filled onPress={stopConversation} /> :
+      {pending ? <IconButton icon={Square} label="Stop generation" filled onPress={chat.stop} disabled={!chat.busy} /> :
         <IconButton icon={ArrowUp} label="Send message" filled disabled={!canSend} onPress={send} />}
     </View>
-    <Copy tone="muted" style={styles.composerNote}>Chat history clears when this app session ends.</Copy>
+    <Copy tone="muted" style={styles.composerNote}>{chat.chat?.archivedAt ? 'Archived conversation' : 'Saved to your JARVIS account'}</Copy>
   </View>;
 
   return <Screen footer={composer} followContent={conversations.length > 0}>
-    <PageHeading title="Assistant" description="A space to think things through."
+    <PageHeading title="Assistant" description={chat.chat?.title ?? "A space to think things through."}
       action={<View style={styles.headerActions}>
+        <IconButton icon={Plus} label="Start new conversation" disabled={!chat.id || chat.busy}
+          onPress={() => { router.replace('/assistant'); setPrompt(''); }} />
         <IconButton icon={HistoryIcon} label="Conversation history" onPress={() => router.push('/history')} />
         <IconButton icon={AudioLines} label="Open Voice Mode" onPress={() => router.push('/voice')} />
       </View>} />
     <View style={styles.context}>
-      <Tag>{metadata.data?.mode === 'mock' ? 'Local simulation' : 'Temporary chat'}</Tag>
+      <Tag>{metadata.data?.mode === 'mock' ? 'Local simulation' : 'Saved chat'}</Tag>
       <View style={styles.contextHint}>
         <Orbit size={14} color={colors.accent} />
-        <Copy tone="muted" style={{ fontSize: 12 }}>{account?.preferences.privacy.personalization === false ? 'Current message only' : 'Recent chat context'}</Copy>
+        <Copy tone="muted" style={{ fontSize: 12 }}>{account?.preferences.privacy.personalization === false ? 'Current message only' : 'Personal context allowed'}</Copy>
       </View>
     </View>
+    {chat.sources.length > 0 && <Copy tone="muted" style={{ marginTop: 10, fontSize: 12 }}>
+      Used context from {chat.sources.map(source => source === 'memory' ? 'memory' : source).join(', ')}.
+    </Copy>}
+    {!!(memory?.active || memory?.suggested) && <View style={styles.serviceNote}>
+      <Copy tone="muted" style={{ fontSize: 12 }}>{memory?.suggested
+        ? 'JARVIS has a memory suggestion from this chat.' : 'This chat contributed to your memory.'}</Copy>
+      <Button kind="quiet" label={memory?.suggested ? 'Review memory suggestions' : 'View personal memory'}
+        onPress={() => router.push({ pathname: '/personal', params: { section: 'Memory' } })} />
+    </View>}
+    {chat.error && <View style={styles.serviceNote}>
+      <Notice danger text={chat.error} />
+      <Button label="Reload conversation" kind="outline" onPress={chat.refresh} />
+    </View>}
+    {chat.loading && <LoadingView />}
+    {chat.chat?.archivedAt && <Notice text="Restore this conversation from History to reply." />}
+    {chat.hasOlder && <Button kind="quiet" label="Load earlier messages" onPress={() => void chat.loadOlder()} />}
     {(metadata.error || metadata.data?.available === false) && <View style={styles.serviceNote}>
       <Notice danger text={metadata.error || 'The AI provider is unavailable.'} />
       <Button kind="outline" label="Check provider again" onPress={metadata.retry} />
@@ -59,7 +81,7 @@ export function Assistant() {
     {metadata.data?.mode === 'inferhub' && <View style={styles.serviceNote}>
       <Copy tone="muted" style={{ fontSize: 12 }}>InferHub and its upstream services process messages sent to Assistant.</Copy>
     </View>}
-    {conversations.length === 0 ? <View style={styles.empty}>
+    {!chat.loading && !chat.error && conversations.length === 0 ? <View style={styles.empty}>
       <View style={[styles.emptyMark, { backgroundColor: colors.accentWash, borderColor: colors.border }]}><OrbitMark size={43} /></View>
       <Display size={39}>What’s on your mind?</Display>
       <Copy tone="muted">Start with a question or try one of these prompts.</Copy>
@@ -77,47 +99,28 @@ export function Assistant() {
           <OrbitMark size={21} /><Label accent>{metadata.data?.mode === 'mock' ? 'JARVIS · LOCAL SIMULATION' : 'JARVIS'}</Label>
         </View>
         {!!item.response && <MarkdownResponse text={item.response} />}
-        {item.status === 'thinking' && <View accessibilityLiveRegion="polite" style={styles.thinking}>
+        {item.status === 'generating' && !item.response && <View accessibilityLiveRegion="polite" style={styles.thinking}>
           {!reducedMotion && <ActivityIndicator size="small" color={colors.accent} />}
           <Copy tone="muted">Thinking…</Copy>
         </View>}
-        {item.status === 'responding' && <Copy accessibilityLiveRegion="polite" tone="muted">Responding…</Copy>}
-        {item.status === 'stopped' && <Copy accessibilityLiveRegion="polite" tone="muted">Generation stopped.</Copy>}
-        {item.error && <View style={styles.serviceNote}>
+        {item.status === 'generating' && !!item.response && <Copy accessibilityLiveRegion="polite" tone="muted">Responding…</Copy>}
+        {item.status === 'cancelled' && <>
+          <Copy accessibilityLiveRegion="polite" tone="muted">Generation stopped.</Copy>
+          {!chat.chat?.archivedAt && item.id === conversations.at(-1)?.id && <Button label="Retry stopped response" kind="quiet"
+            disabled={pending || !online} onPress={() => void chat.send(item.prompt, item)} />}
+        </>}
+        {item.error && item.status !== 'cancelled' && <View style={styles.serviceNote}>
           <Notice danger text={item.error.message} />
           {item.error.code === 'AI_BUDGET_EXCEEDED' && <Button kind="outline" label="View AI usage" onPress={() => router.push('/ai-usage')} />}
-          {item.error.code === 'INPUT_LIMIT' && <Button kind="outline" label="Clear conversation" disabled={pending} onPress={() => router.push('/history')} />}
-          {item.error.retryable && <>
+          {item.error.code === 'INPUT_LIMIT' && <Button kind="outline" label="Start a new chat" disabled={pending} onPress={() => router.replace('/assistant')} />}
+          {item.error.retryable && !chat.chat?.archivedAt && item.id === conversations.at(-1)?.id && <>
             <Copy tone="muted" style={{ fontSize: 12 }}>Retry starts a new request. Usage from an interrupted request may still count.</Copy>
             <Button kind="outline" label="Retry message" disabled={pending || !online || metadata.data?.available === false}
-              onPress={() => startConversation(item.prompt, item.id)} />
+              onPress={() => void chat.send(item.prompt, item)} />
           </>}
         </View>}
       </View>)}
     </View>}
-  </Screen>;
-}
-
-export function History() {
-  const { conversations, clearConversations } = useJarvis();
-  const router = useRouter();
-  const [confirm, setConfirm] = useState(false);
-  return <Screen full>
-    <PageHeading title="Conversations" back={<BackButton fallback="/assistant" />} description="Messages from this app session." />
-    {!conversations.length ? <StateView icon={MessageCircle} title="A fresh conversation." description="Prompts you send in this session appear here."
-      action="Go to Assistant" onPress={() => router.replace('/assistant')} /> : <>
-      <Notice icon={Clock3} text="History clears when this app session ends." />
-      {[...conversations].reverse().map(item => <Row key={item.id} title={item.prompt} icon={Sparkles}
-        subtitle={new Date(item.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} onPress={() => router.replace('/assistant')} />)}
-      <View style={{ marginTop: 18, gap: 8 }}>
-        {confirm && <Notice text="Clear every message in this session?" />}
-        <Button kind="outline" label={confirm ? 'Confirm clear' : 'Clear session history'} onPress={() => {
-          if (confirm) { clearConversations(); setConfirm(false); }
-          else setConfirm(true);
-        }} />
-        {confirm && <Button kind="quiet" label="Cancel" onPress={() => setConfirm(false)} />}
-      </View>
-    </>}
   </Screen>;
 }
 

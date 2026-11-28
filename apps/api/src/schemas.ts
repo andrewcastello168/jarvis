@@ -37,10 +37,18 @@ export const preferencesPatch = z.strictObject({
   theme: z.enum(['dark', 'light', 'system']).optional(),
   notifications: z.strictObject({ briefing: z.boolean().optional(), reminders: z.boolean().optional() }).optional(),
   discovery: z.strictObject({ explore: z.boolean().optional() }).optional(),
-  privacy: z.strictObject({ personalization: z.boolean().optional() }).optional(),
+  privacy: z.strictObject({
+    personalization: z.boolean().optional(), automaticMemory: z.boolean().optional(), memoryAutoConfirm: z.boolean().optional(),
+    conversationRetentionDays: z.union([z.literal(30), z.literal(90), z.literal(365)]).optional(),
+  }).optional(),
   voice: z.strictObject({ transcript: z.boolean().optional(), haptics: z.boolean().optional() }).optional(),
 });
 
 export function normalizeTopic(topic: string) {
   return topic.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+
+export function calendarDate(value: Date | string | null) {
+  if (!(value instanceof Date)) return value;
+  return [value.getFullYear(), value.getMonth() + 1, value.getDate()].map((part, index) => String(part).padStart(index ? 2 : 4, '0')).join('-');
 }

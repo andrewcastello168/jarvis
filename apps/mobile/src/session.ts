@@ -56,9 +56,9 @@ async function send<T>(path: string, options: RequestOptions = {}, accessToken?:
   } finally { clearTimeout(timer); }
 }
 
-type ChatMessage = { role: 'user' | 'assistant'; content: string };
-type ChatRequest = { requestId: string; messages: ChatMessage[] };
-type ChatEvent = { type: 'delta'; text: string } | { type: 'done' } |
+export type ChatRequest = { requestId: string; conversationId: string } & ({ message: string } | { retryOf: string });
+export type ChatProgress = { type: 'delta'; text: string } | { type: 'context'; sources: string[] };
+type ChatEvent = ChatProgress | { type: 'done' } |
   { type: 'error'; error: { code: string; message: string; retryable: boolean } };
 
 async function openChat(input: ChatRequest, accessToken: string, signal: AbortSignal) {
@@ -78,7 +78,7 @@ async function openChat(input: ChatRequest, accessToken: string, signal: AbortSi
   }
 }
 
-async function readChat(response: Awaited<ReturnType<typeof openChat>>, signal: AbortSignal, onDelta: (text: string) => void) {
+async function readChat(response: Awaited<ReturnType<typeof openChat>>, signal: AbortSignal, onProgress: (event: ChatProgress) => void) {
   const reader = response.body?.getReader();
   const interrupted = () => new ApiFailure(0, 'STREAM_INTERRUPTED', 'The response was interrupted. You can start a new request.');
   if (!reader) throw interrupted();
@@ -98,8 +98,9 @@ async function readChat(response: Awaited<ReturnType<typeof openChat>>, signal: 
         const event = JSON.parse(line) as ChatEvent;
         if (event.type === 'done') return;
         if (event.type === 'error') throw new ApiFailure(0, event.error.code, event.error.message, event.error.retryable);
-        if (event.type !== 'delta' || typeof event.text !== 'string') throw interrupted();
-        onDelta(event.text);
+        if (event.type === 'delta' && typeof event.text === 'string' ||
+          event.type === 'context' && Array.isArray(event.sources)) onProgress(event);
+        else throw interrupted();
       }
     }
     throw interrupted();
@@ -188,7 +189,7 @@ export class SessionClient {
     return this.withAccess(access => send<T>(path, options, access));
   }
 
-  async streamChat(input: ChatRequest, signal: AbortSignal, onDelta: (text: string) => void) {
+  async streamChat(input: ChatRequest, signal: AbortSignal, onProgress: (event: ChatProgress) => void) {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort', cancel, { once: true });
@@ -196,7 +197,7 @@ export class SessionClient {
     const timer = setTimeout(cancel, 145_000);
     try {
       const response = await this.withAccess(access => openChat(input, access, controller.signal));
-      await readChat(response, controller.signal, onDelta);
+      await readChat(response, controller.signal, onProgress);
     } catch (error) {
       if (controller.signal.aborted && !signal.aborted) {
         throw new ApiFailure(504, 'AI_TIMEOUT', 'Generation timed out. You can try again.');

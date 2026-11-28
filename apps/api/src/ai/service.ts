@@ -9,11 +9,6 @@ import { InferHubProvider, MockProvider } from './providers';
 export const AI_PROVIDER_OVERRIDE = Symbol('AI_PROVIDER_OVERRIDE');
 
 type EngineInput = { userId: string; requestId: string; purpose: Purpose; messages: Message[]; structured?: StructuredOutput };
-const system: Message = {
-  role: 'system',
-  content: 'You are JARVIS, a thoughtful assistant. Be useful, concise, and honest about uncertainty. Format readable answers in Markdown when useful.',
-};
-
 @Injectable()
 export class BrainService implements OnModuleInit {
   private readonly provider?: AiProvider;
@@ -50,11 +45,16 @@ export class BrainService implements OnModuleInit {
     return this.ledger.summary(userId);
   }
 
-  async chat(userId: string, requestId: string, messages: Message[], signal: AbortSignal) {
-    // The only personal setting used here determines whether older chat turns can leave the device.
-    const row = await this.db<{ user_id: string; privacy: { personalization?: boolean } }>('jarvis_preferences').where({ user_id: userId }).first('privacy');
-    const context = row?.privacy.personalization === false ? messages.slice(-1) : messages;
-    return this.prepare({ userId, requestId, purpose: 'assistant_chat', messages: [system, ...context] }, true, signal);
+  route(purpose: Purpose) {
+    return this.config.ai.models.find(model => model.enabled && model.id === this.config.ai.routes[purpose]);
+  }
+
+  canRun(purpose: Purpose) {
+    return !!this.provider?.available && !!this.route(purpose);
+  }
+
+  chat(userId: string, requestId: string, messages: Message[], signal: AbortSignal) {
+    return this.prepare({ userId, requestId, purpose: 'assistant_chat', messages }, true, signal);
   }
 
   async complete(input: EngineInput, signal: AbortSignal) {
@@ -64,8 +64,7 @@ export class BrainService implements OnModuleInit {
 
   private async prepare(input: EngineInput, streaming: boolean, signal: AbortSignal) {
     const provider = this.provider;
-    const { ai } = this.config;
-    const model = ai.models.find(model => model.enabled && model.id === ai.routes[input.purpose]);
+    const model = this.route(input.purpose);
     if (!provider?.available || !model) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
     if ((streaming && !model.streaming) || (input.structured && !model.structuredOutput)) {
       throw new AiFailure('MODEL_CAPABILITY', true);
@@ -80,6 +79,7 @@ export class BrainService implements OnModuleInit {
     const combined = AbortSignal.any([signal, deadline]);
 
     return {
+      model: { provider: provider.key, id: model.id },
       execute: async (delta?: (text: string, signal: AbortSignal) => Promise<void>) => {
         let usage: TokenUsage | undefined;
         let text = '';
