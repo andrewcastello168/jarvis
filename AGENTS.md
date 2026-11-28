@@ -7,3 +7,5 @@ Use the existing pnpm workspace and keep API and mobile changes in their owning 
 For authentication or database changes, read [Database](docs/DATABASE.md) and [Architecture](docs/ARCHITECTURE.md). Derive ownership from the authenticated session and keep migration, API, and test work on the local JARVIS Compose database. Use `pnpm lint`, `pnpm typecheck`, and `pnpm test` for Phase 1B changes. The integration tests create and remove their own schema.
 
 For AI changes, read [AI Engine](docs/AI_ENGINE.md). Keep standard tests on the mock or a stubbed transport. Treat prompts and model responses as private and untrusted. Use purpose-based routing and the existing transactional ledger for any request that can incur a provider charge.
+
+For Discovery changes, read [Discovery Engine](docs/DISCOVERY_ENGINE.md). Keep source ingestion account-independent and AI-free. Route feed traffic through the restricted outbound client. Use local PostgreSQL and deterministic transports for standard discovery tests. Run live validation only for explicitly selected public feeds.

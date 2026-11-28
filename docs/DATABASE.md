@@ -1,6 +1,6 @@
 # JARVIS database
 
-PostgreSQL stores account data and durable product state. Phase 1B targets the local Docker Compose service at `127.0.0.1:55432/jarvis_dev`. Planned tables below describe the target design. The Phase 1B migration creates the account tables. Phases 2 and 3 add AI accounting and Assistant data through the same JARVIS Knex metadata.
+PostgreSQL stores account data and durable product state. Phase 1B targets the local Docker Compose service at `127.0.0.1:55432/jarvis_dev`. Planned tables below describe the target design. The Phase 1B migration creates the account tables. Phases 2 through 4A add AI accounting, Assistant data, and public discovery through the same JARVIS Knex metadata.
 
 ## Implemented schema
 
@@ -75,12 +75,22 @@ erDiagram
 
 Retention is based on last conversation activity, with a 30, 90, or 365 day setting and a default of 90. Expired conversations are hidden from the app and retrieval. An authenticated, explicit deletion permanently removes expired transcripts. There is no automatic destructive maintenance. The account is capped at 500 conversations, roughly 2,000 message rows per conversation, 5,000 memory and suppression rows, and 200 projects. Memory deletion removes content and evidence, including history, and preserves owner-scoped hashes to suppress revival. See [Memory Engine](MEMORY_ENGINE.md) and [Context Engine](CONTEXT_ENGINE.md).
 
+## Phase 4A shared discovery
+
+Migration `202611280004_phase_4a_discovery.cjs` adds three shared tables with UUID primary keys. None stores a user ID.
+
+| Table | Fields and constraints |
+| --- | --- |
+| `jarvis_sources` | Name, description, unique normalized endpoint, hostname, public website, connector, feed ID, topics, language, full-content permission, polling interval and schedule, last attempt and last success, consecutive failures, host Retry-After deadline, validators, lease owner/token/deadline, status, origin, and UTC creation/update time. A partial active due index and a hostname/start index support claiming. |
+| `jarvis_articles` | Primary source FK, additional attribution UUIDs, source-scoped external ID, unique canonical URL, title, plain text excerpt and permitted body, author, image metadata, fingerprint, identity digests, topics, language, publication and collection times, and UTC creation/update time. Unique primary source and external ID or strong fingerprint keys support deduplication. GIN indexes support identity aliases and topic filtering. |
+| `jarvis_polling_logs` | Source FK, unique attempt UUID, outcome, HTTP status, fetched/new/duplicate/skipped counts, duration, sanitized error code and message, and UTC start/completion times. Indexed by source and attempt time and by completion for retention. |
+
+Short claim and completion transactions surround network collection. The application checks the fencing token and lease before committing. Completed logs use a bounded retention window. Article attribution preserves the first source and records subsequent matches. See [Discovery Engine](DISCOVERY_ENGINE.md).
+
 ## Planned relationships
 
 ```mermaid
 erDiagram
-  JARVIS_SOURCES ||--o{ JARVIS_ARTICLES : publishes
-  JARVIS_SOURCES ||--o{ JARVIS_POLLING_LOGS : polls
   JARVIS_USERS ||--o{ JARVIS_FEED : receives
   JARVIS_ARTICLES ||--o{ JARVIS_FEED : ranks
   JARVIS_USERS ||--o{ JARVIS_FEEDBACK : writes
@@ -102,9 +112,6 @@ Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed
 
 | Planned table | Columns and key/index plan | Ownership and retention |
 | --- | --- | --- |
-| `jarvis_sources` | normalized endpoint, connector type, display name, topics, interval, next/last poll, failure count, ETag, Last-Modified, lease owner/expiry/token, status. Unique normalized endpoint/type, partial due-time index, topic GIN. | Shared public catalog. Keep public URLs and sanitized metadata. Disable sources before removing them. |
-| `jarvis_articles` | source FK, remote ID, canonical URL, content fingerprint, sanitized title/body/excerpt, author, published/fetched times, topics, language. Partial unique source/remote ID and canonical URL/fingerprint dedup keys, topic GIN and published index. | Shared metadata and permitted content. Respect removal and rights requests, retaining minimal tombstones when required. |
-| `jarvis_polling_logs` | source FK, attempt ID, outcome, timestamps, response status, total items, sanitized failure code. Index source and start time. | Operational only. Keep short retention and redact URLs containing secrets. |
 | `jarvis_feed` | user/article FK, rank score, reason, policy/version, seen time, expiry. Unique user/article, index user/score/freshness. | Private qualifying recommendations and bounded history. |
 | `jarvis_feedback` | user/article FK, vote, bookmark, timestamps. Unique user/article, index user and bookmarks. | Private, user can retract. Decay older relevance signals. |
 | `jarvis_watchlists` | user/source FK, enabled, preference settings. Unique user/source, index source for dependency cleanup. | Private; following a source does not duplicate its polling. |
@@ -121,7 +128,7 @@ Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed
 
 ## Planned Radar and integrations
 
-A scheduler enqueues due public sources. Workers claim each source once with a short lease and fencing token, issue bounded conditional HTTP requests with ETag and Last-Modified, parse RSS/Atom or a supported API connector, and deduplicate before storage. A 304 updates scheduling without writing articles. Retry uses capped exponential backoff with jitter. Expired leases allow recovery and stale leases cannot write. Polling and article storage are deterministic and require zero AI calls.
+Phase 4A already collects shared public RSS and Atom articles. Later discovery phases add user-specific ranking and automated registration.
 
 Candidate selection first applies inexpensive topic, keyword, time, language, watchlist, and duplicate filters. A bounded batch of candidates then goes to a provider-independent scorer with compact, consented personal context. Rank thresholds are configurable heuristics. Include direct interest matches, related matches, and a capped exploration share. Store only qualifying recommendations. Feedback changes filtering and ranking weights. Automatic Source Discovery uses a separately configured search provider to find public feeds, then validates, deduplicates, and registers eligible RSS or Atom sources for ordinary scheduled polling.
 

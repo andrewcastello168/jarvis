@@ -1,0 +1,90 @@
+# Discovery Engine
+
+Phase 4A adds a public source catalog, article collector, and polling health. A source is polled once for all accounts. The collector never reads profiles, memories, or other account data. Discovery makes zero AI requests and writes zero usage charges.
+
+## Local operation
+
+Run the JARVIS Compose database and migrate before using Discovery. No feeds are installed by default. Registration fetches and parses the feed through the restricted HTTP client. It stores the validated destination and makes the source due. A source stays “Awaiting first update” until a successful polling cycle. Fields such as name, topics, polling interval, language, publisher website, and permitted full-content storage are operator configuration.
+
+From the repository root, run these with local PostgreSQL. Use an absolute registration path because the script executes from the API workspace.
+
+```sh
+pnpm db:up
+pnpm --filter @jarvis/api db:migrate
+pnpm --filter @jarvis/api discovery register "$(pwd)/docs/discovery-sources.example.json"
+pnpm --filter @jarvis/api discovery list
+pnpm --filter @jarvis/api discovery poll
+```
+
+The [example registry](discovery-sources.example.json) contains candidate science, sports, photography, and economics feeds. Review publisher terms and select the entries you may collect. Each successful entry is registered independently. A failed entry leaves no source behind and returns a nonzero status for the command. Use a publisher’s final HTTPS endpoint when a feed redirects across hosts. Standard tests use fixtures.
+
+| Command after `pnpm --filter @jarvis/api discovery` | Behavior |
+| --- | --- |
+| `register /absolute/file.json` | Validate and register one JSON object or up to 20 entries. Optional `connector` pins `rss` or `atom`. |
+| `list` | Show the registry and source health. |
+| `enable UUID`, `disable UUID` | Set source status. Disabling also revokes the active lease. |
+| `interval UUID SECONDS` | Set the interval from 60 to 86,400 seconds and reschedule the source. |
+| `poll` | Process one bounded batch of due sources. |
+| `poll UUID` | Manually select an active source regardless of its schedule. Existing leases and host cooldown still apply. |
+| `health UUID`, `logs UUID` | Show one source’s health and up to 30 recent sanitized attempts. |
+
+For example, run these after finding a source UUID. Use a delay longer than the configured host gap.
+
+```sh
+SOURCE_ID='00000000-0000-4000-8000-000000000000' # Replace with the registered source UUID.
+pnpm --filter @jarvis/api discovery poll "$SOURCE_ID"
+sleep 4
+pnpm --filter @jarvis/api discovery poll "$SOURCE_ID"
+pnpm --filter @jarvis/api discovery logs "$SOURCE_ID"
+```
+
+In the RSS test fixture, the first HTTP 200 reports three items, two inserts, and one skipped item with no safe URL. Repeating the same HTTP 200 reports three items, zero inserts, two duplicates, and one skipped item. A server that returns 304 yields zero writes and a successful update with its previous validators still intact. The integration suite checks both paths.
+
+## Connectors and storage
+
+A `SourceConnector` identifies one format and normalizes a response into shared feed and article fields. RSS 2.0 and Atom connectors use the namespace-aware Saxes XML parser. Malformed optional values are omitted. Items require a usable title and HTTPS link. Image metadata is collected when the feed provides it. The backend and app make no image requests. The optional full-text field is plain text from an inline feed entry and defaults to off. Set `allowFullContent` only where redistribution is permitted. Publishers’ linked article pages are never fetched.
+
+The schema uses only `jarvis_sources`, `jarvis_articles`, and `jarvis_polling_logs`. The first committed article row keeps a primary publisher reference. Cross-feed URL matches add secondary attributions. A short serialized transaction uses canonical links and source-scoped external IDs as identity keys. An additional source-scoped fingerprint can match exact strong content where author, publication timestamp, same hostname, and an excerpt of at least 160 characters agree. Titles alone are insufficient. Unambiguous alternate identities are kept as bounded digests. An item whose known identities disagree is skipped and counted. A canonical HTTPS URL and the primary external ID have database uniqueness constraints. See [Database](DATABASE.md).
+
+An explicitly supported API connector can be added using a named adapter, its own parser and strictly allowed requests, and a schema migration to add its type. A database URL alone cannot select or invoke arbitrary API behavior.
+
+## Polling and retention
+
+A claim transaction takes a short advisory lock, selects due active rows with `FOR UPDATE SKIP LOCKED`, and writes a lease, fencing token, and running log. Across scheduler instances, it admits at most one active poll against a hostname and enforces a start gap between polling attempts. An upstream Retry-After also pauses sibling sources on that hostname. It starts only as many leases as it can immediately process. External HTTP and parsing happen outside transactions. A short completion transaction checks the owner, token, source status, and lease deadline before updating articles or health. An expired lease closes its old log when another worker claims the source. A stale result is discarded.
+
+The timeout covers DNS, connection, response, and same-host redirects. Conditional request headers travel only to that host. An accepted 200 updates validators only after successful parsing and persistence. A 304 advances the source schedule without reprocessing articles. Failure leaves existing validators and last success intact. The next attempt is scheduled with capped exponential delay and jitter, respecting valid `Retry-After` for up to 24 hours. Failures are isolated by source. Shutdown cancels requests and waits for the cycle to settle.
+
+A cycle removes up to 1,000 completed logs older than the configured window. Operations retain individual attempts for 14 days by default. Registered sources and articles remain until the operator applies a publisher-removal or retention policy. Pausing a source leaves its collected articles available. The read API omits internal endpoints, lease information, validators, and error details.
+
+## Security and configuration
+
+Outbound fetching accepts HTTPS on port 443 for named hosts. It rejects URL credentials and common secret query keys, private/reserved addresses, unsafely mixed DNS answers, and cross-host redirects. The HTTPS connection uses the validated IP while preserving certificate verification for the original hostname and checks the connected peer. Every same-host redirect gets fresh DNS validation. The collector requests identity encoding and refuses compressed bodies. Header size, payload bytes, XML depth, element count, attribute count, and entries per response are capped. DTDs and entity expansion are disabled. Feed HTML is converted to bounded text and stripped of executable markup. The app renders text and offers an explicit link to the HTTPS publisher.
+
+| Variable | Default |
+| --- | --- |
+| `JARVIS_DISCOVERY_SCHEDULER` | `false`. Enable the in-process scheduler explicitly for local development. |
+| `JARVIS_DISCOVERY_TICK_MS` | `10000` between local ticks. |
+| `JARVIS_DISCOVERY_BATCH_SIZE` | `8` sources per cycle. Maximum 20. |
+| `JARVIS_DISCOVERY_CONCURRENCY` | `3` concurrent sources. Maximum 8. |
+| `JARVIS_DISCOVERY_TIMEOUT_MS` | `6500` per feed. Maximum 20,000. |
+| `JARVIS_DISCOVERY_MAX_BYTES` | `786432` per response. Maximum 2 MiB. |
+| `JARVIS_DISCOVERY_HOST_GAP_MS` | `3000` between polling starts on the same hostname. |
+| `JARVIS_DISCOVERY_LOG_DAYS` | `14` days for completed operational logs. |
+
+For a future serverless deployment, keep the in-process scheduler off. Supabase Cron can call a dedicated internal HTTPS job endpoint on the deployment that validates a service-only credential or expiring signed request before running exactly one bounded `runCycle`. Set batch size and timeouts below the deployment deadline, pass request cancellation to the poller, and use an ingestion-only database role. The ordinary app token must not authorize that endpoint. Cron and this administrative route remain deployment work.
+
+## Authenticated read API
+
+- `GET /discovery/sources?limit=24&offset=0` returns names, classifications, public websites, availability, and the last successful update.
+- `GET /discovery/articles?limit=24&offset=0&sourceId=UUID` returns the latest shared articles, newest publication first with collection time as the fallback. The source filter includes secondary attribution.
+- `GET /discovery/articles/UUID` adds permitted content and language. Publisher links and attribution are presented separately from article text.
+
+The Radar Latest view shows a shared, unranked collection. Sources shows real registry status. For You, Watchlist, and Saved await the next phase.
+
+## Verification
+
+The automated suite uses deterministic RSS, Atom, and transport fixtures with an isolated local PostgreSQL schema. It checks migrations in both directions, duplicate and conditional polling, lease recovery, and zero AI requests and usage rows. Chromium exercised the exported web app across both themes at 320, 390, and 430 px. The captures use test feeds. Live validation could not establish a connection to the example publishers from the development environment. [Dark browser captures](screenshots/phase-4a-dark.jpg) · [Light browser captures](screenshots/phase-4a-light.jpg)
+
+## Phase 4B boundary
+
+Phase 4B can use the shared article IDs, topics, timestamp, and sanitized text for low-cost candidate filtering. It can use active interests, goals, projects, and relevant confirmed memories under the existing consent rules. Only qualifying candidates should reach bounded, batched AI relevance scoring. A new personalized layer will persist qualifying results in `jarvis_feed` and add user feedback and topic subscriptions. Ingestion remains independent of that layer. Automatic Source Discovery belongs to Phase 4C.

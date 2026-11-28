@@ -1,0 +1,30 @@
+[
+  {
+    "name": "NASA News Releases",
+    "endpoint": "https://www.nasa.gov/news-release/feed/",
+    "website": "https://www.nasa.gov/news/",
+    "topics": ["science", "space", "education"],
+    "intervalSeconds": 1800
+  },
+  {
+    "name": "BBC Football",
+    "endpoint": "https://feeds.bbci.co.uk/sport/football/rss.xml",
+    "website": "https://www.bbc.co.uk/sport/football",
+    "topics": ["sport", "football"],
+    "intervalSeconds": 1800
+  },
+  {
+    "name": "DPReview News",
+    "endpoint": "https://www.dpreview.com/feeds/news.xml",
+    "website": "https://www.dpreview.com/",
+    "topics": ["photography", "equipment"],
+    "intervalSeconds": 3600
+  },
+  {
+    "name": "European Central Bank Press Releases",
+    "endpoint": "https://www.ecb.europa.eu/rss/press.html",
+    "website": "https://www.ecb.europa.eu/press/",
+    "topics": ["economics", "business"],
+    "intervalSeconds": 3600
+  }
+]

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Field Notes Weekly</title>
+    <link>https://fieldnotes.example.com/</link>
+    <description>Experiments in photography and outdoor learning.</description>
+    <language>en-US</language>
+    <category>Photography</category>
+    <item>
+      <guid isPermaLink="false">field:morning-light</guid>
+      <link>https://fieldnotes.example.com/stories/morning-light?utm_source=rss&amp;issue=2#read</link>
+      <title>Finding the quiet light</title>
+      <description><![CDATA[<p>A field guide to morning light, simple compositions, and the habits that make better photographs. Let your eyes adjust before moving closer, and look for the parts of a scene that catch the light first.</p><script>DO_NOT_STORE</script>]]></description>
+      <content:encoded><![CDATA[<p>Long-form feed text reserved for licensed sources.</p>]]></content:encoded>
+      <dc:creator>River Wells</dc:creator>
+      <category>Photography</category>
+      <category>Outdoors</category>
+      <pubDate>Thu, 27 Nov 2025 09:00:00 GMT</pubDate>
+      <media:thumbnail url="https://fieldnotes.example.com/images/ridge.jpg" width="800" height="450" />
+    </item>
+    <item>
+      <guid isPermaLink="false">field:city-walk</guid>
+      <link>https://fieldnotes.example.com/stories/city-walk</link>
+      <title>Five frames from a city walk</title>
+      <description>A simple assignment for seeing familiar streets differently.</description>
+      <pubDate>unknown date</pubDate>
+    </item>
+    <item>
+      <guid>opaque-guid</guid>
+      <title>Entry with no safe link</title>
+      <link>file:///private/notes</link>
+    </item>
+  </channel>
+</rss>

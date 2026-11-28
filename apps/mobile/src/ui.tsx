@@ -175,11 +175,13 @@ export function Segments<T extends string>({ values, current, onChange, compact 
   const { colors } = useJarvis();
   const tactile = useTactile();
   const [focused, setFocused] = useState<T | null>(null);
-  return <View accessibilityRole="tablist" style={[styles.segments, { borderBottomColor: colors.border }]}>
+  const tight = compact && values.length > 4;
+  return <View accessibilityRole="tablist" style={[styles.segments, tight && { gap: 0 }, { borderBottomColor: colors.border }]}>
     {values.map(value => (
-      <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: value === current }}
+      <Pressable key={value} accessibilityRole="tab" aria-selected={Platform.OS === 'web' ? value === current : undefined}
+        accessibilityState={{ selected: Platform.OS === 'web' ? undefined : value === current }}
         onFocus={() => setFocused(value)} onBlur={() => setFocused(null)} onPress={() => { tactile(); onChange(value); }}
-        style={({ pressed }) => [styles.segment, compact && { paddingHorizontal: 6 }, {
+        style={({ pressed }) => [styles.segment, compact && { paddingHorizontal: tight ? 3 : 6 }, {
           borderBottomColor: value === current ? colors.accent : 'transparent',
           backgroundColor: pressed || focused === value ? colors.surface : 'transparent',
         }]}>

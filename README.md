@@ -100,3 +100,7 @@ For live InferHub, configure the server-only key, the approved model list, price
 Apply the new migration with `pnpm --filter @jarvis/api db:migrate`. The mock routes support chat and memory with `JARVIS_AI_MODE=mock`. If using explicitly configured model routes, add a `memory_extraction` route to an approved model with structured output enabled. `JARVIS_CONTEXT_TOKENS` defaults to 2400.
 
 Assistant saves chats to your account. Open its history to search, rename, archive, or delete them. Personal manages memory and projects. Settings → Privacy and security controls context, extraction consent, optional automatic confirmation, and conversation retention. Existing device-only memory and project previews stay on the original device. Phase 3 screens read account data and do not import preview entries. See [Memory Engine](docs/MEMORY_ENGINE.md) and [Context Engine](docs/CONTEXT_ENGINE.md).
+
+## Phase 4A public discovery
+
+Run `pnpm --filter @jarvis/api db:migrate` and register an operator-reviewed source file with `pnpm --filter @jarvis/api discovery register "$(pwd)/docs/discovery-sources.example.json"`. Run `pnpm --filter @jarvis/api discovery poll` for a bounded cycle, or set `JARVIS_DISCOVERY_SCHEDULER=true` in the root `.env` for local scheduled collection. Radar shows Latest and Sources to signed-in readers. [Discovery setup and commands](docs/DISCOVERY_ENGINE.md)
