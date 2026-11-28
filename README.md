@@ -84,7 +84,7 @@ Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and 
 
 Browser cookies require matching loopback hostnames or same-site HTTPS service domains. For a physical device on a trusted development LAN, explicitly bind `JARVIS_API_HOST=0.0.0.0` and set `EXPO_PUBLIC_API_URL` to the reachable development API address. PostgreSQL stays on loopback. The API, mobile app, and production deployments use separate configuration.
 
-`pnpm test` uses an isolated schema in the local Compose database and verifies both migration directions. Rollback through `pnpm --filter @jarvis/api db:rollback` removes the local Phase 1B account tables and their data.
+`pnpm test` uses an isolated schema in the local Compose database and verifies both migration directions. `pnpm --filter @jarvis/api db:rollback` reverses the latest Knex batch and drops that batch’s tables and data. A fresh setup that applied both phases together can roll back both in one batch.
 
 See [Requirements](docs/REQUIREMENTS.md), [Architecture and routes](docs/ARCHITECTURE.md), [Database](docs/DATABASE.md), [Lapse reference](docs/LAPSE_REFERENCE.md), [Design system](docs/DESIGN_SYSTEM.md), and [Roadmap](docs/ROADMAP.md).
 
