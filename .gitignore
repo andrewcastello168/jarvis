@@ -1,0 +1,29 @@
+# Local environment files and credentials
+.env
+.env.*
+!.env.example
+.envrc
+.npmrc
+secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+
+# Dependencies and generated output
+node_modules/
+dist/
+build/
+coverage/
+.expo/
+expo-env.d.ts
+*.tsbuildinfo
+
+# Local PostgreSQL files and dumps
+pgdata/
+postgres-data/
+db-dumps/
+*.dump

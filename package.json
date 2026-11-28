@@ -1,0 +1,18 @@
+{
+  "name": "jarvis",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "^24.3.0",
+    "pnpm": "11.25.0"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @jarvis/api start:dev",
+    "dev:mobile": "pnpm --filter @jarvis/mobile start",
+    "typecheck": "pnpm -r run typecheck",
+    "build:api": "pnpm --filter @jarvis/api build",
+    "db:up": "docker compose up -d --wait postgres",
+    "db:check": "pnpm --filter @jarvis/api db:check",
+    "db:stop": "docker compose stop postgres"
+  }
+}
