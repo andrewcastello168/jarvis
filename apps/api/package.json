@@ -1,0 +1,27 @@
+{
+  "name": "@jarvis/api",
+  "private": true,
+  "scripts": {
+    "start:dev": "nest start --watch",
+    "start": "node dist/main.js",
+    "build": "nest build",
+    "typecheck": "tsc --noEmit",
+    "db:check": "node scripts/check-db.cjs",
+    "db:migrate": "knex --knexfile knexfile.cjs migrate:latest",
+    "db:status": "knex --knexfile knexfile.cjs migrate:list"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.0.3",
+    "@nestjs/core": "12.0.3",
+    "@nestjs/platform-express": "12.0.3",
+    "knex": "3.3.0",
+    "pg": "8.23.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "12.0.3",
+    "@types/node": "24.13.6",
+    "typescript": "6.0.3"
+  }
+}

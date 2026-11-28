@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "JARVIS",
+    "slug": "jarvis",
+    "scheme": "jarvis",
+    "version": "0.1.0",
+    "plugins": ["expo-router"],
+    "web": {
+      "bundler": "metro"
+    }
+  }
+}
