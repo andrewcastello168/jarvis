@@ -1,3 +1,4 @@
+import { AiModels } from './ai';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AudioLines, Bell, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Radar, Sparkles, UserRound, type LucideIcon } from '../icons';
 import { useState } from 'react';
@@ -17,7 +18,7 @@ const settings = [
   { id: 'discovery', title: 'Discovery', description: 'Exploration preferences', icon: Radar },
   { id: 'privacy', title: 'Privacy and security', description: 'What stays on this device', icon: LockKeyhole },
   { id: 'backup', title: 'Knowledge backup', description: 'Review what a backup would include', icon: CloudDownload },
-  { id: 'about', title: 'About', description: 'JARVIS Phase 1B', icon: Info },
+  { id: 'about', title: 'About', description: 'JARVIS Phase 2', icon: Info },
 ] as const satisfies readonly { id: string; title: string; description: string; icon: LucideIcon }[];
 
 export function Settings() {
@@ -78,11 +79,7 @@ export function Preference() {
           onPress={() => { if (confirmAll) action.run(() => logout(true)); else setConfirmAll(true); }} />
         {confirmAll && <Button label="Cancel" kind="quiet" disabled={action.busy} onPress={() => setConfirmAll(false)} />}
       </>}
-      {page.id === 'models' && <>
-        <Tag>Planned provider</Tag>
-        <Row title="InferHub" subtitle="Provider and model selection will become available with the Brain phase." icon={Sparkles} />
-        <Notice text="This build doesn’t make provider requests or accept API keys." />
-      </>}
+      {page.id === 'models' && <AiModels />}
       {page.id === 'notifications' && <>
         <Option label="Daily briefing" selected={preferences?.notifications.briefing ?? false}
           onPress={() => action.run(() => savePreferences({ notifications: { briefing: !preferences?.notifications.briefing } }))} />
@@ -99,9 +96,9 @@ export function Preference() {
         <Row title="Profile and preferences" subtitle="Saved to your JARVIS account." icon={LockKeyhole} />
         <Option label="Allow personalization" selected={preferences?.privacy.personalization ?? true}
           onPress={() => action.run(() => savePreferences({ privacy: { personalization: !preferences?.privacy.personalization } }))} />
-        <Row title="Preview conversations" subtitle={`${conversations.length} in this session. You can clear them in Conversation history.`}
+        <Row title="Temporary conversations" subtitle={`${conversations.length} in this session. You can clear them in Conversation history.`}
           icon={LockKeyhole} onPress={() => router.push('/history')} />
-        <Notice text="Preview conversations and local notes stay on this device. Voice Mode uses a scripted sample." />
+        <Notice text="Assistant messages are processed by its external provider in live mode. Chat history stays in this app session. Voice Mode is a preview." />
       </>}
       {page.id === 'backup' && <>
         <Notice icon={CloudDownload} text="This preview shows what would be included. It doesn’t create or transfer any files." />
@@ -114,7 +111,7 @@ export function Preference() {
       </>}
       {page.id === 'about' && <>
         <Tag>Version 0.1.0</Tag>
-        <Copy>JARVIS is an independent personal intelligence companion. Phase 1B adds accounts and personal profiles.</Copy>
+        <Copy>JARVIS is an independent personal intelligence companion. Phase 2 adds Assistant chat and AI usage.</Copy>
       </>}
     </View>
   </Screen>;

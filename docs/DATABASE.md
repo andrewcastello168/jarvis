@@ -1,6 +1,6 @@
 # JARVIS database
 
-PostgreSQL stores account data and durable product state. Phase 1B targets the local Docker Compose service at `127.0.0.1:55432/jarvis_dev`. Planned tables below describe the target design. The Phase 1B migration creates only the six account tables and Knex’s JARVIS metadata tables.
+PostgreSQL stores account data and durable product state. Phase 1B targets the local Docker Compose service at `127.0.0.1:55432/jarvis_dev`. Planned tables below describe the target design. The Phase 1B migration creates the account tables. The Phase 2 migration adds four AI tables through the same JARVIS Knex metadata.
 
 ## Implemented schema
 
@@ -25,6 +25,17 @@ All six tables have non-null `created_at` and `updated_at` as `timestamptz`, def
 | `jarvis_preferences` | `user_id`, `theme varchar(12)`, `notifications jsonb`, `discovery jsonb`, `privacy jsonb`, `voice jsonb` | PK/FK `user_id`. Theme dark/light/system. Each preferences value is an object. API accepts documented keys and merges changes under a row lock. |
 
 `?` denotes a nullable column. Email and account status live in users. Personal details live in profiles. Interests and goals retain their own rows. The preferences table owns settings such as theme and Voice transcript display. The client keeps account data in memory. Preview content on the device is scoped to the signed-in user and has no authoritative profile fields.
+
+## Phase 2 AI tables
+
+| Table | Columns and constraints | Access |
+| --- | --- | --- |
+| `jarvis_providers` | Provider key PK, display name, secret reference, enabled state, and update time. | Server configuration mirrors. The InferHub reference names an environment variable. |
+| `jarvis_models` | Provider FK and external model ID form the PK. Name, enabled state, capabilities, input and output limits, timeout, input/output/cached price caps, update time. | Server allowlist. Existing IDs are retained for historical spend. |
+| `jarvis_budgets` | Scope key and period form the PK. Nullable user FK, cap in USD micros, and update time. Scope is an account UUID or the app. Period is daily or monthly. | Operator-controlled application caps and optional personal overrides. Users can read only their effective personal limits. |
+| `jarvis_token_usage` | UUID PK, request UUID, nullable user FK, provider FK, composite provider/model FK, purpose, simulation flag, input/output/cached counts, reserved and charged micros, cost kind, status, error code, lease expiry, creation and completion timestamps. Unique user/request ID with indexes for user and date, simulation and date, active leases, and provider/model. | Private per-user accounting. Account removal clears the FK while retaining the app’s financial record. Content is excluded. |
+
+The AI migration is `202611280002_phase_2_ai_engine.cjs`. Its rollback removes these four tables and their data. The existing `jarvis_knex_migrations` and lock table remain shared by both JARVIS migrations. [AI accounting and reservation rules](AI_ENGINE.md) describe the UTC windows and unreported usage holds.
 
 ## Ownership, retention, and access
 
@@ -57,9 +68,6 @@ erDiagram
   JARVIS_ARTICLES ||--o{ JARVIS_FEEDBACK : receives
   JARVIS_USERS ||--o{ JARVIS_WATCHLISTS : follows
   JARVIS_SOURCES ||--o{ JARVIS_WATCHLISTS : watched
-  JARVIS_PROVIDERS ||--o{ JARVIS_MODELS : offers
-  JARVIS_MODELS ||--o{ JARVIS_TOKEN_USAGE : meters
-  JARVIS_USERS ||--o{ JARVIS_BUDGETS : allocates
   JARVIS_USERS ||--o{ JARVIS_INSIGHTS : receives
   JARVIS_USERS ||--o{ JARVIS_BRIEFINGS : receives
   JARVIS_BACKGROUND_JOBS ||--o{ JARVIS_JOB_RUNS : executes
@@ -86,10 +94,6 @@ Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed
 | `jarvis_feed` | user/article FK, rank score, reason, policy/version, seen time, expiry. Unique user/article, index user/score/freshness. | Private qualifying recommendations and bounded history. |
 | `jarvis_feedback` | user/article FK, vote, bookmark, timestamps. Unique user/article, index user and bookmarks. | Private, user can retract. Decay older relevance signals. |
 | `jarvis_watchlists` | user/source FK, enabled, preference settings. Unique user/source, index source for dependency cleanup. | Private; following a source does not duplicate its polling. |
-| `jarvis_providers` | unique provider key, name, API family, enabled, secret reference, endpoint policy. | Restricted administrator configuration. Initially InferHub through an adapter. Secrets belong in a vault. |
-| `jarvis_models` | provider FK, external model ID, capabilities, limits, version, price metadata. Unique provider/external ID. | Shared approved catalog, disable retired models. |
-| `jarvis_token_usage` | user/model FK, request/idempotency key, input/output tokens, cost, purpose, recorded time. Unique request, index user/date and provider/model/date. | Bounded billing/operational retention. Store counts and cost, not prompts. |
-| `jarvis_budgets` | user FK or service scope, period, cap, currency, counters/version. Unique scope/period. | Enforce limits transactionally before provider calls with usage reconciliation. |
 | `jarvis_insights` | user FK, kind, body, provenance label, priority, status, expiry. Index user/status/expiry. | Private; expire old insights and honor source deletion. |
 | `jarvis_briefings` | user FK, local date and time zone, version, body, references, delivery state. Unique user/date/version. | Private, configurable expiry. |
 | `jarvis_background_jobs` | nullable user FK, kind, idempotency key, scheduled/run times, state, attempt, lease fencing token, bounded arguments. Unique idempotency key, runnable partial index. | Service-only. Remove arguments after completion and keep short metadata history. |

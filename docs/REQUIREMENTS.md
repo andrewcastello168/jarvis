@@ -20,3 +20,11 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Persist completed onboarding, preferred name, occupation, description, language, timezone, interests, goals, and settings. Use the account timezone and language for date formatting.
 - Continue using the premium Phase 1A design. Keep live discovery, AI, memory extraction, voice, notification delivery, and external integrations for later phases.
 - Verify authentication security and migration behavior against local PostgreSQL. Inspect the connected mobile screens in a browser. Native haptics and native secure storage need device verification.
+
+## Phase 2
+
+- Stream authenticated Assistant responses through the purpose-based AI Engine. Provide bounded session context, explicit cancellation, safe Markdown, and recoverable error states.
+- Use an independently configured InferHub key and model allowlist. Keep request limits, budgets, token accounting, and duplicate protection on the server.
+- Show approved models, personal usage, reported cost source, and remaining budget. Label simulated usage when using the mock.
+- Keep profile details private unless explicitly typed into chat. Honor the personalization setting when including prior turns.
+- Verify the full path locally with a deterministic mock and provider transport fixtures. Persistent conversations and memory, live Radar, briefing delivery, plugins, and voice remain future phases.

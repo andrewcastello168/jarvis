@@ -1,0 +1,67 @@
+# AI Engine
+
+Phase 2 connects Assistant chat to a provider-independent engine. `AiProvider` defines non-streaming completion, streamed text and token usage, optional catalog discovery, and cancellation via `AbortSignal`. Model configuration declares supported streaming and structured output, the output-limit parameter, token limits, timeout, enabled status, and price ceilings. Trusted backend callers can supply a JSON schema and a validation function. The engine checks the returned JSON against the caller’s validator before handing it back to the feature.
+
+## Model routing
+
+A server-controlled map selects one enabled allowlisted model for each purpose. `assistant_chat` is the only product route in Phase 2. The other supported purpose keys are `memory_extraction`, `article_classification`, `radar_scoring`, `daily_briefing`, and `complex_reasoning`. Future features can call the engine with a purpose and bounded messages. Adding a provider entails an adapter and server configuration.
+
+InferHub uses the fixed `https://api.inferhub.dev/v1` endpoint, Bearer authentication, and OpenAI-compatible chat completions. The adapter reads SSE frames, including in-stream errors and usage, and requires the stream terminator. It requests strict HTTP status, skips the upstream capacity queue, and sends the model’s maximum input and output price in dollars per million tokens on every request. Use exact model IDs with an upstream prefix. JARVIS makes no model substitutions. InferHub can route the approved model among its eligible serving publishers. [InferHub docs](https://inferhub.dev/docs)
+
+`pnpm --filter @jarvis/api ai:catalog` explicitly reads `GET /v1/models` and prints IDs for operator review. A call with the server key sees the catalog available to that key. Discovery makes no configuration changes, and adding a model to the catalog does not make it available to Assistant. Configure capabilities and verified price ceilings separately for each approved model. `streamUsageOption` sends OpenAI’s optional `include_usage` request field. Enable it only for a model whose compatibility you have verified. Reported token usage is read whenever present. [InferHub API reference](https://inferhub.dev/docs/api)
+
+## Local configuration
+
+Create the Phase 1B environment as described in the README and run the current Knex migrations on the local Docker Compose PostgreSQL database.
+
+For local testing, set `JARVIS_AI_MODE=mock` in the ignored root `.env` and start the API. The mock is deterministic, uses no key, and makes zero external calls. Its usage is labeled simulated and the default model incurs zero charge. The default mode is `disabled`.
+
+For InferHub, use `JARVIS_AI_MODE=inferhub`, set `JARVIS_INFERHUB_API_KEY` on the server, populate the allowlist and route map, and restart the API. The key stays in the environment or secret manager. The database stores the reference `env:JARVIS_INFERHUB_API_KEY`. Missing credentials make chat unavailable without reserving budget. The provider URL is fixed in code. Enable egress to `api.inferhub.dev` in a restricted deployment. Standard tests never need that host.
+
+| Variable | Format and default |
+| --- | --- |
+| `JARVIS_AI_MODE` | `disabled`, `mock`, or `inferhub`. Default `disabled`. |
+| `JARVIS_INFERHUB_API_KEY` | Server-only key. Blank by default. |
+| `JARVIS_AI_MODELS_JSON` | JSON array of approved model objects. Mock mode has one built-in model. |
+| `JARVIS_AI_ROUTES_JSON` | Map from purpose to enabled model ID, such as `{"assistant_chat":"upstream/model-id"}`. |
+| `JARVIS_AI_USER_DAILY_MICROS` | Default personal UTC-day limit, 1,000,000 micros. |
+| `JARVIS_AI_USER_MONTHLY_MICROS` | Default personal UTC-month limit, 10,000,000 micros. |
+| `JARVIS_AI_APP_DAILY_MICROS` | App-wide UTC-day limit, 10,000,000 micros. |
+| `JARVIS_AI_APP_MONTHLY_MICROS` | App-wide UTC-month limit, 100,000,000 micros. |
+| `JARVIS_AI_REQUESTS_PER_MINUTE` | Accepted requests per user over a rolling minute. Default 8. |
+| `JARVIS_AI_USER_CONCURRENCY` | Per-user active requests. Default 1. |
+| `JARVIS_AI_APP_CONCURRENCY` | App-wide active requests. Default 8. |
+
+Each model object requires `id`, `name`, `enabled`, `streaming`, `maxInputTokens`, `maxOutputTokens`, `timeoutMs`, `inputMicrosPerMillion`, and `outputMicrosPerMillion`. Optional properties are `structuredOutput`, `streamUsageOption`, `outputParameter` (either `max_tokens` or `max_completion_tokens`), and `cachedMicrosPerMillion`. Live models require explicit positive bid ceilings. For example, a verified price ceiling of $0.50 per million input tokens is expressed by `inputMicrosPerMillion: 500000`. This describes the unit rather than quoting the price of any model. Set budgets to amounts you have approved, and use provider-side key allowlists and budget controls as a separate boundary. Personal budget overrides are operator-managed rows in `jarvis_budgets`.
+
+## Authenticated API
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /ai/config` | Provider configured status, approved enabled models, and the selected Assistant model. The status indicates configuration, not a live health probe. |
+| `GET /ai/usage` | The signed-in user’s daily and monthly requests, known token counts, cost totals by source, and remaining personal budget. Application-wide financial settings stay server-side. |
+| `POST /ai/chat` | Accepts `requestId` (UUID) and a bounded array of alternating `user` and `assistant` messages that ends with a user message. The server selects the model. |
+
+The chat response uses UTF-8 NDJSON. Each line is a text `delta`, a terminal `done` containing request ID and accounting, or a terminal sanitized `error` with code, message, and retryability. Admission failures use the regular API error envelope and HTTP status 400, 402, 409, 429, or 503 as applicable. After headers are sent, failures appear in the stream. Clients abort the HTTP response to stop generation. A disconnect aborts the provider and settles the request. Capture a terminal event before marking a reply complete.
+
+## Usage and admission
+
+Accounting uses integer USD micros, including the documented minimum charge on potentially billed live requests. InferHub settles in USDC. Incoming messages are capped by byte length plus framing overhead, and the provider call receives the configured output limit. Reserve using the model’s entire permitted input and output at the approved ceiling, plus the documented minimum when it is higher. Use a conservative configured input ceiling for the approved model and account for any provider-side prompt transformations. A returned token count above the selected limit is treated as a provider failure.
+
+A PostgreSQL transaction and application-scoped advisory lock serialize budget checks, concurrency admission, rate checks, and idempotency across instances. The request ID is unique per user. A repeated accepted ID cannot initiate new upstream work. Daily and monthly windows use UTC and attribute spend to the reservation time. The app and personal caps include pending reservations. The API guards positive spend even if concurrent calls enter together.
+
+A documented `usage.cost` is a provider-confirmed charge. Complete token counts without a cost yield an estimate at the configured rates. The estimate keeps the ordinary input cap for cached tokens. The vendor’s final bill can differ. If an interruption, timeout, or unknown outcome has no confirmed cost, the original reserve stays charged in the budget as an unreported hold. Known unbilled rejections release the hold. An expired activity lease frees concurrency on subsequent API activity while keeping its budget hold. A later trusted settlement can reconcile it. There are no background AI calls or recovery workers.
+
+One retry is allowed only for InferHub’s documented unbilled `429 capacity_saturated` with bounded delay, under the original deadline and reservation. Catalog reads can retry once. Ambiguous POST outcomes are surfaced for a deliberate user retry. A user retry starts a new request and reserves its own budget. [InferHub routing and pricing](https://inferhub.dev/docs)
+
+## Privacy and scope
+
+InferHub and its upstream services process messages sent in live mode. The server sends a brief generic system prompt, the current user message, and up to six completed turns included by the app. Disabling personalization reduces the request to the current user message. The engine does not attach profile, goals, interests, or chat history from another session. Upstream data handling is governed by the provider and upstream policies. [InferHub privacy policy](https://inferhub.dev/privacy)
+
+JARVIS keeps the current chat in app memory and stores only usage metadata in PostgreSQL. Prompts, responses, passwords, keys, and authorization headers are excluded from logs and usage rows. The mobile app renders provider output as text and supported Markdown. Code can be copied. Links and HTML stay inert, remote images are not loaded, and responses cannot execute tools or actions. Assistant uses an authenticated access token, while refresh credentials stay in the existing browser-cookie or SecureStore flow.
+
+Phase 3 owns durable conversations, memory extraction, retrieval, and consolidation. Discovery, Radar scoring, briefings, plugins, and voice remain previews. Production deployment still needs approved models, verified limits and rates, provider credentials and egress, and live integration validation.
+
+## Browser verification
+
+Chromium exercised authenticated streaming, Markdown and code copying, stopping and retrying a response, approved model settings, and token and budget totals against the local mock. The budget and provider error screenshots use simulated HTTP responses. Layout checks covered 320, 390, and 430 pixel viewports across dark and light themes. [Assistant, model settings, and usage](screenshots/phase-2-assistant-usage.jpg) · [Budget and provider states](screenshots/phase-2-assistant-errors.jpg)

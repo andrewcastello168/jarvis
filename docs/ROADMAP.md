@@ -2,11 +2,11 @@
 
 | Phase | Scope |
 | --- | --- |
-| Foundation | pnpm workspace, Expo Router, NestJS, Knex, and a local PostgreSQL instance. |
+| 0 | pnpm workspace, Expo Router, NestJS, Knex, and a local PostgreSQL instance. |
 | 1A | Premium mobile experience, including local personalization and clearly labeled previews. |
 | 1B | Local PostgreSQL account schema, JWT access, rotating sessions, onboarding, profile, interests, goals, and preference APIs and mobile flows. |
-| 2 | Brain provider configuration, initially InferHub. |
-| 3 | Persistent personal memory and context retrieval. |
+| 2 | Provider-independent AI Engine, InferHub, streaming Assistant, and AI usage and budgets. |
+| 3 | Persistent conversations, personal memory, and context retrieval. |
 | 4 | Discovery feeds, source research, and personalization. |
 | 5 | Proactive briefing delivery and notifications. |
 | 6 | External integrations and consented permissions. |

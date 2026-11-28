@@ -1,43 +1,25 @@
 import { useRouter } from 'expo-router';
-import { ArrowUp, ArrowUpRight, AudioLines, Clock3, RotateCcwClock as HistoryIcon, MessageCircle, Orbit, Sparkles } from '../icons';
-import { type ComponentRef, Fragment, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { demoResponse, suggestions } from '../data';
+import { ArrowUp, ArrowUpRight, AudioLines, Clock3, RotateCcwClock as HistoryIcon, MessageCircle, Orbit, Sparkles, Square } from '../icons';
+import { type ComponentRef, useRef, useState } from 'react';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { suggestions } from '../data';
 import { OrbitMark } from '../orb';
 import { useJarvis } from '../state';
 import { font, space } from '../theme';
+import { useAiResource } from './ai';
+import { MarkdownResponse } from './markdown';
 import { BackButton, Button, Copy, Display, IconButton, Label, Notice, PageHeading, Row, Screen, StateView, Tag, useTactile } from '../ui';
-
-function inline(text: string) {
-  return text.split(/(\*\*[^*]+\*\*)/).map((part, index) =>
-    part.startsWith('**') ? <Text key={index} style={{ fontFamily: font.bold }}>{part.slice(2, -2)}</Text> : <Fragment key={index}>{part}</Fragment>);
-}
-
-function MarkdownResponse() {
-  const { colors } = useJarvis();
-  return <View style={styles.markdown}>
-    {demoResponse.split('\n\n').map((block, index) => {
-      if (index === 0) return <Display key={block} size={31}>{block}</Display>;
-      if (block.startsWith('- ')) return <View key={block} style={{ gap: 6 }}>
-        {block.split('\n').map(line => <View key={line} style={styles.listLine}>
-          <Copy tone="accent">•</Copy><Copy style={{ flex: 1 }}>{inline(line.slice(2))}</Copy>
-        </View>)}
-      </View>;
-      if (block.startsWith('> ')) return <View key={block} style={[styles.quote, { borderColor: colors.accent }]}><Copy tone="muted" style={{ fontSize: 12 }}>{block.slice(2)}</Copy></View>;
-      return <Copy key={block}>{inline(block)}</Copy>;
-    })}
-  </View>;
-}
 
 export function Assistant() {
   const router = useRouter();
-  const { colors, conversations, startConversation, reducedMotion } = useJarvis();
+  const { colors, conversations, startConversation, stopConversation, reducedMotion, online, ai, account } = useJarvis();
   const [prompt, setPrompt] = useState('');
   const [focused, setFocused] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const tactile = useTactile();
-  const pending = conversations.some(item => !item.response);
-  const canSend = !!prompt.trim() && !pending;
+  const metadata = useAiResource(ai.config);
+  const pending = conversations.some(item => item.status === 'thinking' || item.status === 'responding');
+  const canSend = !!prompt.trim() && !pending && online && metadata.data?.available === true;
 
   function send() {
     if (!canSend) return;
@@ -51,9 +33,10 @@ export function Assistant() {
       <TextInput ref={input} style={[styles.composerInput, { color: colors.ink }]}
         accessibilityLabel="Message JARVIS" placeholder="Ask JARVIS anything…" placeholderTextColor={colors.faint}
         multiline maxLength={600} value={prompt} onChangeText={setPrompt} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
-      <IconButton icon={ArrowUp} label="Send message" filled disabled={!canSend} onPress={send} />
+      {pending ? <IconButton icon={Square} label="Stop generation" filled onPress={stopConversation} /> :
+        <IconButton icon={ArrowUp} label="Send message" filled disabled={!canSend} onPress={send} />}
     </View>
-    <Copy tone="muted" style={styles.composerNote}>Demo replies are examples. Messages stay in this session.</Copy>
+    <Copy tone="muted" style={styles.composerNote}>Chat history clears when this app session ends.</Copy>
   </View>;
 
   return <Screen footer={composer} followContent={conversations.length > 0}>
@@ -63,12 +46,19 @@ export function Assistant() {
         <IconButton icon={AudioLines} label="Open Voice Mode" onPress={() => router.push('/voice')} />
       </View>} />
     <View style={styles.context}>
-      <Tag>Demo conversation</Tag>
+      <Tag>{metadata.data?.mode === 'mock' ? 'Local simulation' : 'Temporary chat'}</Tag>
       <View style={styles.contextHint}>
         <Orbit size={14} color={colors.accent} />
-        <Copy tone="muted" style={{ fontSize: 12 }}>Sample briefing context</Copy>
+        <Copy tone="muted" style={{ fontSize: 12 }}>{account?.preferences.privacy.personalization === false ? 'Current message only' : 'Recent chat context'}</Copy>
       </View>
     </View>
+    {(metadata.error || metadata.data?.available === false) && <View style={styles.serviceNote}>
+      <Notice danger text={metadata.error || 'The AI provider is unavailable.'} />
+      <Button kind="outline" label="Check provider again" onPress={metadata.retry} />
+    </View>}
+    {metadata.data?.mode === 'inferhub' && <View style={styles.serviceNote}>
+      <Copy tone="muted" style={{ fontSize: 12 }}>InferHub and its upstream services process messages sent to Assistant.</Copy>
+    </View>}
     {conversations.length === 0 ? <View style={styles.empty}>
       <View style={[styles.emptyMark, { backgroundColor: colors.accentWash, borderColor: colors.border }]}><OrbitMark size={43} /></View>
       <Display size={39}>What’s on your mind?</Display>
@@ -84,11 +74,24 @@ export function Assistant() {
       {conversations.map(item => <View key={item.id} style={styles.turn}>
         <View style={[styles.userMessage, { backgroundColor: colors.accentWash }]}><Copy>{item.prompt}</Copy></View>
         <View style={styles.fromAssistant}>
-          <OrbitMark size={21} /><Label accent>JARVIS · DEMO</Label>
+          <OrbitMark size={21} /><Label accent>{metadata.data?.mode === 'mock' ? 'JARVIS · LOCAL SIMULATION' : 'JARVIS'}</Label>
         </View>
-        {item.response ? <MarkdownResponse /> : <View accessibilityLiveRegion="polite" style={styles.thinking}>
+        {!!item.response && <MarkdownResponse text={item.response} />}
+        {item.status === 'thinking' && <View accessibilityLiveRegion="polite" style={styles.thinking}>
           {!reducedMotion && <ActivityIndicator size="small" color={colors.accent} />}
-          <Copy tone="muted">Preparing a sample reply…</Copy>
+          <Copy tone="muted">Thinking…</Copy>
+        </View>}
+        {item.status === 'responding' && <Copy accessibilityLiveRegion="polite" tone="muted">Responding…</Copy>}
+        {item.status === 'stopped' && <Copy accessibilityLiveRegion="polite" tone="muted">Generation stopped.</Copy>}
+        {item.error && <View style={styles.serviceNote}>
+          <Notice danger text={item.error.message} />
+          {item.error.code === 'AI_BUDGET_EXCEEDED' && <Button kind="outline" label="View AI usage" onPress={() => router.push('/ai-usage')} />}
+          {item.error.code === 'INPUT_LIMIT' && <Button kind="outline" label="Clear conversation" disabled={pending} onPress={() => router.push('/history')} />}
+          {item.error.retryable && <>
+            <Copy tone="muted" style={{ fontSize: 12 }}>Retry starts a new request. Usage from an interrupted request may still count.</Copy>
+            <Button kind="outline" label="Retry message" disabled={pending || !online || metadata.data?.available === false}
+              onPress={() => startConversation(item.prompt, item.id)} />
+          </>}
         </View>}
       </View>)}
     </View>}
@@ -100,14 +103,14 @@ export function History() {
   const router = useRouter();
   const [confirm, setConfirm] = useState(false);
   return <Screen full>
-    <PageHeading title="Conversations" back={<BackButton fallback="/assistant" />} description="Messages from this preview session." />
+    <PageHeading title="Conversations" back={<BackButton fallback="/assistant" />} description="Messages from this app session." />
     {!conversations.length ? <StateView icon={MessageCircle} title="A fresh conversation." description="Prompts you send in this session appear here."
       action="Go to Assistant" onPress={() => router.replace('/assistant')} /> : <>
       <Notice icon={Clock3} text="History clears when this app session ends." />
       {[...conversations].reverse().map(item => <Row key={item.id} title={item.prompt} icon={Sparkles}
         subtitle={new Date(item.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} onPress={() => router.replace('/assistant')} />)}
       <View style={{ marginTop: 18, gap: 8 }}>
-        {confirm && <Notice text="Clear every message in this preview session?" />}
+        {confirm && <Notice text="Clear every message in this session?" />}
         <Button kind="outline" label={confirm ? 'Confirm clear' : 'Clear session history'} onPress={() => {
           if (confirm) { clearConversations(); setConfirm(false); }
           else setConfirm(true);
@@ -134,8 +137,6 @@ const styles = StyleSheet.create({
   turn: { gap: 12 },
   userMessage: { alignSelf: 'flex-end', maxWidth: '88%', borderRadius: 16, paddingHorizontal: 13, paddingVertical: 9 },
   fromAssistant: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  markdown: { gap: 12 },
-  listLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  quote: { borderLeftWidth: 2, paddingLeft: 11 },
+  serviceNote: { gap: 8, marginTop: 9 },
   thinking: { flexDirection: 'row', alignItems: 'center', gap: 10 },
 });

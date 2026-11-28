@@ -1,14 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
-import { createContext, type PropsWithChildren, useContext, useEffect, useState } from 'react';
+import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, Platform } from 'react-native';
 import { type Account, type AccountPreferences, type Goal, type Interest, loadAccount, type OnboardingInput, type PreferenceInput, type Profile } from './account';
 import { errorMessage, SessionClient } from './session';
+import { type AiMetadata, type AiUsage, type Conversation, useAssistantSession } from './brain';
 import { useAppTheme } from './theme';
 
 type Vote = 'like' | 'dislike';
 export type Entry = { id: string; text: string; date: string };
-export type Conversation = { id: string; prompt: string; date: string; response: boolean };
 type Preview = {
   saved: string[]; watchlist: string[]; votes: Partial<Record<string, Vote>>;
   memories: Entry[]; projects: Entry[]; plugins: string[];
@@ -42,7 +42,9 @@ type AppState = ReturnType<typeof useAppTheme> & {
   reducedMotion: boolean;
   storageError: boolean;
   conversations: Conversation[];
-  startConversation: (prompt: string) => void;
+  startConversation: (prompt: string, retryOf?: string) => void;
+  stopConversation: () => void;
+  ai: { config: () => Promise<AiMetadata>; usage: () => Promise<AiUsage> };
   clearConversations: () => void;
 };
 
@@ -73,8 +75,12 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [online, setOnline] = useState(true);
   const [storageError, setStorageError] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
   const owner = account?.user.id;
+  const assistant = useAssistantSession(client, owner, account?.preferences.privacy.personalization !== false);
+  const ai = useMemo(() => ({
+    config: () => client.request<AiMetadata>('/ai/config'),
+    usage: () => client.request<AiUsage>('/ai/usage'),
+  }), [client]);
   const previewKey = owner ? `jarvis.phase-1b.preview:${owner}` : null;
   const appearance = account?.preferences.theme ?? 'dark';
   const theme = useAppTheme(appearance);
@@ -92,7 +98,6 @@ export function AppProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
-    setConversations([]);
     setStorageError(false);
     if (!previewKey || !owner) { setLocal(null); return; }
     AsyncStorage.getItem(previewKey).then(value => {
@@ -151,15 +156,6 @@ export function AppProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!conversations.some(item => !item.response)) return;
-    const timer = setTimeout(() => {
-      setConversations(current => current.map(item => ({ ...item, response: true })));
-    }, reducedMotion ? 240 : 900);
-    return () => clearTimeout(timer);
-  }, [conversations, reducedMotion]);
-
-
   return <Context.Provider value={{
     ...theme, account, ready: authReady && (!owner || local?.owner === owner), restoreError, restore,
     prefs: {
@@ -196,12 +192,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     })),
     removeItem: (list, id) => mutate<void>(`/${list}/${id}`, 'DELETE', undefined,
       current => ({ ...current, [list]: current[list].filter(item => item.id !== id) })),
-    online, reducedMotion, storageError, conversations,
-    startConversation: prompt => setConversations(current => [
-      ...current,
-      { id: String(Date.now()), prompt, date: new Date().toISOString(), response: false },
-    ]),
-    clearConversations: () => setConversations([]),
+    online, reducedMotion, storageError, ai, ...assistant,
   }}>{children}</Context.Provider>;
 }
 

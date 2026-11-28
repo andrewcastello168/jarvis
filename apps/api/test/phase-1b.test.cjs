@@ -27,7 +27,7 @@ before(async () => {
   await admin.raw('create schema ??', [schema]);
   created = true;
   db = knex({ ...local, searchPath: [schema], migrations: { ...local.migrations, schemaName: schema } });
-  const [, files] = await db.migrate.latest();
+  const [, files] = await db.migrate.up({ name: '202611280001_phase_1b_accounts.cjs' });
   migrated = true;
   assert.deepEqual(files, ['202611280001_phase_1b_accounts.cjs']);
   app = await createApp(db, config, true);
