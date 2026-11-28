@@ -1,16 +1,11 @@
-import { Stack } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { Redirect } from 'expo-router';
+import { Welcome } from '../src/screens/entry';
+import { useJarvis } from '../src/state';
+import { LoadingView, Screen } from '../src/ui';
 
-export default function HomeScreen() {
-  return (
-    <View style={styles.screen}>
-      <Stack.Screen options={{ headerShown: false }} />
-      <Text accessibilityRole="header" style={styles.title}>JARVIS</Text>
-    </View>
-  );
+export default function Entry() {
+  const { ready, prefs } = useJarvis();
+  if (!ready) return <Screen full><LoadingView /></Screen>;
+  if (prefs.entered) return <Redirect href="/home" />;
+  return <Welcome />;
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 32, fontWeight: '600' },
-});

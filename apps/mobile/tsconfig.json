@@ -4,6 +4,8 @@
     "strict": true
   },
   "include": [
-    "app/**/*.tsx"
+    "app/**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx"
   ]
 }
