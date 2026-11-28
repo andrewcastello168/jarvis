@@ -1,13 +1,22 @@
-import 'reflect-metadata';
-import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
+import knex from 'knex';
+import { createApp } from './app';
+import { loadRootEnv, readConfig } from './config';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  await app.listen(3100, '127.0.0.1');
+  loadRootEnv();
+  const config = readConfig();
+  const db = knex(require('../knexfile.cjs'));
+  try {
+    await db.raw('select 1');
+    const app = await createApp(db, config);
+    await app.listen(config.port, config.host);
+  } catch {
+    await db.destroy();
+    throw new Error('JARVIS could not start. Check the local database and API configuration.');
+  }
 }
 
 bootstrap().catch((error: unknown) => {
-  console.error(error);
+  console.error(error instanceof Error ? error.message : 'JARVIS could not start.');
   process.exitCode = 1;
 });

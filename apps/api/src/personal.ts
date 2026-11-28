@@ -1,0 +1,291 @@
+import { Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import type { Knex } from 'knex';
+import type { z } from 'zod';
+import { AccessGuard } from './auth';
+import { DB } from './config';
+import { ApiError, type AuthenticatedRequest, validate } from './http';
+import { goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, uuid } from './schemas';
+
+type ProfilePatch = z.output<typeof profilePatch>;
+type InterestPatch = z.output<typeof interestPatch>;
+type GoalPatch = z.output<typeof goalPatch>;
+type PreferencesPatch = z.output<typeof preferencesPatch>;
+
+interface ProfileRow {
+  user_id: string;
+  display_name: string;
+  occupation: string | null;
+  description: string | null;
+  language: ProfilePatch['language'];
+  timezone: string;
+  onboarded_at: Date | null;
+  updated_at: Date;
+}
+
+interface InterestRow {
+  id: string;
+  user_id: string;
+  topic: string;
+  normalized_topic: string;
+  priority: number;
+  active: boolean;
+  origin: string;
+}
+
+interface GoalRow {
+  id: string;
+  user_id: string;
+  title: string;
+  description: string | null;
+  priority: number;
+  status: 'active' | 'paused' | 'completed';
+  target_date: Date | string | null;
+}
+
+interface PreferencesRow {
+  user_id: string;
+  theme: 'dark' | 'light' | 'system';
+  notifications: NonNullable<PreferencesPatch['notifications']>;
+  discovery: NonNullable<PreferencesPatch['discovery']>;
+  privacy: NonNullable<PreferencesPatch['privacy']>;
+  voice: NonNullable<PreferencesPatch['voice']>;
+  updated_at: Date;
+}
+
+function publicProfile(row: ProfileRow) {
+  return {
+    displayName: row.display_name, occupation: row.occupation, description: row.description,
+    language: row.language, timezone: row.timezone, onboardedAt: row.onboarded_at,
+  };
+}
+
+function publicInterest(row: InterestRow) {
+  return { id: row.id, topic: row.topic, priority: row.priority, active: row.active, origin: row.origin };
+}
+
+function calendarDate(value: GoalRow['target_date']) {
+  if (!(value instanceof Date)) return value;
+  return [value.getFullYear(), value.getMonth() + 1, value.getDate()].map((part, index) => String(part).padStart(index ? 2 : 4, '0')).join('-');
+}
+
+function publicGoal(row: GoalRow) {
+  return {
+    id: row.id, title: row.title, description: row.description, priority: row.priority,
+    status: row.status, targetDate: calendarDate(row.target_date),
+  };
+}
+
+function publicPreferences(row: PreferencesRow) {
+  return {
+    theme: row.theme, notifications: { briefing: false, reminders: false, ...row.notifications },
+    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, ...row.privacy },
+    voice: { transcript: false, haptics: true, ...row.voice },
+  };
+}
+
+function missing() {
+  return new ApiError(404, 'NOT_FOUND', 'This item does not exist.');
+}
+
+function fields<T extends object>(input: T): Partial<T> {
+  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
+}
+
+function interestConflict(error: unknown): never {
+  if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+    throw new ApiError(409, 'INTEREST_EXISTS', 'You already have this interest.');
+  }
+  throw error;
+}
+
+@Injectable()
+export class PersonalService {
+  constructor(@Inject(DB) private readonly db: Knex) {}
+
+  async profile(userId: string) {
+    const row = await this.db<ProfileRow>('jarvis_profiles').where({ user_id: userId }).first();
+    if (!row) throw missing();
+    return publicProfile(row);
+  }
+
+  async patchProfile(userId: string, input: ProfilePatch) {
+    const [row] = await this.db<ProfileRow>('jarvis_profiles').where({ user_id: userId }).update(fields({
+      display_name: input.displayName, occupation: input.occupation, description: input.description,
+      language: input.language, timezone: input.timezone, updated_at: new Date(),
+    })).returning('*');
+    if (!row) throw missing();
+    return publicProfile(row);
+  }
+
+  async onboard(userId: string, input: z.output<typeof onboarding>) {
+    return this.db.transaction(async trx => {
+      const row = await trx<ProfileRow>('jarvis_profiles').where({ user_id: userId }).forUpdate().first();
+      if (!row) throw missing();
+      if (row.onboarded_at) return publicProfile(row);
+
+      if (input.interests.length) {
+        await trx('jarvis_interests').insert(input.interests.map(topic => ({
+          user_id: userId, topic, normalized_topic: normalizeTopic(topic), origin: 'onboarding',
+        }))).onConflict(['user_id', 'normalized_topic']).ignore();
+      }
+      if (input.goals.length) {
+        const titles = [...new Set(input.goals)];
+        await trx('jarvis_goals').insert(titles.map(title => ({ user_id: userId, title })));
+      }
+      const now = new Date();
+      const [completed] = await trx<ProfileRow>('jarvis_profiles').where({ user_id: userId }).update({
+        display_name: input.displayName, language: input.language, timezone: input.timezone,
+        onboarded_at: now, updated_at: now,
+      }).returning('*');
+      return publicProfile(completed);
+    });
+  }
+
+  async interests(userId: string) {
+    const rows = await this.db<InterestRow>('jarvis_interests').where({ user_id: userId }).orderBy('created_at').orderBy('id');
+    return rows.map(publicInterest);
+  }
+
+  async createInterest(userId: string, input: z.output<typeof interestCreate>) {
+    try {
+      const [row] = await this.db<InterestRow>('jarvis_interests').insert(fields({
+        user_id: userId, topic: input.topic, normalized_topic: normalizeTopic(input.topic), priority: input.priority,
+      })).returning('*');
+      return publicInterest(row);
+    } catch (error) { return interestConflict(error); }
+  }
+
+  async patchInterest(userId: string, id: string, input: InterestPatch) {
+    try {
+      const [row] = await this.db<InterestRow>('jarvis_interests').where({ id, user_id: userId }).update(fields({
+        topic: input.topic, normalized_topic: input.topic === undefined ? undefined : normalizeTopic(input.topic),
+        priority: input.priority, active: input.active, updated_at: new Date(),
+      })).returning('*');
+      if (!row) throw missing();
+      return publicInterest(row);
+    } catch (error) { return interestConflict(error); }
+  }
+
+  async goals(userId: string) {
+    const rows = await this.db<GoalRow>('jarvis_goals').where({ user_id: userId }).orderBy('created_at').orderBy('id');
+    return rows.map(publicGoal);
+  }
+
+  async createGoal(userId: string, input: z.output<typeof goalCreate>) {
+    const [row] = await this.db<GoalRow>('jarvis_goals').insert(fields({
+      user_id: userId, title: input.title, description: input.description, priority: input.priority,
+      status: input.status, target_date: input.targetDate,
+    })).returning('*');
+    return publicGoal(row);
+  }
+
+  async patchGoal(userId: string, id: string, input: GoalPatch) {
+    const [row] = await this.db<GoalRow>('jarvis_goals').where({ id, user_id: userId }).update(fields({
+      title: input.title, description: input.description, priority: input.priority,
+      status: input.status, target_date: input.targetDate, updated_at: new Date(),
+    })).returning('*');
+    if (!row) throw missing();
+    return publicGoal(row);
+  }
+
+  async remove(userId: string, table: 'jarvis_goals' | 'jarvis_interests', id: string) {
+    const deleted = await this.db(table).where({ id, user_id: userId }).delete();
+    if (!deleted) throw missing();
+  }
+
+  async preferences(userId: string) {
+    const row = await this.db<PreferencesRow>('jarvis_preferences').where({ user_id: userId }).first();
+    if (!row) throw missing();
+    return publicPreferences(row);
+  }
+
+  async patchPreferences(userId: string, input: PreferencesPatch) {
+    return this.db.transaction(async trx => {
+      const row = await trx<PreferencesRow>('jarvis_preferences').where({ user_id: userId }).forUpdate().first();
+      if (!row) throw missing();
+      const [updated] = await trx<PreferencesRow>('jarvis_preferences').where({ user_id: userId }).update({
+        theme: input.theme ?? row.theme,
+        notifications: { ...row.notifications, ...input.notifications },
+        discovery: { ...row.discovery, ...input.discovery },
+        privacy: { ...row.privacy, ...input.privacy },
+        voice: { ...row.voice, ...input.voice },
+        updated_at: new Date(),
+      }).returning('*');
+      return publicPreferences(updated);
+    });
+  }
+}
+
+@Controller()
+@UseGuards(AccessGuard)
+export class PersonalController {
+  constructor(private readonly personal: PersonalService) {}
+
+  @Get('profile')
+  profile(@Req() request: AuthenticatedRequest) {
+    return this.personal.profile(request.identity.userId);
+  }
+
+  @Patch('profile')
+  patchProfile(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    return this.personal.patchProfile(request.identity.userId, validate(profilePatch, body));
+  }
+
+  @Post('profile/onboarding')
+  @HttpCode(200)
+  onboard(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    return this.personal.onboard(request.identity.userId, validate(onboarding, body));
+  }
+
+  @Get('interests')
+  interests(@Req() request: AuthenticatedRequest) {
+    return this.personal.interests(request.identity.userId);
+  }
+
+  @Post('interests')
+  createInterest(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    return this.personal.createInterest(request.identity.userId, validate(interestCreate, body));
+  }
+
+  @Patch('interests/:id')
+  patchInterest(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: unknown) {
+    return this.personal.patchInterest(request.identity.userId, validate(uuid, id), validate(interestPatch, body));
+  }
+
+  @Delete('interests/:id')
+  @HttpCode(204)
+  async deleteInterest(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
+    await this.personal.remove(request.identity.userId, 'jarvis_interests', validate(uuid, id));
+  }
+
+  @Get('goals')
+  goals(@Req() request: AuthenticatedRequest) {
+    return this.personal.goals(request.identity.userId);
+  }
+
+  @Post('goals')
+  createGoal(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    return this.personal.createGoal(request.identity.userId, validate(goalCreate, body));
+  }
+
+  @Patch('goals/:id')
+  patchGoal(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: unknown) {
+    return this.personal.patchGoal(request.identity.userId, validate(uuid, id), validate(goalPatch, body));
+  }
+
+  @Delete('goals/:id')
+  @HttpCode(204)
+  async deleteGoal(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
+    await this.personal.remove(request.identity.userId, 'jarvis_goals', validate(uuid, id));
+  }
+
+  @Get('preferences')
+  preferences(@Req() request: AuthenticatedRequest) {
+    return this.personal.preferences(request.identity.userId);
+  }
+
+  @Patch('preferences')
+  patchPreferences(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    return this.personal.patchPreferences(request.identity.userId, validate(preferencesPatch, body));
+  }
+}

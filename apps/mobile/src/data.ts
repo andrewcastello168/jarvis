@@ -84,11 +84,11 @@ Start with **one thing worth finishing**, then keep a little room for discovery.
 
 > This is a sample response. JARVIS is not reading your calendar or calling an AI provider.`;
 
-export function formatDay(date: Date, language = 'English') {
+export function formatDay(date: Date, language = 'English', timeZone?: string) {
   const locales: Record<string, string> = {
     'Bahasa Indonesia': 'id-ID', 'Español': 'es', 'Français': 'fr', '日本語': 'ja',
   };
   return new Intl.DateTimeFormat(locales[language] ?? 'en-US', {
-    weekday: 'long', month: 'long', day: 'numeric',
+    weekday: 'long', month: 'long', day: 'numeric', timeZone,
   }).format(date);
 }

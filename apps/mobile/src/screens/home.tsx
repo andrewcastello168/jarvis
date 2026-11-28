@@ -42,7 +42,9 @@ export function Home() {
   const tactile = useTactile();
   const { width } = useWindowDimensions();
   const now = new Date();
-  const hour = now.getHours();
+  const hour = Number(new Intl.DateTimeFormat('en', {
+    hour: 'numeric', hourCycle: 'h23', timeZone: prefs.profile.timezone,
+  }).format(now));
   const greeting = hour < 12 ? 'Good morning,' : hour < 18 ? 'Good afternoon,' : 'Good evening,';
   const greetingSize = width < 360 ? 51 : 60;
   const connected = integrations.filter(item => prefs.plugins.includes(item.id));
@@ -59,7 +61,7 @@ export function Home() {
       </View>
     </View>
     <View style={styles.intro}>
-      <Label>{formatDay(now, prefs.profile.language).toLocaleUpperCase()}</Label>
+      <Label>{formatDay(now, prefs.profile.language, prefs.profile.timezone).toLocaleUpperCase()}</Label>
       <View style={styles.greeting}>
         <Display size={greetingSize}>{greeting}</Display>
         <Display size={greetingSize} italic accent>{prefs.profile.name}.</Display>
@@ -107,7 +109,7 @@ export function Briefing() {
   const router = useRouter();
   const { prefs } = useJarvis();
   return <Screen full>
-    <PageHeading title="Your daily briefing" description={formatDay(new Date(), prefs.profile.language)} back={<BackButton />} />
+    <PageHeading title="Your daily briefing" description={formatDay(new Date(), prefs.profile.language, prefs.profile.timezone)} back={<BackButton />} />
     <Notice icon={CircleDot} text="Sample briefing using example discoveries and insights." />
     <View style={{ gap: 12, marginTop: 16, marginBottom: 10 }}>
       <Tag>5 MIN BRIEFING</Tag>

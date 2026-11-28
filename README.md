@@ -20,6 +20,13 @@ pnpm install --frozen-lockfile
 if [ ! -f .env ]; then cp .env.example .env; fi
 pnpm db:up
 pnpm db:check
+pnpm --filter @jarvis/api db:migrate
+```
+
+Set `JARVIS_JWT_SECRET` in the root `.env` to a fresh 64-character hexadecimal key before starting the API. This command fills the empty example line locally without printing the key.
+
+```sh
+node -e 'const fs=require("node:fs"); const crypto=require("node:crypto"); const file=".env"; const text=fs.readFileSync(file,"utf8"); if (/^JARVIS_JWT_SECRET=.+$/m.test(text)) process.exit(0); const line="JARVIS_JWT_SECRET="+crypto.randomBytes(32).toString("hex"); fs.writeFileSync(file,/^JARVIS_JWT_SECRET=$/m.test(text)?text.replace(/^JARVIS_JWT_SECRET=$/m,line):text.trimEnd()+"\n"+line+"\n");'
 ```
 
 Open a terminal for each app.
@@ -48,7 +55,9 @@ export EXPO_OFFLINE=1
 ## Check and manage the local database
 
 ```sh
+pnpm lint
 pnpm typecheck
+pnpm test
 pnpm build:api
 pnpm --filter @jarvis/api db:status
 pnpm --filter @jarvis/api db:migrate
@@ -59,10 +68,22 @@ Knex targets `jarvis_dev` on `127.0.0.1:55432`. Compose and Knex read `JARVIS_DB
 
 Store migration files in `apps/api/migrations`. `pnpm db:stop` retains the database in the Docker-managed `jarvis-dev_postgres-data` volume.
 
-## Phase 1A mobile preview
+## Phase 1B mobile access
 
-Run `pnpm --filter @jarvis/mobile web` and open the URL Expo prints. The welcome screen offers a demo entry. From Home, open Settings → Appearance to try light or system mode. Voice Mode contains an explicit scripted demonstration and an interruption scenario.
+Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and create a local account. Complete onboarding to access the five main tabs. Account settings can sign out the current device or all devices. Phase 1A browser screenshots remain in `docs/screenshots/`.
 
-Phase 1A runs without the API or a database. Profile, appearance, and reading choices stay on the device. Assistant messages stay in the current session. Source articles, provider options, and integrations are previews.
+| Setting | Development value |
+| --- | --- |
+| `JARVIS_DB_PASSWORD` | The password for the local Compose database. |
+| `JARVIS_JWT_SECRET` | Independent 32-byte hex signing key, required. |
+| `JARVIS_ACCESS_TTL_SECONDS` | Defaults to 900. |
+| `JARVIS_REFRESH_TTL_SECONDS` | Defaults to 2592000. |
+| `JARVIS_API_HOST` and `JARVIS_API_PORT` | Default to loopback and port 3100. |
+| `JARVIS_WEB_ORIGINS` | Comma-separated exact origins. Defaults to `http://localhost:8088` and `http://127.0.0.1:8088`. |
+| `EXPO_PUBLIC_API_URL` | Optional mobile API URL in `apps/mobile/.env`. The app uses the matching loopback hostname for web, `10.0.2.2:3100` for Android Emulator and `localhost:3100` for iOS Simulator by default. |
 
-See [Requirements](docs/REQUIREMENTS.md), [Architecture](docs/ARCHITECTURE.md), [Design system](docs/DESIGN_SYSTEM.md), and [Roadmap](docs/ROADMAP.md).
+Browser cookies require matching loopback hostnames or same-site HTTPS service domains. For a physical device on a trusted development LAN, explicitly bind `JARVIS_API_HOST=0.0.0.0` and set `EXPO_PUBLIC_API_URL` to the reachable development API address. PostgreSQL stays on loopback. The API, mobile app, and production deployments use separate configuration.
+
+`pnpm test` uses an isolated schema in the local Compose database and verifies both migration directions. Rollback through `pnpm --filter @jarvis/api db:rollback` removes the local Phase 1B account tables and their data.
+
+See [Requirements](docs/REQUIREMENTS.md), [Architecture and routes](docs/ARCHITECTURE.md), [Database](docs/DATABASE.md), [Lapse reference](docs/LAPSE_REFERENCE.md), [Design system](docs/DESIGN_SYSTEM.md), and [Roadmap](docs/ROADMAP.md).
