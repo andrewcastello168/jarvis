@@ -1,0 +1,45 @@
+import type { Model } from './config';
+
+export type Message = { role: 'user' | 'assistant' | 'system'; content: string };
+export type StructuredOutput = { name: string; schema: Record<string, unknown>; validate: (value: unknown) => boolean };
+export type CompletionRequest = { model: Model; messages: Message[]; structured?: StructuredOutput };
+export type TokenUsage = {
+  inputTokens?: number; outputTokens?: number; cachedTokens?: number; confirmedMicros?: number;
+};
+export type CompletionResponse = { text: string; usage?: TokenUsage; structured?: unknown };
+export type StreamEvent = { type: 'delta'; text: string } | { type: 'usage'; usage: TokenUsage };
+export type CatalogEntry = { id: string };
+
+export interface AiProvider {
+  readonly key: string;
+  readonly name: string;
+  readonly simulated: boolean;
+  readonly available: boolean;
+  complete(request: CompletionRequest, signal: AbortSignal): Promise<CompletionResponse>;
+  stream(request: CompletionRequest, signal: AbortSignal): AsyncIterable<StreamEvent>;
+  discover?(signal: AbortSignal): Promise<CatalogEntry[]>;
+}
+
+export const failures = {
+  PROVIDER_UNAVAILABLE: [503, 'The AI provider is unavailable. Try again later.', true],
+  PROVIDER_BUSY: [429, 'The AI provider is busy. Try again shortly.', true],
+  PROVIDER_REJECTED: [422, 'The provider could not process this message.', false],
+  INVALID_PROVIDER_RESPONSE: [502, 'The provider returned an incomplete or invalid response.', true],
+  AI_TIMEOUT: [504, 'Generation timed out. You can try again.', true],
+  AI_CANCELLED: [499, 'Generation stopped.', true],
+  INPUT_LIMIT: [400, 'This conversation is too long. Start a new chat or shorten your message.', false],
+  MODEL_CAPABILITY: [422, 'The selected model cannot perform this request.', false],
+  AI_BUDGET_EXCEEDED: [402, 'An AI spending limit has been reached for this period.', false],
+  AI_CAPACITY: [429, 'Assistant is at capacity. Try again shortly.', true],
+  AI_RATE_LIMITED: [429, 'You’ve sent several messages recently. Try again shortly.', true],
+  AI_DUPLICATE_REQUEST: [409, 'This request has already been submitted.', false],
+} as const;
+
+export class AiFailure extends Error {
+  constructor(readonly code: keyof typeof failures, readonly unbilled = false) {
+    super(failures[code][1]);
+  }
+
+  get status() { return failures[this.code][0]; }
+  get retryable() { return failures[this.code][2]; }
+}

@@ -87,3 +87,9 @@ Browser cookies require matching loopback hostnames or same-site HTTPS service d
 `pnpm test` uses an isolated schema in the local Compose database and verifies both migration directions. Rollback through `pnpm --filter @jarvis/api db:rollback` removes the local Phase 1B account tables and their data.
 
 See [Requirements](docs/REQUIREMENTS.md), [Architecture and routes](docs/ARCHITECTURE.md), [Database](docs/DATABASE.md), [Lapse reference](docs/LAPSE_REFERENCE.md), [Design system](docs/DESIGN_SYSTEM.md), and [Roadmap](docs/ROADMAP.md).
+
+## Phase 2 Assistant
+
+Apply the Knex migrations with `pnpm --filter @jarvis/api db:migrate`. Set `JARVIS_AI_MODE=mock` in the ignored root `.env` and restart the API to try streaming locally without a provider key. Open Assistant to chat and Settings → AI providers and models → View AI usage to inspect your account. By default, AI is disabled.
+
+For live InferHub, configure the server-only key, the approved model list, price ceilings, and the Assistant purpose route. See [AI Engine](docs/AI_ENGINE.md) for the configuration fields, endpoints, budget behavior, and privacy boundary. Run `pnpm test` against local PostgreSQL to verify the engine without paid calls.

@@ -1,3 +1,4 @@
+import { fetch as nativeFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
@@ -8,7 +9,7 @@ type Tokens = { userId: string; accessToken: string; refreshToken?: string };
 type RequestOptions = { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown };
 
 export class ApiFailure extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+  constructor(readonly status: number, readonly code: string, message: string, readonly retryable = status === 0 || status === 429 || status >= 500) { super(message); }
 }
 
 function apiBase() {
@@ -53,6 +54,59 @@ async function send<T>(path: string, options: RequestOptions = {}, accessToken?:
     if (error instanceof ApiFailure) throw error;
     throw new ApiFailure(0, 'NETWORK_ERROR', 'Couldn’t reach JARVIS. Check your connection and try again.');
   } finally { clearTimeout(timer); }
+}
+
+type ChatMessage = { role: 'user' | 'assistant'; content: string };
+type ChatRequest = { requestId: string; messages: ChatMessage[] };
+type ChatEvent = { type: 'delta'; text: string } | { type: 'done' } |
+  { type: 'error'; error: { code: string; message: string; retryable: boolean } };
+
+async function openChat(input: ChatRequest, accessToken: string, signal: AbortSignal) {
+  try {
+    const streamFetch = web ? fetch : nativeFetch;
+    const response = await streamFetch(`${apiBase()}/ai/chat`, {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify(input),
+    });
+    if (response.ok) return response;
+    const data = await response.json();
+    throw new ApiFailure(response.status, data.error?.code ?? 'REQUEST_FAILED', data.error?.message ?? 'Unable to start this request.');
+  } catch (error) {
+    if (signal.aborted || error instanceof ApiFailure) throw error;
+    throw new ApiFailure(0, 'NETWORK_ERROR', 'Couldn’t reach JARVIS. Check your connection and try again.');
+  }
+}
+
+async function readChat(response: Awaited<ReturnType<typeof openChat>>, signal: AbortSignal, onDelta: (text: string) => void) {
+  const reader = response.body?.getReader();
+  const interrupted = () => new ApiFailure(0, 'STREAM_INTERRUPTED', 'The response was interrupted. You can start a new request.');
+  if (!reader) throw interrupted();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > 768000) throw interrupted();
+      let end: number;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        if (!line.trim()) continue;
+        const event = JSON.parse(line) as ChatEvent;
+        if (event.type === 'done') return;
+        if (event.type === 'error') throw new ApiFailure(0, event.error.code, event.error.message, event.error.retryable);
+        if (event.type !== 'delta' || typeof event.text !== 'string') throw interrupted();
+        onDelta(event.text);
+      }
+    }
+    throw interrupted();
+  } catch (error) {
+    if (signal.aborted || error instanceof ApiFailure) throw error;
+    throw interrupted();
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
 function sessionChanged() {
@@ -130,17 +184,41 @@ export class SessionClient {
     return this.pendingRefresh;
   }
 
-  async request<T>(path: string, options?: RequestOptions): Promise<T> {
+  request<T>(path: string, options?: RequestOptions): Promise<T> {
+    return this.withAccess(access => send<T>(path, options, access));
+  }
+
+  async streamChat(input: ChatRequest, signal: AbortSignal, onDelta: (text: string) => void) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) cancel();
+    const timer = setTimeout(cancel, 145_000);
+    try {
+      const response = await this.withAccess(access => openChat(input, access, controller.signal));
+      await readChat(response, controller.signal, onDelta);
+    } catch (error) {
+      if (controller.signal.aborted && !signal.aborted) {
+        throw new ApiFailure(504, 'AI_TIMEOUT', 'Generation timed out. You can try again.');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+
+  private async withAccess<T>(execute: (accessToken: string) => Promise<T>): Promise<T> {
     const initial = this.current;
     if (!initial) throw sessionChanged();
     try {
-      return await send<T>(path, options, initial.accessToken);
+      return await execute(initial.accessToken);
     } catch (error) {
       if (!(error instanceof ApiFailure) || error.code !== 'INVALID_SESSION') throw error;
       const refreshed = await this.refresh(initial);
       const current = this.current;
       if (!refreshed || current?.userId !== initial.userId) throw sessionChanged();
-      return send<T>(path, options, current.accessToken);
+      return execute(current.accessToken);
     }
   }
 

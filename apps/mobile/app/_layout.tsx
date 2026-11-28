@@ -53,6 +53,7 @@ function Navigation() {
         <Stack.Screen name="integration/[id]" />
         <Stack.Screen name="preference/[id]" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="ai-usage" />
         <Stack.Screen name="profile-edit" />
         <Stack.Screen name="interests" />
         <Stack.Screen name="goals" />

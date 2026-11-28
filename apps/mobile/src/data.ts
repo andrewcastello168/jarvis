@@ -72,17 +72,7 @@ export const integrations = [
   { id: 'reading', name: 'Reading list', category: 'KNOWLEDGE', description: 'Pick up useful ideas from wherever you save your reading.', permissions: ['Read selected saved titles and links'], available: false },
 ] as const;
 
-export const suggestions = ['What should I focus on today?', 'Summarize my daily briefing', 'Give me a five-minute learning break'];
-
-export const demoResponse = `A small plan for a clearer day
-
-Start with **one thing worth finishing**, then keep a little room for discovery.
-
-- Give your most important task a 25-minute block.
-- Save one story from Radar for later.
-- Take a short break before starting something new.
-
-> This is a sample response. JARVIS is not reading your calendar or calling an AI provider.`;
+export const suggestions = ['What should I focus on today?', 'Help me plan a focused afternoon', 'Give me a five-minute learning break'];
 
 export function formatDay(date: Date, language = 'English', timeZone?: string) {
   const locales: Record<string, string> = {
