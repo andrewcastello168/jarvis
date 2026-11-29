@@ -72,7 +72,7 @@ InferHub and its upstream services process messages sent in live mode. The serve
 
 JARVIS stores account-owned chat transcripts separately from the metadata-only PostgreSQL usage ledger. Prompts, responses, passwords, keys, and authorization headers are excluded from logs and usage rows. The mobile app renders provider output as text and supported Markdown. Code can be copied. Links and HTML stay inert, remote images are not loaded, and responses cannot execute tools or actions. Assistant uses an authenticated access token, while refresh credentials stay in the existing browser-cookie or SecureStore flow.
 
-See the [conversation and context design](CONTEXT_ENGINE.md) and the [memory worker and lifecycle](MEMORY_ENGINE.md). Discovery, Radar scoring, briefings, plugins, and voice remain previews. Production deployment still needs approved models, verified limits and rates, provider credentials and egress, and live integration validation.
+See the [conversation and context design](CONTEXT_ENGINE.md) and the [memory worker and lifecycle](MEMORY_ENGINE.md). Voice remains a preview. Live integrations require separately verified authorization. Production deployment still needs approved models, verified limits and rates, provider credentials and egress, and live integration validation.
 
 ## Browser verification
 
@@ -87,3 +87,7 @@ Radar batches use the same usage ledger and have lower admission priority than i
 ## Phase 5 briefings
 
 A user must opt in to the briefing route in notification preferences. It selects verbatim extracts from bounded public snippets supplied by the server. Local matching can choose which public items qualify, with only coarse categories sent to the provider. The `daily_briefing` reservation is durable and avoids AI replay after interruption. Interactive Assistant can preempt in-process briefing work. Deterministic selection remains available when inference fails or exceeds budget. [Proactive Engine](PROACTIVE_ENGINE.md)
+
+## Phase 6A plugin routing
+
+The optional `plugin_routing` route uses an approved structured-output model and existing request accounting. Opted-in requests carry a generic presentation category and two fixed read-only tool names. Arguments and results are handled locally. Tool transcripts stay outside AI chat and memory extraction. Budget rejection, disabled AI or invalid output falls back to deterministic routing. [Plugin privacy and execution](PLUGIN_ENGINE.md)

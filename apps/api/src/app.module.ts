@@ -23,6 +23,9 @@ import { ProactiveEngine } from './proactive/engine';
 import { DeviceService } from './proactive/devices';
 import { DELIVERY_PROVIDER_OVERRIDE, PushDelivery } from './proactive/delivery';
 import { ProactiveScheduler } from './proactive/scheduler';
+import { PluginController } from './plugins/controller';
+import { PluginRouting } from './plugins/routing';
+import { PLUGIN_ADAPTER_OVERRIDE, PluginService } from './plugins/service';
 import type { AiProvider } from './ai/contracts';
 
 @Controller('health')
@@ -36,8 +39,9 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ProactiveController],
+      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ProactiveController, PluginController],
       providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicWorker,
+        PluginService, PluginRouting, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
         ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },
         { provide: TOPIC_TRANSPORT, useValue: null },
         { provide: AI_PROVIDER_OVERRIDE, useValue: provider },

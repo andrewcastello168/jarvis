@@ -5,7 +5,7 @@ import { ApiError } from '../http';
 export const kinds = ['fact', 'preference', 'interest', 'goal', 'skill', 'work', 'project', 'decision'] as const;
 export type Kind = typeof kinds[number];
 export type Privacy = {
-  personalization?: boolean; radarAiConsent?: boolean; automaticMemory?: boolean; memoryAutoConfirm?: boolean; conversationRetentionDays?: 30 | 90 | 365;
+  pluginRoutingAi?: boolean; personalization?: boolean; radarAiConsent?: boolean; automaticMemory?: boolean; memoryAutoConfirm?: boolean; conversationRetentionDays?: 30 | 90 | 365;
 };
 export type ChatRow = {
   id: string; user_id: string; title: string; channel: 'text' | 'voice'; archived_at: Date | null;
@@ -17,7 +17,7 @@ export type MessageRow = {
   status: 'completed' | 'generating' | 'failed' | 'cancelled' | 'interrupted'; error_code: string | null;
   provider_key: string | null; model_id: string | null; lease_until: Date | null; created_at: Date; finished_at: Date | null;
   extraction_state: 'none' | 'pending' | 'processing' | 'done' | 'skipped'; extraction_request_id: string | null;
-  extraction_after: Date | null; extraction_attempts: number; context_suppressed: boolean;
+  extraction_after: Date | null; extraction_attempts: number; local_only: boolean; context_suppressed: boolean;
 };
 export type MemoryRow = {
   id: string; user_id: string; lineage_id: string; kind: Kind; canonical_key: string; fingerprint: string; body: string | null;

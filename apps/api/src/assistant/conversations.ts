@@ -5,6 +5,7 @@ import { AiFailure, failures } from '../ai/contracts';
 import { BrainService } from '../ai/service';
 import { ContextService } from './context';
 import { conflict, cutoff, like, lockOwner, pageSize, privacyFor, unavailable, type ChatRow, type MessageRow } from './types';
+import { PluginService } from '../plugins/service';
 import { eligibleMemory } from './extraction-policy';
 
 export type ChatInput = { conversationId: string; requestId: string } & ({ message: string } | { retryOf: string });
@@ -25,7 +26,7 @@ function publicTurn(reply: MessageRow, prompt: MessageRow) {
 
 @Injectable()
 export class ConversationService {
-  constructor(@Inject(DB) private readonly db: Knex, private readonly brain: BrainService, private readonly context: ContextService) {}
+  constructor(@Inject(DB) private readonly db: Knex, private readonly brain: BrainService, private readonly context: ContextService, private readonly plugins: PluginService) {}
 
   async list(userId: string, filter: { q?: string; archived?: boolean; offset?: number }) {
     const since = cutoff(await privacyFor(this.db, userId));
@@ -66,9 +67,10 @@ export class ConversationService {
     const replies = await query.orderBy('sequence', 'desc').limit(pageSize + 1);
     const page = replies.slice(0, pageSize).reverse();
     const prompts = page.length ? await this.db<MessageRow>('jarvis_messages').where(scope).whereIn('id', page.map(row => row.reply_to!)) : [];
+    const activity = await this.plugins.conversationViews(userId, id, page.filter(row => row.local_only).map(row => row.id));
     const turns = page.flatMap(reply => {
       const prompt = prompts.find(row => row.id === reply.reply_to);
-      return prompt ? [publicTurn(reply, prompt)] : [];
+      return prompt ? [{ ...publicTurn(reply, prompt), activity: activity.get(reply.id) }] : [];
     });
     const memory = await this.db.raw<{ rows: [{ active: string; suggested: string; processing: boolean }] }>(`
       select count(distinct p.memory_id) filter (where r.status = 'active') as active,
@@ -107,7 +109,7 @@ export class ConversationService {
     });
   }
 
-  async start(userId: string, input: ChatInput) {
+  async start(userId: string, input: ChatInput, localOnly = false) {
     return this.db.transaction(async tx => {
       await lockOwner(tx, userId);
       const privacy = await privacyFor(tx, userId);
@@ -132,13 +134,13 @@ export class ConversationService {
         if (!previous) throw unavailable();
         prompt = previous;
       } else {
-        [prompt] = await messages().insert({ ...scope, role: 'user', body: input.message,
+        [prompt] = await messages().insert({ ...scope, role: 'user', body: input.message, local_only: localOnly,
           channel: chat.channel, sequence: ++sequence }).returning('*');
       }
       const now = new Date();
       const timeout = this.brain.route('assistant_chat')?.timeoutMs ?? 15000;
       const [reply] = await messages().insert({
-        ...scope, role: 'assistant', channel: chat.channel, sequence: ++sequence, reply_to: prompt.id,
+        ...scope, role: 'assistant', local_only: prompt.local_only, channel: chat.channel, sequence: ++sequence, reply_to: prompt.id,
         request_id: input.requestId, status: 'generating', lease_until: new Date(+now + timeout + 20000),
       }).returning('*');
       const firstTitle = Array.from(prompt.body!).slice(0, 70).join('').replace(/\s+/gu, ' ').trim();
@@ -151,10 +153,17 @@ export class ConversationService {
 
   async prepare(userId: string, attempt: Awaited<ReturnType<ConversationService['start']>>, signal: AbortSignal) {
     const { prompt, reply } = attempt;
+    if (prompt.local_only) throw new AiFailure('AI_CANCELLED');
     const bound = this.brain.route('assistant_chat')?.maxInputTokens ?? 0;
     const context = await this.context.forChat(userId, reply.conversation_id, prompt, bound);
     const run = await this.brain.chat(userId, reply.request_id!, context.messages, signal);
     return { run, sources: context.sources };
+  }
+
+  async finishLocal(attempt: Awaited<ReturnType<ConversationService['start']>>, text: string) {
+    return this.db<MessageRow>('jarvis_messages')
+      .where({ id: attempt.reply.id, user_id: attempt.reply.user_id, local_only: true, status: 'generating' })
+      .update({ status: 'completed', body: text, finished_at: new Date() });
   }
 
   async finish(attempt: Awaited<ReturnType<ConversationService['start']>>,

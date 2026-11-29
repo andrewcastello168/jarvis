@@ -98,6 +98,9 @@ export function Preference() {
         <Option label="Allow public source discovery" selected={preferences?.privacy.sourceDiscoveryConsent ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { sourceDiscoveryConsent: !preferences?.privacy.sourceDiscoveryConsent } }))} />
         <Copy tone="muted">When you request sources for a public topic, its confirmed label can be processed by the configured AI and search providers.</Copy>
+        <Option label="Allow AI to choose a read-only plugin view" selected={preferences?.privacy.pluginRoutingAi ?? false}
+          onPress={() => action.run(() => savePreferences({ privacy: { pluginRoutingAi: !preferences?.privacy.pluginRoutingAi } }))} />
+        <Copy tone="muted">The provider sees allowed tool names and a request category. Messages and plugin records stay in JARVIS during this step.</Copy>
         <Option label="Suggest memories from chat" selected={preferences?.privacy.automaticMemory ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { automaticMemory: !preferences?.privacy.automaticMemory } }))} />
         <Copy tone="muted">Enable this to let the AI provider review eligible statements. Turning it off keeps your existing memories.</Copy>

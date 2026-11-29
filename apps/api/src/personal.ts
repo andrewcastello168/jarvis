@@ -75,7 +75,7 @@ function publicGoal(row: GoalRow) {
 function publicPreferences(row: PreferencesRow) {
   return {
     theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications },
-    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, radarAiConsent: false, sourceDiscoveryConsent: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
+    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
     voice: { transcript: false, haptics: true, ...row.voice },
   };
 }

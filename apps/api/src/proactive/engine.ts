@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { BrainService } from '../ai/service';
 import { ContextService } from '../assistant/context';
 import { CONFIG, DB, type Config } from '../config';
 import { ApiError } from '../http';
+import { PluginService } from '../plugins/service';
 import { matching, normalized } from '../radar/candidates';
 import { fingerprint } from '../radar/types';
 import { briefingInput } from './briefing';
@@ -30,7 +31,7 @@ export class ProactiveEngine {
   }
 
   constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    private readonly brain: BrainService, private readonly context: ContextService) {}
+    private readonly brain: BrainService, private readonly context: ContextService, @Optional() private readonly plugins?: PluginService) {}
 
   async enqueue(user: string, now = new Date()) {
     return this.db.transaction(async tx => {
@@ -158,6 +159,8 @@ export class ProactiveEngine {
       .slice(0, 4).map(row => row.article);
     const input = briefingInput(selected, new Set(matches.filter(row => row.priority).map(row => row.article.id)));
     const insight = current.personalized && current.prefs.personalInsights ? await findInsight(this.db, user, date, selected) : undefined;
+    const pluginExecutionId = current.personalized && briefing.kind === 'daily'
+      ? await this.plugins?.briefing(user, briefing.request_id, date, daysAfter(date, 6), signal, now) : undefined;
     const inputHash = fingerprint([policy, date, selected.map(item => [item.id, item.excerpt, item.score]), insight]);
     let articles = input.local;
     let model: { provider: string; id: string } | undefined;
@@ -195,6 +198,7 @@ export class ProactiveEngine {
           const eligible = new Set(await completedFeed(tx, user, finished).whereIn('a.id', articles.map(article => article.id)).pluck('a.id'));
           content.articles = articles.filter(article => eligible.has(article.id));
         }
+        if (pluginExecutionId) content.pluginExecutionId = pluginExecutionId;
         if (insight && latest.prefs.personalInsights && await insightView(tx, user, insight)) content.insight = insight;
       }
       const method = model ? model.provider === 'mock' ? 'mock' : 'ai' : 'local';
@@ -203,10 +207,10 @@ export class ProactiveEngine {
         provider_key: model?.provider ?? null, model_id: model?.id ?? null, generated_at: finished, updated_at: finished,
       });
       await tx('jarvis_proactive_state').where({ user_id: user }).update({ next_briefing_at: tomorrow, last_local_date: date });
-      if (briefing.kind === 'daily' && (content.articles.length || content.insight || !latest.prefs.skipQuietBriefing)) {
+      if (briefing.kind === 'daily' && (content.articles.length || content.insight || content.pluginExecutionId || !latest.prefs.skipQuietBriefing)) {
         await addEvent(tx, this.config, {
           user, kind: 'briefing', localDay: date, eventKey: 'briefing:' + date, briefing, title: 'Your daily briefing is ready',
-          body: content.articles.length || content.insight ? 'Catch up on the updates selected for today.' : 'A quiet briefing is ready to read.',
+          body: content.articles.length || content.insight || content.pluginExecutionId ? 'Catch up on the updates selected for today.' : 'A quiet briefing is ready to read.',
           expiresAt: briefing.expires_at,
         }, latest.prefs.push, finished);
       }

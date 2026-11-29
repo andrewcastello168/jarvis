@@ -8,6 +8,7 @@ import { OrbitMark } from '../orb';
 import { useJarvis } from '../state';
 import { font, space } from '../theme';
 import { useAiResource } from './ai';
+import { PluginCard } from './plugin-activity';
 import { MarkdownResponse } from './markdown';
 import { Button, Copy, Display, IconButton, Label, LoadingView, Notice, PageHeading, Screen, Tag, useTactile } from '../ui';
 
@@ -23,7 +24,7 @@ export function Assistant() {
   const tactile = useTactile();
   const metadata = useAiResource(ai.config);
   const pending = chat.generating;
-  const canSend = !!prompt.trim() && !pending && online && metadata.data?.available === true && !chat.chat?.archivedAt && !chat.loading && (!chat.id || !!chat.chat);
+  const canSend = !!prompt.trim() && !pending && online && (metadata.data?.available === true || metadata.data?.localPlugins === true) && !chat.chat?.archivedAt && !chat.loading && (!chat.id || !!chat.chat);
 
   function send() {
     if (!canSend) return;
@@ -75,7 +76,7 @@ export function Assistant() {
     {chat.chat?.archivedAt && <Notice text="Restore this conversation from History to reply." />}
     {chat.hasOlder && <Button kind="quiet" label="Load earlier messages" onPress={() => void chat.loadOlder()} />}
     {(metadata.error || metadata.data?.available === false) && <View style={styles.serviceNote}>
-      <Notice danger text={metadata.error || 'The AI provider is unavailable.'} />
+      <Notice danger text={metadata.error || (metadata.data?.localPlugins ? 'The AI provider is unavailable. Connected mock tools can still run locally.' : 'The AI provider is unavailable.')} />
       <Button kind="outline" label="Check provider again" onPress={metadata.retry} />
     </View>}
     {metadata.data?.mode === 'inferhub' && <View style={styles.serviceNote}>
@@ -98,7 +99,8 @@ export function Assistant() {
         <View style={styles.fromAssistant}>
           <OrbitMark size={21} /><Label accent>{metadata.data?.mode === 'mock' ? 'JARVIS · LOCAL SIMULATION' : 'JARVIS'}</Label>
         </View>
-        {!!item.response && <MarkdownResponse text={item.response} />}
+        {!!item.response && (!item.activity || item.activity.state === 'denied') && <MarkdownResponse text={item.response} />}
+        {!!item.activity && <PluginCard entry={item.activity} />}
         {item.status === 'generating' && !item.response && <View accessibilityLiveRegion="polite" style={styles.thinking}>
           {!reducedMotion && <ActivityIndicator size="small" color={colors.accent} />}
           <Copy tone="muted">Thinking…</Copy>

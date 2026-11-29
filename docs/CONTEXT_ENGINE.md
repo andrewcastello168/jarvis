@@ -1,6 +1,6 @@
 # Context Engine
 
-`ContextService` is reusable by authorized backend callers. Phase 3 connects it to Assistant. Phase 4B adds a limited local projection for Radar. Briefings, Voice, and Plugins remain future consumers.
+`ContextService` is reusable by authorized backend callers. Phase 3 connects it to Assistant. Phase 4B adds a limited local projection for Radar. Proactive briefings reuse the local projection. Phase 6A adds a separate, grant-gated local plugin briefing projection.
 
 For each request the conversation service verifies the signed-in account owns the conversation and stores the new user turn. The engine loads only completed, server-authored history from that conversation. It searches confirmed active memories, selected profile fields, active interests, active goals, and active projects within the same account. Email, session information, saved passwords, and other users' records are excluded from retrieval.
 
@@ -13,3 +13,7 @@ Personal reference excerpts appear as JSON in an untrusted user-role message. Sy
 Future semantic retrieval can implement the same owner-scoped ranking contract. If adopted, any embeddings must use separately approved processing, be deletable alongside the source, and follow consent and retention rules. Phase 3 uses neither embeddings nor an external index.
 
 Radar locally projects active interest topics, active goal and project titles, and relevant confirmed memories restricted to its nonsensitive preference and skill vocabulary. The ranker compares them to public articles and sends grounded match categories only, with separate Radar consent. [Radar Engine](RADAR_ENGINE.md)
+
+## Local plugin context
+
+The Phase 6A adapter contributes at most three verified upcoming expirations to an ordinary briefing when the owner grants both read and briefing scope and enables personalization. A direct plugin turn and its result are stored as local tool activity and omitted from conversation history sent to models. Disabling access prevents future use and hides stored sealed results. [Plugin Engine](PLUGIN_ENGINE.md)

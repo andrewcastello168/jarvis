@@ -67,3 +67,10 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Use completed Radar rankings for bounded, nonrepeating alerts and keep insights grounded in stored account data.
 - Keep notifications in an authenticated inbox, independent of native Expo delivery.
 - Require explicit account and deployment opt-in for push, protect device tokens and account switching, and distinguish provider acceptance from reading.
+
+## Phase 6A
+
+- Provide a trusted plugin registry, explicit mock connection, scoped reads, and immutable confirmation for every simulated mutation.
+- Keep tool provenance attached to the conversation while isolating plugin text and records from provider prompts.
+- Expire, revoke and fence pending execution and preserve sanitized audit history.
+- Keep live Lapse integration unavailable pending an independently verified delegated Phase 6B API.

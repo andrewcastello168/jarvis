@@ -1,6 +1,7 @@
-import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
+import { PluginService } from '../plugins/service';
 import { PushDelivery } from './delivery';
 import { ProactiveEngine } from './engine';
 import { day, type Scope } from './types';
@@ -13,7 +14,7 @@ export class ProactiveScheduler implements OnModuleInit, OnModuleDestroy {
   private active?: Promise<void>;
 
   constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    private readonly engine: ProactiveEngine, private readonly delivery: PushDelivery) {}
+    private readonly engine: ProactiveEngine, private readonly delivery: PushDelivery, @Optional() private readonly plugins?: PluginService) {}
 
   onModuleInit() {
     if (!this.config.proactive.enabled) return;
@@ -42,6 +43,7 @@ export class ProactiveScheduler implements OnModuleInit, OnModuleDestroy {
   }
 
   async prune(now = new Date()) {
+    await this.plugins?.pruneExpired(now);
     for (const [table, column, time] of [
       ['jarvis_notification_history', 'created_at', new Date(+now - 30 * day)],
       ['jarvis_notifications', 'expires_at', now], ['jarvis_briefings', 'expires_at', now],

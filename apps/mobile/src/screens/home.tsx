@@ -1,13 +1,14 @@
 import { useRouter } from 'expo-router';
 import { ArrowRight, ArrowUpRight, AudioLines, Bell, Orbit, Puzzle, Settings2, Sparkles } from '../icons';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { formatDay, integrations } from '../data';
+import { formatDay } from '../data';
 import { Orb } from '../orb';
 import { useJarvis } from '../state';
 import { font, space } from '../theme';
 import { Copy, Display, IconButton, Label, Row, Rule, Screen, SectionHeading, useTactile } from '../ui';
 import { Brand } from './entry';
 import { InsightNote, useLatestBriefing, useUnread } from './proactive';
+import { usePluginCatalog } from './plugins';
 import { LatestArticles } from './discovery';
 
 function BriefingFeature({ title, onPress }: { title: string; onPress: () => void }) {
@@ -46,7 +47,7 @@ export function Home() {
   const briefing = latest.data?.briefing;
   const insight = briefing?.insight ?? latest.data?.insight;
   const headline = latest.error ? 'Briefing unavailable.' :
-    latest.data?.state === 'ready' ? briefing?.articles.length || insight ? 'Your briefing is ready.' : 'A quiet briefing.' :
+    latest.data?.state === 'ready' ? briefing?.articles.length || briefing?.pluginActivity || insight ? 'Your briefing is ready.' : 'A quiet briefing.' :
       latest.data?.state === 'disabled' ? 'Set your briefing schedule.' :
         latest.data?.state === 'generating' || latest.data?.state === 'queued' ? 'Briefing in progress.' :
           latest.data?.state === 'failed' ? 'Briefing interrupted.' : 'Today’s briefing.';
@@ -58,7 +59,7 @@ export function Home() {
   }).format(now));
   const greeting = hour < 12 ? 'Good morning,' : hour < 18 ? 'Good afternoon,' : 'Good evening,';
   const greetingSize = width < 360 ? 51 : 60;
-  const connected = integrations.filter(item => prefs.plugins.includes(item.id));
+  const connected = usePluginCatalog().data?.filter(item => item.connected) ?? [];
   const links = [
     { title: 'Assistant', icon: Orbit, path: '/assistant' },
     { title: 'Voice Mode', icon: AudioLines, path: '/voice' },
@@ -105,8 +106,8 @@ export function Home() {
     </View>
     <View style={styles.section}>
       <SectionHeading title="Connected apps" action="Plugins" onPress={() => router.push('/plugins')} />
-      {connected.length === 0 ? <Row icon={Puzzle} title="No live connections" subtitle="Explore integration previews in Plugins." onPress={() => router.push('/plugins')} /> :
-        connected.map(item => <Row key={item.id} icon={Puzzle} title={item.name} subtitle="Connected preview" onPress={() => router.push({ pathname: '/integration/[id]', params: { id: item.id } })} />)}
+      {connected.length === 0 ? <Row icon={Puzzle} title="No connected apps" subtitle="Manage integrations in Plugins." onPress={() => router.push('/plugins')} /> :
+        connected.map(item => <Row key={item.slug} icon={Puzzle} title={item.name} subtitle="Mock connected" onPress={() => router.push({ pathname: '/integration/[id]', params: { id: item.slug } })} />)}
     </View>
   </Screen>;
 }

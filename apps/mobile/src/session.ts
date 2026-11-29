@@ -57,7 +57,7 @@ async function send<T>(path: string, options: RequestOptions = {}, accessToken?:
 }
 
 export type ChatRequest = { requestId: string; conversationId: string } & ({ message: string } | { retryOf: string });
-export type ChatProgress = { type: 'delta'; text: string } | { type: 'context'; sources: string[] };
+export type ChatProgress = { type: 'delta'; text: string } | { type: 'context'; sources: string[] } | { type: 'tool'; activity: import('./plugin').PluginActivity };
 type ChatEvent = ChatProgress | { type: 'done' } |
   { type: 'error'; error: { code: string; message: string; retryable: boolean } };
 
@@ -99,7 +99,7 @@ async function readChat(response: Awaited<ReturnType<typeof openChat>>, signal: 
         if (event.type === 'done') return;
         if (event.type === 'error') throw new ApiFailure(0, event.error.code, event.error.message, event.error.retryable);
         if (event.type === 'delta' && typeof event.text === 'string' ||
-          event.type === 'context' && Array.isArray(event.sources)) onProgress(event);
+          event.type === 'context' && Array.isArray(event.sources) || event.type === 'tool' && typeof event.activity?.id === 'string') onProgress(event);
         else throw interrupted();
       }
     }

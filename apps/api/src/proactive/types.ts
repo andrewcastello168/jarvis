@@ -10,7 +10,7 @@ export type Evidence =
   | { kind: 'goal'; id: string; target: string }
   | { kind: 'project'; id: string; articleId: string }
   | { kind: 'watchlist'; id: string; articleId: string };
-export type BriefingContent = { articles: { id: string; excerpt: string }[]; insight?: Evidence };
+export type BriefingContent = { articles: { id: string; excerpt: string }[]; insight?: Evidence; pluginExecutionId?: string };
 export type Briefing = {
   id: string; user_id: string; kind: 'daily' | 'manual'; local_date: Date | string; timezone: string;
   status: 'queued' | 'generating' | 'ready' | 'failed'; content: BriefingContent;

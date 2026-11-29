@@ -13,3 +13,5 @@ Verified from the read-only repository at commit `f85dc6e733bf4f49187517f4ebbdfd
 | `lapse-api/.env.example` and `lapse-mobile/.env.example` | API example declares database, JWT, CORS, storage, and mail settings. Mobile example declares an API base URL. Production values were not used. |
 
 JARVIS adapts user-first locking, refresh-family replay detection, native secure storage, and single-flight refresh. It uses its own schema, credentials, JWT implementation, and per-process development limiter. Web refresh uses an HttpOnly cookie with exact origin checks. Lapse provided technical reference only.
+
+Phase 6A repeated the source review at `8c69e59bd3495549a74baabb2cf4861b2cd886a3` and scoped its demo to the actual item and renewal contracts. The current API uses ordinary account sessions. [Lapse source review and proposed delegated contract](LAPSE_INTEGRATION.md)

@@ -105,7 +105,7 @@ before(async () => {
   await admin.raw('create schema ??', [schema]);
   db = knex({ ...local, searchPath: [schema], migrations: { ...local.migrations, schemaName: schema } });
   const [, files] = await db.migrate.latest();
-  assert.equal(files.at(-1), migration);
+  assert.ok(files.includes(migration));
   app = await createApp(db, config, true, ai);
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl();
@@ -131,6 +131,7 @@ after(async () => {
   try {
     if (app) await app.close();
     if (db && await db.schema.hasTable('jarvis_briefings')) {
+      await db.migrate.down({ name: '202611290008_phase_6a_plugins.cjs' });
       assert.deepEqual((await db.migrate.down({ name: migration }))[1], [migration]);
       for (const table of ['jarvis_briefings', 'jarvis_notifications', 'jarvis_devices', 'jarvis_proactive_state', 'jarvis_notification_history']) {
         assert.equal(await db.schema.hasTable(table), false);
