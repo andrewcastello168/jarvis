@@ -1,0 +1,76 @@
+import type { Knex } from 'knex';
+import type { ArticleRow } from '../discovery/types';
+import { matching } from '../radar/candidates';
+import type { Watchlist } from '../radar/types';
+import { subscriptionSignals } from '../topics/signals';
+import { calendarDate } from '../schemas';
+import { daysAfter } from './time';
+import { day, type Evidence } from './types';
+
+export type Ranked = ArticleRow & { score: number; recommendation_type: string };
+export function completedFeed(db: Knex, owner: string, now: Date) {
+  return db<Ranked>('jarvis_articles as a').join('jarvis_feed as f', 'f.article_id', 'a.id')
+    .leftJoin('jarvis_feedback as b', function () { this.on('b.article_id', '=', 'a.id').on('b.user_id', '=', 'f.user_id'); })
+    .where('f.user_id', owner).where('f.expires_at', '>', now).whereNull('b.dismissed_at')
+    .whereRaw('b.vote is distinct from -1').whereNot('f.recommendation_type', 'exploration')
+    .whereRaw('coalesce(a.published_at,a.fetched_at) <= ?', [now]);
+}
+export function rankedArticles(db: Knex, owner: string, now: Date, days: number, threshold: number) {
+  return completedFeed(db, owner, now).where('f.score', '>=', threshold)
+    .whereRaw('coalesce(a.published_at,a.fetched_at) >= ?', [new Date(+now - days * day)])
+    .select<Ranked[]>('a.*', 'f.score', 'f.recommendation_type')
+    .orderBy('f.score', 'desc').orderByRaw('coalesce(a.published_at,a.fetched_at) desc').orderBy('a.id').limit(12);
+}
+
+export async function followed(db: Knex, owner: string, stories: Ranked[]) {
+  if (!stories.length) return [];
+  const watches = await db<Watchlist>('jarvis_watchlists').where({ user_id: owner, enabled: true })
+    .orderBy('priority', 'desc').orderBy('id').limit(20);
+  const signals = await subscriptionSignals(db, watches);
+  return stories.map(article => {
+    const priority = Math.max(0, ...signals.filter(signal => signal.kind !== 'related_topic' && matching(signal, article) === 'exact')
+      .map(signal => signal.priority));
+    return { article, priority };
+  }).sort((a, b) => b.priority - a.priority || b.article.score - a.article.score);
+}
+
+export async function findInsight(db: Knex, owner: string, localDay: string, stories: Ranked[]): Promise<Evidence | undefined> {
+  const goal = await db('jarvis_goals').where({ user_id: owner, status: 'active' }).whereBetween('target_date', [localDay, daysAfter(localDay, 3)])
+    .orderBy('target_date').orderBy('priority', 'desc').orderBy('id').first('id', 'target_date');
+  if (goal) return { kind: 'goal', id: goal.id, target: calendarDate(goal.target_date)! };
+  if (!stories.length) return undefined;
+
+  const projects = await db('jarvis_projects').where({ user_id: owner, status: 'active' })
+    .orderBy('updated_at', 'desc').orderBy('id').limit(8).select('id', 'title');
+  for (const project of projects) {
+    const story = stories.find(article => matching({ kind: 'project', text: project.title, priority: 3 }, article) === 'exact');
+    if (story) return { kind: 'project', id: project.id, articleId: story.id };
+  }
+
+  const watches = await db<Watchlist>('jarvis_watchlists').where({ user_id: owner, enabled: true })
+    .whereNotNull('topic').where('priority', '>=', 4).orderBy('priority', 'desc').orderBy('id').limit(10);
+  for (const watch of watches) {
+    const relevant = stories.filter(article => matching({ kind: 'watchlist', text: watch.topic!, priority: watch.priority }, article) === 'exact');
+    if (relevant.length >= 2) return { kind: 'watchlist', id: watch.id, articleId: relevant[0].id };
+  }
+  return undefined;
+}
+
+export async function insightView(db: Knex, owner: string, evidence: Evidence) {
+  if (evidence.kind === 'goal') {
+    const row = await db('jarvis_goals').where({ id: evidence.id, user_id: owner, status: 'active', target_date: evidence.target }).first('title');
+    const date = new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+      .format(new Date(evidence.target + 'T12:00:00Z'));
+    return row ? { title: 'A goal target', body: `${row.title} has a recorded target date of ${date}.`,
+      action: 'Review your next step', target: { kind: 'goals' as const } } : null;
+  }
+  const article = await db<ArticleRow>('jarvis_articles').where({ id: evidence.articleId }).first();
+  if (!article) return null;
+  const project = evidence.kind === 'project';
+  const row = await db(project ? 'jarvis_projects' : 'jarvis_watchlists').where({ id: evidence.id, user_id: owner })
+    .where(project ? { status: 'active' } : { enabled: true }).first({ label: project ? 'title' : 'topic' });
+  if (!row?.label || matching({ kind: project ? 'project' : 'watchlist', text: row.label, priority: 3 }, article) !== 'exact') return null;
+  return { title: project ? 'Related to an active project' : 'An update from your watchlist',
+    body: `“${article.title}” matches ${row.label}.`, action: 'Read the source',
+    target: { kind: 'article' as const, id: article.id } };
+}

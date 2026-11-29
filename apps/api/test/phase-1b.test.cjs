@@ -227,7 +227,10 @@ test('transactional onboarding, user-scoped personal edits and nested preference
     patch('/preferences', { notifications: { reminders: true }, privacy: { personalization: false }, discovery: { explore: false } }, token),
   ]);
   const prefs = (await request('/preferences', { token })).value;
-  assert.deepEqual(prefs.notifications, { briefing: true, reminders: true });
+  assert.equal(prefs.notifications.briefing, true);
+  assert.equal(prefs.notifications.reminders, true);
+  assert.equal(prefs.notifications.briefingTime, '07:00');
+  assert.equal(prefs.notifications.push, false);
   assert.equal(prefs.theme, 'light');
   assert.equal(prefs.privacy.personalization, false);
   assert.equal(prefs.discovery.explore, false);

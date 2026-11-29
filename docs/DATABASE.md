@@ -130,15 +130,38 @@ erDiagram
 
 The last job-to-usage association is through a durable request UUID in the checkpoint, with no job FK on usage. Catalog rows and articles are shared. Watchlist association, recommendations and account attribution are private. The worker prunes old search reservations after 30 days and preserves bounded public revision checkpoints. Existing watchlist labels and IDs are preserved. The migration does not backfill or contact external services. Rollback removes topic-only state, preserves collected sources and articles, and reclassifies automatic source origins and topic AI usage to previously accepted values without dropping historical charges. [Topic Engine](TOPIC_ENGINE.md) · [Source Discovery](SOURCE_DISCOVERY.md)
 
+## Phase 5 proactive intelligence
+
+Migration `202611290007_phase_5_proactive.cjs` extends notification preferences as validated JSON keys. Existing preferences remain intact. Profile and preference updates dirty the account schedule. Session revocation invalidates matching push subscriptions and cancels outstanding work.
+
+| Table | Keys and fields |
+| --- | --- |
+| `jarvis_briefings` | UUID PK, owner FK, unique owner/date/kind, timezone, generation status, versioned structured content with article and private evidence references, generation method, policy/model metadata, input fingerprint, unique durable AI request ID, attempt and expiry timestamps. |
+| `jarvis_devices` | UUID PK, owner FK, authenticated family, installation UUID, platform, device revision, AES-GCM ciphertext, globally unique token digest, permission and revocation state and timestamps. Active installation uniqueness prevents two owners of one device. |
+| `jarvis_notifications` | UUID PK, owner FK, unique owner/event key, kind, local day, title/body, same-owner briefing FK or public article and insight references, up to two related article IDs, priority, read state and timestamps. Indexed for unread and retention. |
+| `jarvis_notification_history` | UUID PK, owner FK, same-owner event and device FKs, device revision and unique event/device/attempt tuple. Provider, ticket, receipt, sanitized error, retry state, due time, lease and timestamps. |
+| `jarvis_proactive_state` | Owner PK and FK, next briefing and alert times, last local-day checkpoint, revision, lease token/expiry, refresh and alert cooldowns and active request UUID. |
+
+```mermaid
+erDiagram
+  JARVIS_USERS ||--o{ JARVIS_BRIEFINGS : owns
+  JARVIS_USERS ||--|| JARVIS_PROACTIVE_STATE : schedules
+  JARVIS_USERS ||--o{ JARVIS_DEVICES : registers
+  JARVIS_USERS ||--o{ JARVIS_NOTIFICATIONS : receives
+  JARVIS_BRIEFINGS o|--o{ JARVIS_NOTIFICATIONS : references
+  JARVIS_ARTICLES o|--o{ JARVIS_NOTIFICATIONS : references
+  JARVIS_NOTIFICATIONS ||--o{ JARVIS_NOTIFICATION_HISTORY : attempts
+  JARVIS_DEVICES ||--o{ JARVIS_NOTIFICATION_HISTORY : destination
+```
+
+Push tokens are never exported through the API. Records are scoped to the owner. Retention limits are 30 days for briefings and delivery history, seven days for alert and insight events, and 90 days for revoked installation metadata. Rollback removes only Phase 5 tables and triggers. Existing recommendations, preferences and AI ledger entries are preserved. [Proactive Engine](PROACTIVE_ENGINE.md) · [Notification Engine](NOTIFICATION_ENGINE.md)
+
 ## Planned relationships
 
 ```mermaid
 erDiagram
   JARVIS_USERS ||--o{ JARVIS_INSIGHTS : receives
-  JARVIS_USERS ||--o{ JARVIS_BRIEFINGS : receives
   JARVIS_BACKGROUND_JOBS ||--o{ JARVIS_JOB_RUNS : executes
-  JARVIS_USERS ||--o{ JARVIS_DEVICES : registers
-  JARVIS_DEVICES ||--o{ JARVIS_NOTIFICATION_HISTORY : receives
   JARVIS_PLUGINS ||--o{ JARVIS_PLUGIN_CONNECTIONS : enables
   JARVIS_USERS ||--o{ JARVIS_PLUGIN_CONNECTIONS : authorizes
   JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_PERMISSIONS : scopes
@@ -150,11 +173,8 @@ Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed
 | Planned table | Columns and key/index plan | Ownership and retention |
 | --- | --- | --- |
 | `jarvis_insights` | user FK, kind, body, provenance label, priority, status, expiry. Index user/status/expiry. | Private; expire old insights and honor source deletion. |
-| `jarvis_briefings` | user FK, local date and time zone, version, body, references, delivery state. Unique user/date/version. | Private, configurable expiry. |
 | `jarvis_background_jobs` | nullable user FK, kind, idempotency key, scheduled/run times, state, attempt, lease fencing token, bounded arguments. Unique idempotency key, runnable partial index. | Service-only. Remove arguments after completion and keep short metadata history. |
 | `jarvis_job_runs` | job FK, attempt number, start/end, sanitized outcome. Unique job/attempt. | Append-only operational history with bounded retention. |
-| `jarvis_devices` | user FK, platform, encrypted push address, address digest, permission state, last seen, revoked time. Unique address digest, index user/active. | Private, delete addresses after revocation or expiry. |
-| `jarvis_notification_history` | user/device FK, event key, delivery result and send time. Unique device/event key, index user/sent time. | Short retention, keep delivery metadata instead of sensitive content. |
 | `jarvis_plugins` | unique slug, version, endpoints and declarative capabilities, status. | Shared approved catalog. Version and disable retired plugins. |
 | `jarvis_plugin_connections` | user/plugin FK, external identity reference, vault reference, state, timestamps. Unique user/plugin/external identity. | Private, revoke and remove vault credentials on disconnect. |
 | `jarvis_plugin_permissions` | connection FK, scope, grant/revoke times, policy version. Unique connection/scope. | Private, explicit scoped grants and checked at action time. |

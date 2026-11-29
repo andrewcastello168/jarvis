@@ -1,4 +1,5 @@
 import { AiModels } from './ai';
+import { NotificationSettings } from './notification-settings';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AudioLines, Bell, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Radar, Sparkles, UserRound, type LucideIcon } from '../icons';
 import { useState } from 'react';
@@ -14,11 +15,11 @@ const settings = [
   { id: 'language', title: 'Language', description: 'Your preferred language', icon: Earth },
   { id: 'models', title: 'AI providers and models', description: 'Provider preferences', icon: Sparkles },
   { id: 'voice', title: 'Voice preferences', description: 'Transcript and feedback', icon: AudioLines },
-  { id: 'notifications', title: 'Notifications', description: 'Briefings and reminders', icon: Bell },
+  { id: 'notifications', title: 'Notifications', description: 'Briefings, alerts, and device delivery', icon: Bell },
   { id: 'discovery', title: 'Discovery', description: 'Exploration preferences', icon: Radar },
   { id: 'privacy', title: 'Privacy and security', description: 'Personal context, memory, and chat retention', icon: LockKeyhole },
   { id: 'backup', title: 'Knowledge backup', description: 'Review what a backup would include', icon: CloudDownload },
-  { id: 'about', title: 'About', description: 'JARVIS Phase 3', icon: Info },
+  { id: 'about', title: 'About', description: 'JARVIS Phase 5', icon: Info },
 ] as const satisfies readonly { id: string; title: string; description: string; icon: LucideIcon }[];
 
 export function Settings() {
@@ -80,13 +81,7 @@ export function Preference() {
         {confirmAll && <Button label="Cancel" kind="quiet" disabled={action.busy} onPress={() => setConfirmAll(false)} />}
       </>}
       {page.id === 'models' && <AiModels />}
-      {page.id === 'notifications' && <>
-        <Option label="Daily briefing" selected={preferences?.notifications.briefing ?? false}
-          onPress={() => action.run(() => savePreferences({ notifications: { briefing: !preferences?.notifications.briefing } }))} />
-        <Option label="Personal reminders" selected={preferences?.notifications.reminders ?? false}
-          onPress={() => action.run(() => savePreferences({ notifications: { reminders: !preferences?.notifications.reminders } }))} />
-        <Notice text="These choices are saved for when notification delivery becomes available." />
-      </>}
+      {page.id === 'notifications' && <NotificationSettings />}
       {page.id === 'discovery' && <>
         <Option label="Explore related topics" selected={preferences?.discovery.explore ?? true}
           onPress={() => action.run(() => savePreferences({ discovery: { explore: !preferences?.discovery.explore } }))} />
@@ -130,7 +125,7 @@ export function Preference() {
       </>}
       {page.id === 'about' && <>
         <Tag>Version 0.1.0</Tag>
-        <Copy>JARVIS is an independent personal intelligence companion. Phase 3 adds saved conversations, personal memory, and projects.</Copy>
+        <Copy>JARVIS is an independent personal intelligence companion with daily briefings, Radar, and personal context.</Copy>
       </>}
     </View>
   </Screen>;

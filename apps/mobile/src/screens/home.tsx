@@ -1,16 +1,16 @@
 import { useRouter } from 'expo-router';
-import { ArrowRight, ArrowUpRight, AudioLines, CircleDot, Clock3, Orbit, Puzzle, Settings2, Sparkles } from '../icons';
+import { ArrowRight, ArrowUpRight, AudioLines, Bell, Orbit, Puzzle, Settings2, Sparkles } from '../icons';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { discoveries, formatDay, integrations } from '../data';
+import { formatDay, integrations } from '../data';
 import { Orb } from '../orb';
 import { useJarvis } from '../state';
 import { font, space } from '../theme';
-import { BackButton, Copy, Display, IconButton, Label, Notice, PageHeading, Row, Rule, Screen, SectionHeading, Tag, useTactile } from '../ui';
+import { Copy, Display, IconButton, Label, Row, Rule, Screen, SectionHeading, useTactile } from '../ui';
 import { Brand } from './entry';
-import { DiscoveryRow } from './radar';
+import { InsightNote, useLatestBriefing, useUnread } from './proactive';
 import { LatestArticles } from './discovery';
 
-function BriefingFeature({ onPress }: { onPress: () => void }) {
+function BriefingFeature({ title, onPress }: { title: string; onPress: () => void }) {
   const tactile = useTactile();
   const { width } = useWindowDimensions();
   return (
@@ -27,7 +27,7 @@ function BriefingFeature({ onPress }: { onPress: () => void }) {
         <Text style={styles.heroLabel}>DAILY BRIEFING</Text>
       </View>
       <View style={styles.heroContent}>
-        <Text style={[styles.heroTitle, width < 360 && { fontSize: 34, lineHeight: 35 }]}>A little clarity{'\n'}for today.</Text>
+        <Text style={[styles.heroTitle, width < 360 && { fontSize: 34, lineHeight: 35 }]}>{title}</Text>
         <View style={styles.heroLink}>
           <Text style={styles.heroLinkText}>Open briefing</Text>
           <ArrowRight size={15} strokeWidth={1.8} color="#D4EEA1" />
@@ -40,6 +40,16 @@ function BriefingFeature({ onPress }: { onPress: () => void }) {
 export function Home() {
   const router = useRouter();
   const { colors, prefs } = useJarvis();
+  const latest = useLatestBriefing();
+  const unread = useUnread();
+  const count = unread.data?.count ?? 0;
+  const briefing = latest.data?.briefing;
+  const insight = briefing?.insight ?? latest.data?.insight;
+  const headline = latest.error ? 'Briefing unavailable.' :
+    latest.data?.state === 'ready' ? briefing?.articles.length || insight ? 'Your briefing is ready.' : 'A quiet briefing.' :
+      latest.data?.state === 'disabled' ? 'Set your briefing schedule.' :
+        latest.data?.state === 'generating' || latest.data?.state === 'queued' ? 'Briefing in progress.' :
+          latest.data?.state === 'failed' ? 'Briefing interrupted.' : 'Today’s briefing.';
   const tactile = useTactile();
   const { width } = useWindowDimensions();
   const now = new Date();
@@ -58,6 +68,12 @@ export function Home() {
     <View style={styles.topbar}>
       <Brand />
       <View style={styles.topActions}>
+        <View>
+          <IconButton icon={Bell} label={count ? `Notifications, ${count} unread` : 'Notifications'} onPress={() => router.push('/notifications')} />
+          {!!count && <View pointerEvents="none" style={[styles.badge, { backgroundColor: colors.accent }]}>
+            <Text style={[styles.badgeText, { color: colors.onAccent }]}>{count > 99 ? '99+' : count}</Text>
+          </View>}
+        </View>
         <IconButton icon={Settings2} label="Settings" onPress={() => router.push('/settings')} />
       </View>
     </View>
@@ -67,12 +83,8 @@ export function Home() {
         <Display size={greetingSize}>{greeting}</Display>
         <Display size={greetingSize} italic accent>{prefs.profile.name}.</Display>
       </View>
-      <View style={styles.status}>
-        <View style={[styles.dot, { backgroundColor: colors.accent }]} />
-        <Copy tone="muted" weight="semibold" style={{ fontSize: 12, lineHeight: 18 }}>Intelligence preview</Copy>
-      </View>
     </View>
-    <BriefingFeature onPress={() => router.push('/briefing')} />
+    <BriefingFeature title={headline} onPress={() => router.push('/briefing')} />
     <View style={styles.shortcuts}>
       {links.map(({ title, icon: Icon, path }) => (
         <Pressable key={path} accessibilityRole="button" accessibilityLabel={title} onPress={() => { tactile(); router.push(path); }}
@@ -85,18 +97,11 @@ export function Home() {
         </Pressable>
       ))}
     </View>
+    {insight && <View style={styles.section}><InsightNote insight={insight} /></View>}
     <View style={styles.section}>
       <SectionHeading title="Latest articles" action="Radar" onPress={() => router.push('/radar')} />
       <Rule />
       <LatestArticles compact />
-    </View>
-    <View style={styles.section}>
-      <SectionHeading title="Personal insights" />
-      <View style={[styles.insight, { borderLeftColor: colors.accent }]}>
-        <Label accent>EXAMPLE INSIGHT</Label>
-        <Display size={29}>Make a little time for discovery.</Display>
-        <Copy tone="muted">Save one story to come back to when you have a quieter moment.</Copy>
-      </View>
     </View>
     <View style={styles.section}>
       <SectionHeading title="Connected apps" action="Plugins" onPress={() => router.push('/plugins')} />
@@ -106,41 +111,23 @@ export function Home() {
   </Screen>;
 }
 
-export function Briefing() {
-  const router = useRouter();
-  const { prefs } = useJarvis();
-  return <Screen full>
-    <PageHeading title="Your daily briefing" description={formatDay(new Date(), prefs.profile.language, prefs.profile.timezone)} back={<BackButton />} />
-    <Notice icon={CircleDot} text="Sample briefing using example discoveries and insights." />
-    <View style={{ gap: 12, marginTop: 16, marginBottom: 10 }}>
-      <Tag>5 MIN BRIEFING</Tag>
-      <Display size={36}>A bit of perspective before the day gets busy.</Display>
-      <Copy tone="muted">Start with two ideas from Radar and a small suggestion for making space to think.</Copy>
-    </View>
-    {discoveries.slice(0, 2).map(item => <DiscoveryRow key={item.id} item={item} />)}
-    <Row icon={Clock3} title="Make room for focus" subtitle="Try a short, protected block for one thing you care about." />
-    <Row icon={Orbit} title="Explore in Assistant" subtitle="Open a conversation preview about the briefing." onPress={() => router.push('/assistant')} />
-  </Screen>;
-}
-
 const styles = StyleSheet.create({
   topbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   topActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   intro: { marginTop: 25, marginBottom: 22, gap: 10 },
   greeting: { gap: 0, alignItems: 'flex-start' },
-  status: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingTop: 2 },
-  dot: { width: 6, height: 6, borderRadius: 3 },
+  badge: { position: 'absolute', right: -3, top: -3, minWidth: 17, borderRadius: 12, paddingHorizontal: 4, minHeight: 17, alignItems: 'center', justifyContent: 'center' },
+  badgeText: { fontSize: 10, fontFamily: font.bold },
   briefing: { backgroundColor: '#1C2A20', overflow: 'hidden', borderColor: '#405442', borderWidth: 1, borderRadius: 23, minHeight: 205, justifyContent: 'space-between', padding: 20, gap: 30 },
   briefingArt: { position: 'absolute', right: -3, top: 9, bottom: 0, justifyContent: 'center', alignItems: 'center' },
   orbitGuide: { position: 'absolute', width: 186, height: 186, borderRadius: 125, borderWidth: StyleSheet.hairlineWidth, borderColor: '#536750', opacity: 0.65 },
   heroTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   heroLabel: { color: '#D4EEA1', fontFamily: font.bold, fontSize: 10, letterSpacing: 1.65 },
-  heroContent: { alignSelf: 'flex-start', gap: 12 },
+  heroContent: { alignSelf: 'flex-start', gap: 12, maxWidth: '76%' },
   heroTitle: { color: '#F2F0E8', fontFamily: font.display, fontSize: 38, lineHeight: 38, includeFontPadding: false },
   heroLink: { alignItems: 'center', flexDirection: 'row', gap: 7 },
   heroLinkText: { color: '#D4EEA1', fontFamily: font.bold, fontSize: 12 },
   shortcuts: { flexDirection: 'row', gap: 9, marginTop: 12 },
   shortcut: { flex: 1, minHeight: 52, borderWidth: 1, borderRadius: 13, paddingHorizontal: 11, paddingVertical: 8, gap: 8, flexDirection: 'row', alignItems: 'center' },
   section: { marginTop: 24 },
-  insight: { borderLeftWidth: 2, paddingLeft: 15, paddingVertical: 4, gap: 7 },
 });

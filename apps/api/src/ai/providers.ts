@@ -205,6 +205,10 @@ export class MockProvider implements AiProvider {
     const action = hint === 'equivalent' ? 'MERGE' : hint === 'different' ? 'UPDATE' : hint === 'archive' ? 'ARCHIVE' : 'CREATE';
     let text = mockText;
     if (request.structured?.name === 'jarvis_memory_decision') text = JSON.stringify({ action, confidence: 0.99, evidence });
+    else if (request.structured?.name === 'jarvis_daily_briefing') {
+      const items = JSON.parse(evidence) as { item: number; excerpts: string[] }[];
+      text = JSON.stringify({ items: items.map(row => ({ item: row.item, excerpt: row.excerpts.at(-1) ?? '' })) });
+    }
     else if (request.structured?.name === 'jarvis_topic_resolution') text = JSON.stringify({ decision: 'ambiguous', topicId: '' });
     else if (request.structured?.name === 'jarvis_topic_expansion') {
       const { name } = JSON.parse(evidence) as { name: string };

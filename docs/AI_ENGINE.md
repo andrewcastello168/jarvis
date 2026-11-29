@@ -4,7 +4,7 @@ Phase 2 connects Assistant chat to a provider-independent engine. `AiProvider` d
 
 ## Model routing
 
-A server-controlled map selects one enabled allowlisted model for each purpose. Phase 3 runs `assistant_chat` and the optional structured `memory_extraction` route. Phase 4B adds the optional structured `radar_scoring` route. The future purpose keys are `article_classification`, `daily_briefing`, and `complex_reasoning`. Future features can call the engine with a purpose and bounded messages. Adding a provider entails an adapter and server configuration.
+A server-controlled map selects one enabled allowlisted model for each purpose. Phase 3 runs `assistant_chat` and the optional structured `memory_extraction` route. Phase 4B adds the optional structured `radar_scoring` route. Phase 5 adds the optional structured `daily_briefing` route. The future purpose keys are `article_classification` and `complex_reasoning`. Future features can call the engine with a purpose and bounded messages. Adding a provider entails an adapter and server configuration.
 
 InferHub uses the fixed `https://api.inferhub.dev/v1` endpoint, Bearer authentication, and OpenAI-compatible chat completions. The adapter reads SSE frames, including in-stream errors and usage, and requires the stream terminator. It requests strict HTTP status, skips the upstream capacity queue, and sends the model’s maximum input and output price in dollars per million tokens on every request. Use exact model IDs with an upstream prefix. JARVIS makes no model substitutions. InferHub can route the approved model among its eligible serving publishers. [InferHub docs](https://inferhub.dev/docs)
 
@@ -83,3 +83,7 @@ Radar batches use the same usage ledger and have lower admission priority than i
 ## Phase 4C topic routes
 
 `topic_resolution`, `topic_expansion` and `topic_source_relevance` require approved structured-output models. The engine validates shortlist IDs and source evidence against its input. Requests contain only eligibility-checked public labels and bounded public metadata. Topic jobs use existing ledger reservations, app and account budgets, cancellation and interactive-first admission. Separate web search accounting uses request quotas and provider reservations. [Source Discovery](SOURCE_DISCOVERY.md)
+
+## Phase 5 briefings
+
+A user must opt in to the briefing route in notification preferences. It selects verbatim extracts from bounded public snippets supplied by the server. Local matching can choose which public items qualify, with only coarse categories sent to the provider. The `daily_briefing` reservation is durable and avoids AI replay after interruption. Interactive Assistant can preempt in-process briefing work. Deterministic selection remains available when inference fails or exceeds budget. [Proactive Engine](PROACTIVE_ENGINE.md)

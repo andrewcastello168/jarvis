@@ -1,1 +1,1 @@
-export { Briefing as default } from '../src/screens/home';
+export { Briefing as default } from '../src/screens/proactive';

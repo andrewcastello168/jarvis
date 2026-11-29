@@ -189,6 +189,11 @@ export class SessionClient {
     return this.withAccess(access => send<T>(path, options, access));
   }
 
+  requestForUser<T>(owner: string, path: string, options?: RequestOptions): Promise<T> {
+    if (this.current?.userId !== owner) return Promise.reject(sessionChanged());
+    return this.request<T>(path, options);
+  }
+
   async streamChat(input: ChatRequest, signal: AbortSignal, onProgress: (event: ChatProgress) => void) {
     const controller = new AbortController();
     const cancel = () => controller.abort();

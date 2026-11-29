@@ -10,6 +10,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { Platform, StatusBar, View } from 'react-native';
 import { AppProvider, useJarvis } from '../src/state';
+import { PushBridge } from '../src/screens/proactive';
 import { LoadingView } from '../src/ui';
 
 if (Platform.OS !== 'web') void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -30,6 +31,7 @@ function Navigation() {
   </View>;
 
   return <>
+    <PushBridge />
     <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} />
     <Stack screenOptions={{
       headerShown: false,
@@ -49,6 +51,10 @@ function Navigation() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="article/[id]" />
         <Stack.Screen name="briefing" />
+        <Stack.Screen name="briefing-history" />
+        <Stack.Screen name="briefing-detail/[id]" />
+        <Stack.Screen name="notifications/index" />
+        <Stack.Screen name="notifications/[id]" />
         <Stack.Screen name="history" />
         <Stack.Screen name="integration/[id]" />
         <Stack.Screen name="preference/[id]" />

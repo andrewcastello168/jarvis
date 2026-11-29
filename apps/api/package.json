@@ -14,7 +14,8 @@
     "ai:catalog": "pnpm run build && node dist/ai/catalog.js",
     "discovery": "pnpm run build && node dist/discovery/cli.js",
     "radar": "pnpm run build && node dist/radar/cli.js",
-    "topics": "pnpm run build && node dist/topics/cli.js"
+    "topics": "pnpm run build && node dist/topics/cli.js",
+    "proactive": "pnpm run build && node dist/proactive/cli.js"
   },
   "dependencies": {
     "@nestjs/common": "12.0.3",
