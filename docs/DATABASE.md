@@ -100,6 +100,36 @@ Migration `202611290005_phase_4b_radar.cjs` uses the existing Knex metadata. The
 
 The migration adds GIN lookups for normalized article text and source attribution. Owner revisions are rotated by relevant profile, interest, project, memory, watchlist, preference, and feedback changes. Privacy changes clear affected recommendations. [Radar Engine](RADAR_ENGINE.md)
 
+## Phase 4C topics and source discovery
+
+Migration `202611290006_phase_4c_topics.cjs` extends the Phase 4B tables in place.
+
+| Table | Keys and fields |
+| --- | --- |
+| `jarvis_topics` | UUID PK, unique normalized name, public name and description, language, related keywords, facets, resolution state, expansion state, version and UTC timestamps. |
+| `jarvis_topic_aliases` | Globally unique normalized alias PK, public display label, topic FK with cascade, origin and UTC timestamps. Canonical labels are included in the alias index so two topic identities cannot claim the same label. |
+| `jarvis_watchlists` (extended) | Nullable topic FK with set-null deletion. Partial unique enabled owner/topic index. Optional discovery intent key is separate from the original label. Source subscriptions cannot carry a canonical topic or intent. |
+| `jarvis_topic_sources` | Topic/source composite PK and FKs, status, evidence terms, facet coverage, score, mapping origin, validation time and UTC timestamps. Indexed by source and status. |
+| `jarvis_topic_jobs` | Stable normalized resolution or topic coverage PK, optional public label and topic FK, nullable initiating account FK, revision, next eligible time, lease token and expiry, state, failure count, coverage, bounded checkpoints/history/review/choices and outbound host reservation. Indexed by due state, outbound hostname and initiating account. |
+| `jarvis_web_search_usage` | Request UUID PK, optional actor/topic FKs with set-null deletion, provider, reservation state and UTC request/finish times. Indexed for provider and account quotas. |
+
+```mermaid
+erDiagram
+  JARVIS_USERS ||--o{ JARVIS_WATCHLISTS : owns
+  JARVIS_TOPICS o|--o{ JARVIS_WATCHLISTS : classifies
+  JARVIS_TOPICS ||--|{ JARVIS_TOPIC_ALIASES : names
+  JARVIS_TOPICS ||--o{ JARVIS_TOPIC_SOURCES : maps
+  JARVIS_SOURCES ||--o{ JARVIS_TOPIC_SOURCES : supplies
+  JARVIS_SOURCES ||--o{ JARVIS_ARTICLES : first_collects
+  JARVIS_TOPICS o|--o{ JARVIS_TOPIC_JOBS : schedules
+  JARVIS_USERS o|--o{ JARVIS_TOPIC_JOBS : initiates
+  JARVIS_TOPIC_JOBS ||--o{ JARVIS_WEB_SEARCH_USAGE : checkpoints
+  JARVIS_USERS ||--o{ JARVIS_FEED : receives
+  JARVIS_ARTICLES ||--o{ JARVIS_FEED : recommends
+```
+
+The last job-to-usage association is through a durable request UUID in the checkpoint, with no job FK on usage. Catalog rows and articles are shared. Watchlist association, recommendations and account attribution are private. The worker prunes old search reservations after 30 days and preserves bounded public revision checkpoints. Existing watchlist labels and IDs are preserved. The migration does not backfill or contact external services. Rollback removes topic-only state, preserves collected sources and articles, and reclassifies automatic source origins and topic AI usage to previously accepted values without dropping historical charges. [Topic Engine](TOPIC_ENGINE.md) · [Source Discovery](SOURCE_DISCOVERY.md)
+
 ## Planned relationships
 
 ```mermaid

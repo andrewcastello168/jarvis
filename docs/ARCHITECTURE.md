@@ -68,3 +68,7 @@ The Discovery module fetches registered public RSS and Atom feeds with a restric
 ## Phase 4B Personalized Radar
 
 The ranking worker runs independently of collection. It shortlists recent candidates using local authorized signals and only batches qualifying public snippets through the existing AI Engine after separate consent. Private feed, feedback, and subscription APIs use the authenticated account. Ranking leases, checkpoints, and budget admission apply equally to the local worker and operator command. [Radar Engine](RADAR_ENGINE.md)
+
+## Phase 4C topics and discovery
+
+Private Radar watchlists can link to public canonical topics. A dedicated leased worker resolves nominations, caches expansion, measures shared coverage and optionally searches for new feeds. It enters validated approved feeds through the existing collector registry. The poller's source schedule stays independent of all topic jobs. Radar combines public keywords, equivalent aliases and mapped-source candidate hints with private account signals inside JARVIS. [Topic Engine](TOPIC_ENGINE.md) · [Source Discovery](SOURCE_DISCOVERY.md)

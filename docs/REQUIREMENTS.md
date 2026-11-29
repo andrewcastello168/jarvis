@@ -52,3 +52,11 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Keep subscriptions, feedback, and Saved private, and let users follow free-text topics with or without public sources.
 - Enforce ranking leases, daily caps, idempotency and budget rules. Keep public ingestion independent.
 - Preserve Latest and Sources while enabling For You, Watchlist and Saved. Automatic discovery remains Phase 4C.
+
+## Phase 4C
+
+- Preserve existing private watchlists and deterministic article browsing.
+- Resolve public canonical topic identities and unambiguous aliases, cache keyword expansion and reuse mapped sources across subscribers.
+- Require distinct discovery consent and per-watchlist public confirmation before nominating new topics.
+- Use bounded, budgeted discovery through an independent search adapter, restricted feed validation and publisher approval policy.
+- Surface truthful coverage states, protect ownership and retain one ordinary schedule per feed.

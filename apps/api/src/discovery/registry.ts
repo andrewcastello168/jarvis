@@ -18,11 +18,10 @@ export const sourceSpec = z.strictObject({
 });
 export type SourceSpec = z.output<typeof sourceSpec>;
 
-export async function registerSource(db: Knex, config: DiscoveryConfig, transport: FeedTransport, spec: SourceSpec, stop?: AbortSignal) {
+export async function validateSource(config: DiscoveryConfig, transport: FeedTransport, spec: SourceSpec, stop?: AbortSignal) {
   const endpoint = endpointUrl(spec.endpoint);
   const website = spec.website ? publicLink(spec.website) : null;
   if (spec.website && !website) throw new DiscoveryError('URL_POLICY');
-  if (await db('jarvis_sources').where({ endpoint_url: endpoint.href }).first('id')) throw new Error('This endpoint is already registered.');
   const deadline = AbortSignal.timeout(config.timeoutMs);
   const signal = stop ? AbortSignal.any([stop, deadline]) : deadline;
   signal.throwIfAborted();
@@ -35,12 +34,25 @@ export async function registerSource(db: Knex, config: DiscoveryConfig, transpor
   const topics = [...new Set([...spec.topics.map(topic => plainText(topic, 60).toLowerCase()), ...feed.topics].filter(Boolean))].slice(0, 12);
   const normalized = endpointUrl(response.url.href);
   // Persist the validated final endpoint, so the poller does not repeat publisher redirects.
-  const [source] = await db<Source>('jarvis_sources').insert({
+  return { feed, record: {
     name, description: spec.description === undefined ? feed.description : plainText(spec.description, 500),
     endpoint_url: normalized.href, endpoint_host: normalized.hostname, website_url: website?.href ?? feed.websiteUrl,
     connector: feed.kind, external_id: feed.externalId, topics, language: spec.language?.toLowerCase() ?? feed.language,
     poll_interval_seconds: spec.intervalSeconds, allow_full_content: spec.allowFullContent,
-  }).onConflict('endpoint_url').ignore().returning('*');
+  } };
+}
+
+export type ValidatedSource = Awaited<ReturnType<typeof validateSource>>;
+export async function saveValidatedSource(db: Knex, value: ValidatedSource, origin: 'operator' | 'automatic' = 'operator') {
+  const row = origin === 'automatic' ? { ...value.record, allow_full_content: false, discovery_origin: origin } : value.record;
+  const [source] = await db<Source>('jarvis_sources').insert(row).onConflict('endpoint_url').ignore().returning('*');
+  return source;
+}
+
+export async function registerSource(db: Knex, config: DiscoveryConfig, transport: FeedTransport, spec: SourceSpec, stop?: AbortSignal) {
+  const endpoint = endpointUrl(spec.endpoint);
+  if (await db('jarvis_sources').where({ endpoint_url: endpoint.href }).first('id')) throw new Error('This endpoint is already registered.');
+  const source = await saveValidatedSource(db, await validateSource(config, transport, spec, stop));
   if (!source) throw new Error('This endpoint is already registered.');
   return source;
 }

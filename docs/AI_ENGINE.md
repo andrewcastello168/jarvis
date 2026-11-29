@@ -79,3 +79,7 @@ See the [conversation and context design](CONTEXT_ENGINE.md) and the [memory wor
 Chromium exercised authenticated streaming, Markdown and code copying, stopping and retrying a response, approved model settings, and token and budget totals against the local mock. The budget and provider error screenshots use simulated HTTP responses. Layout checks covered 320, 390, and 430 pixel viewports across dark and light themes. [Assistant, model settings, and usage](screenshots/phase-2-assistant-usage.jpg) · [Budget and provider states](screenshots/phase-2-assistant-errors.jpg)
 
 Radar batches use the same usage ledger and have lower admission priority than interactive Assistant. The worker checks opt-in, derives grounded reasons from local matches, and supplies only public snippets and match labels. [Radar Engine](RADAR_ENGINE.md)
+
+## Phase 4C topic routes
+
+`topic_resolution`, `topic_expansion` and `topic_source_relevance` require approved structured-output models. The engine validates shortlist IDs and source evidence against its input. Requests contain only eligibility-checked public labels and bounded public metadata. Topic jobs use existing ledger reservations, app and account budgets, cancellation and interactive-first admission. Separate web search accounting uses request quotas and provider reservations. [Source Discovery](SOURCE_DISCOVERY.md)

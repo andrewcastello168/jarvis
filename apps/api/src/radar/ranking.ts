@@ -5,6 +5,7 @@ import { AiFailure } from '../ai/contracts';
 import { BrainService } from '../ai/service';
 import { ContextService } from '../assistant/context';
 import { CONFIG, DB, type Config } from '../config';
+import { subscriptionSignals } from '../topics/signals';
 import { articleQuery, normalized, shortlist } from './candidates';
 import { radarResult, scoringRequest } from './scoring';
 import { evaluationMs, fingerprint, recentMs, utcDay, type Candidate, type Method, type RadarState,
@@ -49,9 +50,9 @@ export class RadarRanking {
         this.context.forRadar(userId), this.db<Watchlist>('jarvis_watchlists').where({ user_id: userId, enabled: true })
           .orderBy('priority', 'desc').orderBy('id').limit(40),
       ]);
-      signals.push(...privateSignals, ...watchlists.map(watchSignal));
+      signals.push(...privateSignals, ...await subscriptionSignals(this.db, watchlists));
     }
-    const canonical = signals.map(signal => JSON.stringify([signal.kind, normalized(signal.text), signal.priority, signal.sourceId])).sort();
+    const canonical = signals.map(signal => JSON.stringify([signal.kind, normalized(signal.text), signal.priority, signal.sourceId, signal.mappedSourceIds])).sort();
     return { settings, signals, hash: fingerprint([canonical, settings.language, settings.personalized, settings.consent, settings.explore]) };
   }
 
@@ -296,9 +297,4 @@ export class RadarRanking {
         [claim.state.revision, new Date(+now + this.config.radar.intervalMs), now]),
     });
   }
-}
-
-export function watchSignal(row: Watchlist): Signal {
-  return row.source_id ? { kind: 'source', text: '', sourceId: row.source_id, priority: row.priority }
-    : { kind: 'watchlist', text: row.topic!, priority: row.priority };
 }

@@ -6,6 +6,7 @@ import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
 import { Button, Copy, Display, Field, Label, LoadingView, Notice, Option, Row, SectionHeading, StateView, Tag } from '../ui';
 import { useAiResource } from './ai';
+import { TopicDiscovery, TopicSuggestions } from './topic-discovery';
 import { ArticleRow, DataError, type Article, type Page } from './discovery';
 
 type Recommendation = { score: number; explanation: string; recommendationType: 'direct' | 'related' | 'exploration'; method: 'ai' | 'mock' | 'heuristic'; seenAt: string | null };
@@ -140,6 +141,7 @@ export function RadarWatchlist({ sources }: { sources: () => void }) {
       <SectionHeading title={editor.id ? 'Edit subscription' : 'Follow a topic'} />
       {editor.sourceId ? <Copy tone="muted">{editor.topic}</Copy> : <Field label="Watchlist topic" value={editor.topic}
         onChangeText={topic => setEditor({ ...editor, topic })} placeholder="For example, Photography" maxLength={80} />}
+      {!editor.sourceId && <TopicSuggestions input={editor.topic} select={topic => setEditor({ ...editor, topic })} />}
       <Label>PRIORITY</Label>
       <View style={styles.choices}>{[1, 2, 3, 4, 5].map(priority => <Option key={priority} label={`Priority ${priority}`}
         selected={priority === editor.priority} onPress={() => setEditor({ ...editor, priority })} />)}</View>
@@ -169,6 +171,7 @@ function WatchArticles({ item, back }: { item: Watchlist; back: () => void }) {
   return <View style={styles.stack}>
     <SectionHeading title={item.topic ?? item.sourceName ?? 'Source'} action="Back to watchlist" onPress={back} />
     {!item.enabled && <Copy tone="muted">Monitoring is paused. You can still browse collected articles.</Copy>}
+    {item.topic && <TopicDiscovery id={item.id} label={item.topic} enabled={item.enabled} />}
     {page.error ? <DataError message={page.error} retry={page.retry} /> : !page.data ? <LoadingView /> : <>
       {!page.data.items.length && !page.offset && <StateView icon={Radio} title="No matching articles."
         description="The current collection has no recent articles for this subscription." />}

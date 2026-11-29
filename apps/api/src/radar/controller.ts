@@ -8,7 +8,9 @@ import type { ArticleRow } from '../discovery/types';
 import { ApiError, type AuthenticatedRequest, validate } from '../http';
 import { calendarDate, topicSchema, uuid } from '../schemas';
 import { articleQuery, matching, normalized } from './candidates';
-import { RadarRanking, watchSignal } from './ranking';
+import { exactTopic } from '../topics/catalog';
+import { subscriptionSignals } from '../topics/signals';
+import { RadarRanking } from './ranking';
 import { utcDay, type Feedback, type Method, type RadarState, type RecommendationType, type Watchlist } from './types';
 
 const page = z.strictObject({
@@ -137,8 +139,13 @@ export class RadarController {
         const entries = () => tx<Watchlist>('jarvis_watchlists').where({ user_id: userId });
         if (data.sourceId && !await tx('jarvis_sources').where({ id: data.sourceId }).first('id')) throw missing();
         const topic = data.topic ? data.topic.normalize('NFKC').replace(/\s+/gu, ' ').trim() : data.sourceId ? null : undefined;
+        const prior = id ? await entries().where({ id }).first() : undefined;
+        if (id && !prior) throw missing();
+        const changedLabel = data.sourceId || (topic && normalized(topic) !== prior?.normalized_topic);
+        const canonicalId = changedLabel ? topic ? await exactTopic(tx, topic) : null : undefined;
         const changes = {
           topic, normalized_topic: topic ? normalized(topic) : topic, source_id: data.sourceId ?? (topic ? null : undefined),
+          topic_id: canonicalId, discovery_key: changedLabel ? null : undefined,
           priority: data.priority, enabled: data.enabled, updated_at: new Date(),
         };
         if (id) {
@@ -168,10 +175,10 @@ export class RadarController {
     const { limit, offset } = validate(page, raw);
     const row = await this.db<Watchlist>('jarvis_watchlists').where({ user_id: identity.userId, id: validate(uuid, id) }).first();
     if (!row) throw missing();
-    const signal = watchSignal(row);
-    const query = articleQuery(this.db, [signal]).orderByRaw('coalesce(published_at, fetched_at) desc').orderBy('id');
+    const signals = await subscriptionSignals(this.db, [row]);
+    const query = articleQuery(this.db, signals).orderByRaw('coalesce(published_at, fetched_at) desc').orderBy('id');
     // Search a bounded lexical window. Apply exact matching to the normalized article and its topics.
-    const articles = (await query.limit(600)).filter(item => matching(signal, item) === 'exact');
+    const articles = (await query.limit(600)).filter(item => signals.some(signal => matching(signal, item) === 'exact'));
     return { items: await presentArticles(this.db, articles.slice(offset, offset + limit)), hasMore: articles.length > offset + limit };
   }
 

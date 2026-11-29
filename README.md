@@ -108,3 +108,7 @@ Run `pnpm --filter @jarvis/api db:migrate` and register an operator-reviewed sou
 ## Phase 4B personalized Radar
 
 Run `pnpm --filter @jarvis/api db:migrate`, collect articles, and follow topics or add interests. Use **Refresh recommendations** to queue a run. Run one due account with `pnpm --filter @jarvis/api radar rank`, or enable `JARVIS_RADAR_SCHEDULER=true` locally. Set `JARVIS_AI_MODE=mock` and opt in under Privacy to test structured scoring without external requests. [Radar setup and API](docs/RADAR_ENGINE.md)
+
+## Phase 4C topic discovery
+
+Watchlists are private by default. Enable **Allow public source discovery** under Privacy, follow a public topic in Radar and explicitly request sources from its coverage screen. Apply the local migrations first. Use `pnpm --filter @jarvis/api topics run` for one job or opt into the local scheduler. Search defaults to disabled and requires separately approved credentials for Brave. Run the deterministic test suite without live requests. [Topic Engine](docs/TOPIC_ENGINE.md) · [Source Discovery](docs/SOURCE_DISCOVERY.md)

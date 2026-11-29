@@ -12,7 +12,7 @@ const documentSql = "to_tsvector('simple', normalize(lower(title || ' ' || excer
 export function articleQuery(db: Knex, signals: Signal[]) {
   const terms = [...new Set(signals.flatMap(signal => words(signal.text, 8)))].slice(0, 120);
   const topics = [...new Set(signals.map(signal => normalized(signal.text)).filter(Boolean))].slice(0, 64);
-  const sourceIds = [...new Set(signals.flatMap(signal => signal.sourceId ?? []))];
+  const sourceIds = [...new Set(signals.flatMap(signal => signal.sourceId ? [signal.sourceId] : signal.mappedSourceIds ?? []))];
   const base = db<ArticleRow>('jarvis_articles').whereRaw('coalesce(published_at, fetched_at) >= ?', [new Date(Date.now() - recentMs)]);
   if (!terms.length && !topics.length && !sourceIds.length) return base.whereRaw('false');
   return base.where(builder => {
@@ -41,6 +41,7 @@ const reasons: Record<SignalKind, string> = {
   memory: 'Connects to a relevant preference or skill you confirmed.',
   source: 'Comes from a source you follow.',
   feedback: 'Shares a topic with an article you liked.',
+  related_topic: 'Connects to a keyword related to a topic you follow.',
 };
 
 export function shortlist(articles: ArticleRow[], signals: Signal[], options: {

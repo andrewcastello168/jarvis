@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { ArticleRow } from '../discovery/types';
 
-export type SignalKind = 'interest' | 'watchlist' | 'goal' | 'project' | 'memory' | 'source' | 'feedback';
-export type Signal = { kind: SignalKind; text: string; priority: number; sourceId?: string };
+export type SignalKind = 'interest' | 'watchlist' | 'goal' | 'project' | 'memory' | 'source' | 'feedback' | 'related_topic';
+export type Signal = { kind: SignalKind; text: string; priority: number; sourceId?: string; mappedSourceIds?: string[] };
 export type RecommendationType = 'direct' | 'related' | 'exploration';
 export type Method = 'ai' | 'mock' | 'heuristic';
 export type Recommendation = { articleId: string; score: number; explanation: string; recommendationType: RecommendationType };
@@ -22,7 +22,7 @@ export type RadarState = {
 };
 export type Watchlist = {
   id: string; user_id: string; topic: string | null; normalized_topic: string | null; source_id: string | null;
-  priority: number; enabled: boolean; updated_at: Date;
+  priority: number; enabled: boolean; updated_at: Date; topic_id: string | null; discovery_key: string | null;
 };
 export type Feedback = {
   user_id: string; article_id: string; vote: -1 | 1 | null; bookmarked_at: Date | null;

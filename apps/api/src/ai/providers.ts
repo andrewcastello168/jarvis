@@ -205,6 +205,14 @@ export class MockProvider implements AiProvider {
     const action = hint === 'equivalent' ? 'MERGE' : hint === 'different' ? 'UPDATE' : hint === 'archive' ? 'ARCHIVE' : 'CREATE';
     let text = mockText;
     if (request.structured?.name === 'jarvis_memory_decision') text = JSON.stringify({ action, confidence: 0.99, evidence });
+    else if (request.structured?.name === 'jarvis_topic_resolution') text = JSON.stringify({ decision: 'ambiguous', topicId: '' });
+    else if (request.structured?.name === 'jarvis_topic_expansion') {
+      const { name } = JSON.parse(evidence) as { name: string };
+      text = JSON.stringify({ description: '', keywords: [], facets: [name], language: 'und' });
+    } else if (request.structured?.name === 'jarvis_topic_source_relevance') {
+      const { source, evidence: choices } = JSON.parse(evidence) as { source: { id: string }; evidence: string[] };
+      text = JSON.stringify({ sourceId: source.id, relevant: false, evidence: choices[0] ?? '' });
+    }
     else if (request.structured?.name === 'jarvis_radar_relevance') {
       const candidates = JSON.parse(evidence) as { articleId: string; recommendationType: string; explanations: string[] }[];
       text = JSON.stringify({ items: candidates.map(item => ({

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-export const purposes = ['assistant_chat', 'memory_extraction', 'article_classification', 'radar_scoring', 'daily_briefing', 'complex_reasoning'] as const;
+export const topicPurposes = ['topic_resolution', 'topic_expansion', 'topic_source_relevance'] as const;
+export const purposes = [...topicPurposes, 'assistant_chat', 'memory_extraction', 'article_classification', 'radar_scoring', 'daily_briefing', 'complex_reasoning'] as const;
 export type Purpose = typeof purposes[number];
 
 const modelId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*(\/[a-zA-Z0-9][a-zA-Z0-9._-]*)+$/);
@@ -60,12 +61,12 @@ export function readAiConfig(env: NodeJS.ProcessEnv) {
     : mode === 'mock' ? [mockModel] : [];
   const routes: Partial<Record<Purpose, string>> = value.JARVIS_AI_ROUTES_JSON?.trim()
     ? parseJson(z.partialRecord(z.enum(purposes), modelId), value.JARVIS_AI_ROUTES_JSON, 'JARVIS_AI_ROUTES_JSON')
-    : mode === 'mock' && !value.JARVIS_AI_MODELS_JSON?.trim() ? { assistant_chat: mockModel.id, memory_extraction: mockModel.id, radar_scoring: mockModel.id } : {};
+    : mode === 'mock' && !value.JARVIS_AI_MODELS_JSON?.trim() ? { assistant_chat: mockModel.id, memory_extraction: mockModel.id, radar_scoring: mockModel.id, topic_resolution: mockModel.id, topic_expansion: mockModel.id, topic_source_relevance: mockModel.id } : {};
   const byId = new Map(models.map(model => [model.id, model]));
   if (byId.size !== models.length) throw new Error('Duplicate model in JARVIS_AI_MODELS_JSON');
   for (const [purpose, id] of Object.entries(routes)) {
     const model = byId.get(id);
-    if (!model?.enabled || (purpose === 'assistant_chat' && !model.streaming) || (['memory_extraction', 'radar_scoring'].includes(purpose) && !model.structuredOutput)) {
+    if (!model?.enabled || (purpose === 'assistant_chat' && !model.streaming) || (['memory_extraction', 'radar_scoring', ...topicPurposes].includes(purpose) && !model.structuredOutput)) {
       throw new Error(`JARVIS_AI_ROUTES_JSON has no compatible enabled model for ${purpose}`);
     }
   }

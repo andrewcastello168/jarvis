@@ -107,18 +107,38 @@ export class SecureFeedHttp implements FeedTransport {
     private readonly retrieve: RequestPinned = httpsPinned) {}
 
   async fetch(input: string, options: FetchOptions, signal: AbortSignal): Promise<FeedResponse> {
+    const etag = safeEtag(options.etag);
+    const modified = safeModified(options.lastModified);
+    const headers: Record<string, string> = { Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9' };
+    if (etag) headers['If-None-Match'] = etag;
+    if (modified) headers['If-Modified-Since'] = modified;
+    const { url, response } = await this.download(input, headers, signal, true, !!(etag || modified));
+    return {
+      url, status: response.status === 304 ? 304 : 200, body: response.body === null ? null : decodeXml(response.body),
+      etag: safeEtag(single(response.headers.etag)), lastModified: safeModified(single(response.headers['last-modified'])),
+    };
+  }
+
+  async publisherHome(input: string, signal: AbortSignal) {
+    const url = endpointUrl(input);
+    if (url.pathname !== '/' || url.search) throw new DiscoveryError('URL_POLICY');
+    const loaded = await this.download(url.href, { Accept: 'text/html' }, signal, false);
+    if (!/^text\/html(?:;|$)/i.test(single(loaded.response.headers['content-type']) ?? '')) throw new DiscoveryError('RESPONSE_ENCODING', 200);
+    return { url: loaded.url, html: new TextDecoder().decode(loaded.response.body!) };
+  }
+
+  async braveSearch(query: string, key: string, signal: AbortSignal) {
+    const url = new URL('https://api.search.brave.com/res/v1/web/search');
+    url.search = new URLSearchParams({ q: query, count: '5', safesearch: 'strict', spellcheck: 'false' }).toString();
+    const { response } = await this.download(url.href, { Accept: 'application/json', 'X-Subscription-Token': key }, signal, false);
+    return JSON.parse(new TextDecoder().decode(response.body!)) as unknown;
+  }
+
+  private async download(input: string, requestHeaders: Record<string, string>, signal: AbortSignal, follow: boolean, allow304 = false) {
     let current = endpointUrl(input);
     const host = current.hostname;
     const visited = new Set<string>();
-    const headers: Record<string, string> = {
-      Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9',
-      'Accept-Encoding': 'identity',
-      'User-Agent': 'JARVIS-Discovery/0.1 (public RSS and Atom reader)',
-    };
-    const etag = safeEtag(options.etag);
-    const modified = safeModified(options.lastModified);
-    if (etag) headers['If-None-Match'] = etag;
-    if (modified) headers['If-Modified-Since'] = modified;
+    const headers = { ...requestHeaders, 'Accept-Encoding': 'identity', 'User-Agent': 'JARVIS-Discovery/0.1 (public RSS and Atom reader)' };
     try {
       for (let step = 0; step < 4; step++) {
         signal.throwIfAborted();
@@ -131,6 +151,7 @@ export class SecureFeedHttp implements FeedTransport {
         const pin = addresses.find(ip => ip.family === 4) ?? addresses[0];
         const response = await abortable(this.retrieve(current, pin, headers, this.maxBytes, signal), signal);
         if (redirects.has(response.status)) {
+          if (!follow) throw new DiscoveryError('REDIRECT_POLICY', response.status);
           try { current = endpointUrl(new URL(response.headers.location ?? '', current).href); }
           catch { throw new DiscoveryError('REDIRECT_POLICY', response.status); }
           if (current.hostname !== host) throw new DiscoveryError('REDIRECT_POLICY', response.status);
@@ -138,16 +159,13 @@ export class SecureFeedHttp implements FeedTransport {
           await delay(250, undefined, { signal });
           continue;
         }
-        if (response.status !== 200 && (response.status !== 304 || (!etag && !modified))) {
+        if (response.status !== 200 && (response.status !== 304 || !allow304)) {
           throw new DiscoveryError('HTTP_STATUS', response.status, retryAfter(single(response.headers['retry-after'])));
         }
         if (response.status === 200 && (!response.body || response.body.length > this.maxBytes)) {
           throw new DiscoveryError('RESPONSE_SIZE', 200);
         }
-        return {
-          url: current, status: response.status, body: response.body === null ? null : decodeXml(response.body),
-          etag: safeEtag(single(response.headers.etag)), lastModified: safeModified(single(response.headers['last-modified'])),
-        };
+        return { url: current, response };
       }
       throw new DiscoveryError('REDIRECT_POLICY');
     } catch (error) {
