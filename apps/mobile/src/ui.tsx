@@ -85,7 +85,7 @@ export function IconButton({ icon: Icon, label, onPress, selected, filled = fals
   );
 }
 
-export function BackButton({ fallback = '/home' }: { fallback?: '/home' | '/welcome' | '/radar' | '/plugins' | '/settings' | '/assistant' }) {
+export function BackButton({ fallback = '/home' }: { fallback?: '/home' | '/welcome' | '/radar' | '/plugins' | '/settings' | '/assistant' | '/briefing' | '/notifications' }) {
   const router = useRouter();
   return <IconButton icon={ArrowLeft} label="Go back" onPress={() => router.canGoBack() ? router.back() : router.replace(fallback)} />;
 }

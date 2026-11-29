@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { notificationPreferencesPatch } from './proactive/config';
 
 export const uuid = z.uuid();
 const label = (max: number) => z.string().trim().min(1).max(max);
@@ -35,7 +36,7 @@ export const onboarding = z.strictObject({
 });
 export const preferencesPatch = z.strictObject({
   theme: z.enum(['dark', 'light', 'system']).optional(),
-  notifications: z.strictObject({ briefing: z.boolean().optional(), reminders: z.boolean().optional() }).optional(),
+  notifications: notificationPreferencesPatch.optional(),
   discovery: z.strictObject({ explore: z.boolean().optional() }).optional(),
   privacy: z.strictObject({
     personalization: z.boolean().optional(), radarAiConsent: z.boolean().optional(), sourceDiscoveryConsent: z.boolean().optional(), automaticMemory: z.boolean().optional(), memoryAutoConfirm: z.boolean().optional(),

@@ -9,6 +9,8 @@ import { calendarDate, goalCreate, goalPatch, interestCreate, interestPatch, nor
 type ProfilePatch = z.output<typeof profilePatch>;
 type InterestPatch = z.output<typeof interestPatch>;
 type GoalPatch = z.output<typeof goalPatch>;
+import { notificationDefaults } from './proactive/config';
+
 type PreferencesPatch = z.output<typeof preferencesPatch>;
 
 interface ProfileRow {
@@ -72,7 +74,7 @@ function publicGoal(row: GoalRow) {
 
 function publicPreferences(row: PreferencesRow) {
   return {
-    theme: row.theme, notifications: { briefing: false, reminders: false, ...row.notifications },
+    theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications },
     discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, radarAiConsent: false, sourceDiscoveryConsent: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
     voice: { transcript: false, haptics: true, ...row.voice },
   };

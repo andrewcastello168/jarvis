@@ -8,6 +8,7 @@ import { AiFailure } from './contracts';
 import { ConversationService } from '../assistant/conversations';
 import { MemoryWorker } from '../assistant/memory-worker';
 import { RadarRanking } from '../radar/ranking';
+import { ProactiveEngine } from '../proactive/engine';
 import { TopicWorker } from '../topics/worker';
 import { BrainService } from './service';
 
@@ -24,7 +25,7 @@ function normalized(error: unknown) {
 @Controller('ai')
 @UseGuards(AccessGuard)
 export class BrainController {
-  constructor(private readonly brain: BrainService, private readonly conversations: ConversationService, private readonly memory: MemoryWorker, private readonly radar: RadarRanking, private readonly topics: TopicWorker) {}
+  constructor(private readonly brain: BrainService, private readonly conversations: ConversationService, private readonly memory: MemoryWorker, private readonly radar: RadarRanking, private readonly topics: TopicWorker, private readonly proactive: ProactiveEngine) {}
 
   @Get('config')
   config() { return this.brain.metadata(); }
@@ -44,7 +45,7 @@ export class BrainController {
     try {
       const userId = request.identity.userId;
       attempt = await this.conversations.start(userId, input);
-      await Promise.all([this.memory.yieldToChat(userId), this.radar.yieldToChat(userId), this.topics.yieldToChat(userId)]);
+      await Promise.all([this.memory.yieldToChat(userId), this.radar.yieldToChat(userId), this.topics.yieldToChat(userId), this.proactive.yieldToChat(userId)]);
       const { run, sources } = await this.conversations.prepare(userId, attempt, controller.signal);
       if (!controller.signal.aborted) {
         response.status(200);

@@ -18,7 +18,8 @@
           "resizeMode": "contain"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      ["expo-notifications", { "defaultChannel": "jarvis-updates", "color": "#718D42" }]
     ],
     "web": {
       "bundler": "metro"

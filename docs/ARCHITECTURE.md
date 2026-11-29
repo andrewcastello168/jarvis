@@ -72,3 +72,7 @@ The ranking worker runs independently of collection. It shortlists recent candid
 ## Phase 4C topics and discovery
 
 Private Radar watchlists can link to public canonical topics. A dedicated leased worker resolves nominations, caches expansion, measures shared coverage and optionally searches for new feeds. It enters validated approved feeds through the existing collector registry. The poller's source schedule stays independent of all topic jobs. Radar combines public keywords, equivalent aliases and mapped-source candidate hints with private account signals inside JARVIS. [Topic Engine](TOPIC_ENGINE.md) · [Source Discovery](SOURCE_DISCOVERY.md)
+
+## Phase 5 proactive intelligence
+
+Separate worker passes generate briefings, evaluate alerts, submit push attempts and check provider receipts. The account's local day and preferences govern scheduling. Briefings read already-ranked public articles and use local context or a consented, bounded AI excerpt selection. In-app events are independent of push. Device registration binds encrypted tokens to authenticated session families and revisions. Mobile keeps the Home bell and inbox inside the existing protected stack. [Proactive Engine](PROACTIVE_ENGINE.md) · [Notification Engine](NOTIFICATION_ENGINE.md)

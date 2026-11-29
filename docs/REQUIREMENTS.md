@@ -60,3 +60,10 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Require distinct discovery consent and per-watchlist public confirmation before nominating new topics.
 - Use bounded, budgeted discovery through an independent search adapter, restricted feed validation and publisher approval policy.
 - Surface truthful coverage states, protect ownership and retain one ordinary schedule per feed.
+
+## Phase 5
+
+- Persist daily briefings using local-time scheduling, private grounding and optional consented excerpt selection.
+- Use completed Radar rankings for bounded, nonrepeating alerts and keep insights grounded in stored account data.
+- Keep notifications in an authenticated inbox, independent of native Expo delivery.
+- Require explicit account and deployment opt-in for push, protect device tokens and account switching, and distinguish provider acceptance from reading.

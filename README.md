@@ -112,3 +112,7 @@ Run `pnpm --filter @jarvis/api db:migrate`, collect articles, and follow topics 
 ## Phase 4C topic discovery
 
 Watchlists are private by default. Enable **Allow public source discovery** under Privacy, follow a public topic in Radar and explicitly request sources from its coverage screen. Apply the local migrations first. Use `pnpm --filter @jarvis/api topics run` for one job or opt into the local scheduler. Search defaults to disabled and requires separately approved credentials for Brave. Run the deterministic test suite without live requests. [Topic Engine](docs/TOPIC_ENGINE.md) · [Source Discovery](docs/SOURCE_DISCOVERY.md)
+
+## Phase 5 briefings and notifications
+
+Apply local migrations and enable the daily briefing in notification settings. Run `pnpm --filter @jarvis/api proactive briefings` and `pnpm --filter @jarvis/api proactive alerts` for bounded passes or opt into the local scheduler. The inbox works on Expo Web without native push. Local delivery verification uses `JARVIS_PUSH_MODE=mock` and an independent encryption key. [Proactive Engine](docs/PROACTIVE_ENGINE.md) · [Notification setup](docs/NOTIFICATION_ENGINE.md)

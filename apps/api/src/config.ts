@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { readAiConfig } from './ai/config';
+import { readProactiveConfig } from './proactive/config';
 import { topicConfig } from './topics/config';
 import { readRadarConfig } from './radar/config';
 import { readDiscoveryConfig } from './discovery/config';
@@ -43,6 +44,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     discovery: readDiscoveryConfig(env),
     radar: readRadarConfig(env),
     topics: topicConfig(env),
+    proactive: readProactiveConfig(env),
   };
 }
 

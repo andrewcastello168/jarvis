@@ -9,7 +9,10 @@ export type Profile = {
 export type Interest = { id: string; topic: string; priority: number; active: boolean; origin: string };
 export type Goal = { id: string; title: string; description: string | null; priority: number; status: 'active' | 'paused' | 'completed'; targetDate: string | null };
 export type AccountPreferences = {
-  theme: Appearance; notifications: { briefing: boolean; reminders: boolean };
+  theme: Appearance; notifications: {
+    briefing: boolean; reminders: boolean; briefingTime: string; quietStart: string; quietEnd: string; radarAlerts: boolean;
+    personalInsights: boolean; push: boolean; maxDailyAlerts: number; briefingAiConsent: boolean; lockScreenPreview: boolean; skipQuietBriefing: boolean;
+  };
   discovery: { explore: boolean }; privacy: { personalization: boolean; radarAiConsent: boolean; sourceDiscoveryConsent: boolean; automaticMemory: boolean; memoryAutoConfirm: boolean; conversationRetentionDays: 30 | 90 | 365 };
   voice: { transcript: boolean; haptics: boolean };
 };
