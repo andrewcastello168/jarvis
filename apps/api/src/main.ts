@@ -9,6 +9,7 @@ async function bootstrap() {
   try {
     await db.raw('select 1');
     const app = await createApp(db, config);
+    app.enableShutdownHooks();
     await app.listen(config.port, config.host);
   } catch {
     await db.destroy();

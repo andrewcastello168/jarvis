@@ -8,6 +8,7 @@ import { font, space } from '../theme';
 import { BackButton, Copy, Display, IconButton, Label, Notice, PageHeading, Row, Rule, Screen, SectionHeading, Tag, useTactile } from '../ui';
 import { Brand } from './entry';
 import { DiscoveryRow } from './radar';
+import { LatestArticles } from './discovery';
 
 function BriefingFeature({ onPress }: { onPress: () => void }) {
   const tactile = useTactile();
@@ -85,9 +86,9 @@ export function Home() {
       ))}
     </View>
     <View style={styles.section}>
-      <SectionHeading title="Top discoveries" action="Radar" onPress={() => router.push('/radar')} />
+      <SectionHeading title="Latest articles" action="Radar" onPress={() => router.push('/radar')} />
       <Rule />
-      {discoveries.slice(0, 2).map(item => <DiscoveryRow key={item.id} item={item} compact />)}
+      <LatestArticles compact />
     </View>
     <View style={styles.section}>
       <SectionHeading title="Personal insights" />

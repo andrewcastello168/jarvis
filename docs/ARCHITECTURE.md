@@ -33,7 +33,7 @@ The protected Expo Router stack separates signed-out screens, onboarding, and th
 
 Account profile, interests, goals, and preferences come from the API. Device-scoped preview data is kept in an account-scoped AsyncStorage key. Anonymous Phase 1A preview data stays separate from account data. Assistant conversation history is stored in the account database and current streams are rendered in app memory. In live mode, the API sends bounded chat context to the configured provider. The welcome, typography, themes, orb, and motion settings still follow the [Design system](DESIGN_SYSTEM.md).
 
-Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Radar, Voice, and plugins continue to use labeled previews. The future integration boundary is the API, with separate credentials and privileges for each service.
+Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Radar personalization, Voice, and plugins continue to use labeled previews. The future integration boundary is the API, with separate credentials and privileges for each service.
 
 ## Development boundaries
 
@@ -59,3 +59,8 @@ The protected conversation, memory, and project APIs derive ownership from the a
 Personal uses owned memory and project APIs. Its privacy settings let the user choose personalization, automatic extraction, optional auto-confirmation, and transcript retention independently. The worker uses the same provider routes, budgets and accounting as interactive chat. [Memory Engine](MEMORY_ENGINE.md) · [Context Engine](CONTEXT_ENGINE.md) · [AI Engine](AI_ENGINE.md)
 
 Chromium exercised the exported web app with local PostgreSQL and the mock provider. The walkthrough covered persistence after reload, search, rename, archive and restore, memory consent and provenance, correction, project creation, and deletion. The captures show dark and light themes at 320, 390, and 430 px. Native device behavior and live InferHub still need verification. [Dark browser captures](screenshots/phase-3-dark.jpg) · [Light browser captures](screenshots/phase-3-light.jpg)
+
+
+## Phase 4A Public discovery
+
+The Discovery module fetches registered public RSS and Atom feeds with a restricted HTTPS transport and stores shared sources, articles, and health. A local opt-in scheduler and operator CLI use the same lease-based poller. Read routes require an account, while the collector has no account or AI Engine dependency. Radar and Home show latest public articles. Personalized Radar, subscriptions, and automatic registration belong to later phases. [Discovery Engine](DISCOVERY_ENGINE.md)

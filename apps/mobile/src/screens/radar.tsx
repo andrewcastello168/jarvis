@@ -1,13 +1,13 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowUpRight, Bookmark, Check, CircleAlert, ListFilter, Plus, Radio, Sparkles, ThumbsDown, ThumbsUp } from '../icons';
+import { Bookmark, ListFilter, Radio, Sparkles, ThumbsDown, ThumbsUp } from '../icons';
 import { useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { discoveries, type Discovery, sources } from '../data';
 import { toggleItem, useJarvis } from '../state';
-import { space } from '../theme';
-import { BackButton, Button, Copy, Display, ExternalButton, IconButton, Label, Notice, PageHeading, Row, Screen, Segments, StateView, useTactile } from '../ui';
+import { CollectedArticle, DiscoverySources, LatestArticles } from './discovery';
+import { BackButton, Button, Copy, Display, ExternalButton, IconButton, Label, PageHeading, Screen, Segments, StateView, useTactile } from '../ui';
 
-const views = ['For You', 'Watchlist', 'Saved', 'Sources'] as const;
+const views = ['Latest', 'Sources', 'For You', 'Watchlist', 'Saved'] as const;
 
 export function DiscoveryRow({ item, compact = false }: { item: Discovery; compact?: boolean }) {
   const router = useRouter();
@@ -40,62 +40,35 @@ function StoryCover({ image, article = false }: { image: number; article?: boole
   </View>;
 }
 
-function FeaturedStory({ article }: { article: Discovery }) {
-  const router = useRouter();
-  const { colors } = useJarvis();
-  const tactile = useTactile();
-  return <Pressable accessibilityRole="link" accessibilityLabel={article.title}
-    onPress={() => { tactile(); router.push({ pathname: '/article/[id]', params: { id: article.id } }); }}
-    style={({ pressed }) => [styles.feature, { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed ? 0.81 : 1 }]}>
-    {article.image && <StoryCover image={article.image} />}
-    <View style={styles.featureText}>
-      <Label accent>{article.category} · {article.minutes} MIN READ</Label>
-      <View style={styles.featureTitle}>
-        <Display size={37} style={{ flex: 1 }}>{article.title}</Display>
-        <ArrowUpRight size={20} color={colors.accent} strokeWidth={1.6} />
-      </View>
-      <Copy tone="muted">{article.excerpt}</Copy>
-    </View>
-  </Pressable>;
-}
-
 export function RadarScreen() {
-  const { prefs, update } = useJarvis();
-  const [current, setCurrent] = useState<(typeof views)[number]>('For You');
-  const saved = discoveries.filter(item => prefs.saved.includes(item.id));
-  const watched = discoveries.filter(item => prefs.watchlist.includes(item.source));
-  const list = current === 'Watchlist' ? watched : current === 'Saved' ? saved : discoveries.slice(1);
-
+  const [current, setCurrent] = useState<(typeof views)[number]>('Latest');
   return <Screen>
-    <PageHeading title="Radar" description="A curated look at what might be worth your time." />
-    <Segments values={views} current={current} onChange={setCurrent} />
-    {current === 'For You' && <>
-      <Label>EDITORIAL DEMO · SAMPLE STORIES</Label>
-      <FeaturedStory article={discoveries[0]} />
+    <PageHeading title="Radar" description="Browse recent articles from public sources." />
+    <Segments compact values={views} current={current} onChange={setCurrent} />
+    {current === 'Latest' && <>
+      <Label accent>LATEST ARTICLES</Label>
+      <Copy tone="muted" style={{ marginTop: 4 }}>Sorted by date. The same collection is available to everyone.</Copy>
+      <LatestArticles />
     </>}
-    {current === 'Sources' ? <>
-      <Notice icon={Radio} text="Source previews use sample stories. Live discovery arrives later." />
-      {sources.map(source => {
-        const followed = prefs.watchlist.includes(source.id);
-        return <Row key={source.id} icon={Radio} title={source.name} subtitle={source.type}
-          trailing={<IconButton icon={followed ? Check : Plus} label={followed ? `Unfollow ${source.name}` : `Follow ${source.name}`}
-            selected={followed} onPress={() => update(current => ({ ...current, watchlist: toggleItem(current.watchlist, source.id) }))} />} />;
-      })}
-    </> : list.length > 0 ? list.map(item => <DiscoveryRow key={item.id} item={item} />) :
-      current === 'Saved' ? <StateView icon={Bookmark} title="A place for good finds." description="Save a story to come back to it here." action="Explore stories" onPress={() => setCurrent('For You')} /> :
-        <StateView icon={ListFilter} title="Make this feed yours." description="Follow a source to see its sample stories here." action="Browse sources" onPress={() => setCurrent('Sources')} />}
+    {current === 'Sources' && <DiscoverySources />}
+    {current === 'For You' && <StateView icon={Sparkles} title="Personal recommendations are coming."
+      description="Browse the latest public articles in the meantime." action="See latest articles" onPress={() => setCurrent('Latest')} />}
+    {current === 'Watchlist' && <StateView icon={ListFilter} title="Watchlist is coming."
+      description="Browse the public source directory while topic subscriptions are in development." action="Browse sources" onPress={() => setCurrent('Sources')} />}
+    {current === 'Saved' && <StateView icon={Bookmark} title="Saved articles are coming."
+      description="Saving collected stories will be available in a later phase." action="See latest articles" onPress={() => setCurrent('Latest')} />}
   </Screen>;
 }
 
 export function Article() {
-  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const sample = discoveries.find(item => item.id === id);
+  return sample ? <PreviewArticle article={sample} /> : <CollectedArticle id={typeof id === 'string' ? id : ''} />;
+}
+
+function PreviewArticle({ article }: { article: Discovery }) {
+  const router = useRouter();
   const { colors, prefs, update } = useJarvis();
-  const article = discoveries.find(item => item.id === id);
-  if (!article) return <Screen full>
-    <BackButton fallback="/radar" />
-    <StateView icon={CircleAlert} title="Story unavailable" description="This story isn’t in the preview collection." action="Back to Radar" onPress={() => router.replace('/radar')} />
-  </Screen>;
   const source = sources.find(item => item.id === article.source);
   const saved = prefs.saved.includes(article.id);
   const articleId = article.id;
@@ -142,11 +115,8 @@ const styles = StyleSheet.create({
   storyText: { flex: 1, minWidth: 0, gap: 3 },
   thumbnail: { width: 63, height: 59, borderRadius: 10 },
   placeholder: { justifyContent: 'center', alignItems: 'center' },
-  feature: { borderWidth: 1, borderRadius: 19, overflow: 'hidden', marginTop: space.sm, marginBottom: space.sm },
   cover: { width: '100%', aspectRatio: 2.05, overflow: 'hidden' },
   coverImage: { width: '100%', height: '100%' },
-  featureText: { padding: 16, gap: 7 },
-  featureTitle: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   articleHeader: { flexDirection: 'row', justifyContent: 'space-between' },
   articleTitle: { gap: 10, marginTop: 21, marginBottom: 19 },
   articleBody: { gap: 15, marginTop: 18 },

@@ -1,0 +1,160 @@
+import { lookup } from 'node:dns/promises';
+import type { IncomingHttpHeaders } from 'node:http';
+import { request } from 'node:https';
+import { setTimeout as delay } from 'node:timers/promises';
+import ipaddr from 'ipaddr.js';
+import { DiscoveryError, type FeedResponse, type FeedTransport, type FetchOptions } from './types';
+import { endpointUrl, isPublicAddress } from './urls';
+
+type ResolvedAddress = { address: string; family: number };
+type RawResponse = { status: number; headers: IncomingHttpHeaders; body: Buffer | null };
+type Resolve = (hostname: string) => Promise<ResolvedAddress[]>;
+type RequestPinned = (url: URL, ip: ResolvedAddress, headers: Record<string, string>, maxBytes: number, signal: AbortSignal) => Promise<RawResponse>;
+const resolveHost: Resolve = hostname => lookup(hostname, { all: true, order: 'verbatim' });
+const redirects = new Set([301, 302, 303, 307, 308]);
+
+// A cancelled system DNS lookup can finish in the background. It can never open a connection.
+export function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    void operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+export function safeEtag(value: string | undefined | null) {
+  return value && /^(?:W\/)?"[\x21\x23-\x7e]{0,240}"$/.test(value) ? value : null;
+}
+
+export function safeModified(value: string | undefined | null) {
+  if (!value || value.length > 60 || !/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) return null;
+  const date = new Date(value);
+  return Number.isNaN(+date) ? null : date.toUTCString();
+}
+
+export function retryAfter(value: string | undefined, now = Date.now()) {
+  if (!value || value.length > 60) return undefined;
+  if (/^\d{1,10}$/.test(value)) return Math.min(Number(value) * 1000, 86_400_000);
+  const date = safeModified(value);
+  return date ? Math.min(86_400_000, Math.max(0, Date.parse(date) - now)) : undefined;
+}
+
+export async function readBody(chunks: AsyncIterable<Buffer | Uint8Array>, headers: IncomingHttpHeaders, maxBytes: number) {
+  if (headers['content-encoding'] && headers['content-encoding'].toLowerCase().trim() !== 'identity') {
+    // We do not decompress remote responses. This bounds both transport and parser input.
+    throw new DiscoveryError('RESPONSE_ENCODING', 200);
+  }
+  if (Number(headers['content-length']) > maxBytes) throw new DiscoveryError('RESPONSE_SIZE', 200);
+  const buffers: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of chunks) {
+    size += chunk.byteLength;
+    if (size > maxBytes) throw new DiscoveryError('RESPONSE_SIZE', 200);
+    buffers.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(buffers, size);
+}
+
+function sameAddress(actual: string | undefined, expected: string) {
+  return !!actual && ipaddr.isValid(actual) && ipaddr.process(actual).toString() === ipaddr.process(expected).toString();
+}
+
+const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal) => new Promise((resolve, reject) => {
+  const client = request(url, {
+    method: 'GET', headers, signal, agent: false, family: ip.family,
+    maxHeaderSize: 16 * 1024, rejectUnauthorized: true,
+    lookup: (host, options, callback) => {
+      if (host !== url.hostname) { callback(new DiscoveryError('DNS_POLICY'), '', ip.family); return; }
+      if (options.all) callback(null, [ip]);
+      else callback(null, ip.address, ip.family);
+    },
+  }, response => {
+    const status = response.statusCode ?? 0;
+    if (!sameAddress(response.socket.remoteAddress, ip.address)) {
+      response.destroy();
+      reject(new DiscoveryError('DNS_POLICY'));
+    } else if (status !== 200) {
+      resolve({ status, headers: response.headers, body: null });
+      response.destroy();
+    } else {
+      void readBody(response, response.headers, maxBytes).then(body => resolve({ status, headers: response.headers, body }), error => {
+        response.destroy();
+        reject(error);
+      });
+    }
+  });
+  client.once('socket', socket => {
+    socket.once('secureConnect', () => {
+      if (!sameAddress(socket.remoteAddress, ip.address)) client.destroy(new DiscoveryError('DNS_POLICY'));
+    });
+  });
+  client.once('error', reject);
+  client.end();
+});
+
+function decodeXml(body: Buffer) {
+  try {
+    const xml = new TextDecoder('utf-8', { fatal: true }).decode(body);
+    const declared = /^\s*<\?xml\s+[^?]*?encoding\s*=\s*['"]([^'"]+)['"]/i.exec(xml)?.[1];
+    if (declared && !/^utf-8$/i.test(declared)) throw new Error();
+    return xml;
+  } catch { throw new DiscoveryError('RESPONSE_ENCODING', 200); }
+}
+
+export class SecureFeedHttp implements FeedTransport {
+  constructor(private readonly maxBytes: number, private readonly resolve: Resolve = resolveHost,
+    private readonly retrieve: RequestPinned = httpsPinned) {}
+
+  async fetch(input: string, options: FetchOptions, signal: AbortSignal): Promise<FeedResponse> {
+    let current = endpointUrl(input);
+    const host = current.hostname;
+    const visited = new Set<string>();
+    const headers: Record<string, string> = {
+      Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9',
+      'Accept-Encoding': 'identity',
+      'User-Agent': 'JARVIS-Discovery/0.1 (public RSS and Atom reader)',
+    };
+    const etag = safeEtag(options.etag);
+    const modified = safeModified(options.lastModified);
+    if (etag) headers['If-None-Match'] = etag;
+    if (modified) headers['If-Modified-Since'] = modified;
+    try {
+      for (let step = 0; step < 4; step++) {
+        signal.throwIfAborted();
+        if (visited.has(current.href)) throw new DiscoveryError('REDIRECT_POLICY');
+        visited.add(current.href);
+        const addresses = await abortable(this.resolve(current.hostname), signal);
+        if (!addresses.length || addresses.some(ip => ![4, 6].includes(ip.family) || !isPublicAddress(ip.address))) {
+          throw new DiscoveryError('DNS_POLICY');
+        }
+        const pin = addresses.find(ip => ip.family === 4) ?? addresses[0];
+        const response = await abortable(this.retrieve(current, pin, headers, this.maxBytes, signal), signal);
+        if (redirects.has(response.status)) {
+          try { current = endpointUrl(new URL(response.headers.location ?? '', current).href); }
+          catch { throw new DiscoveryError('REDIRECT_POLICY', response.status); }
+          if (current.hostname !== host) throw new DiscoveryError('REDIRECT_POLICY', response.status);
+          // Give same-host redirect hops space and share the original deadline.
+          await delay(250, undefined, { signal });
+          continue;
+        }
+        if (response.status !== 200 && (response.status !== 304 || (!etag && !modified))) {
+          throw new DiscoveryError('HTTP_STATUS', response.status, retryAfter(single(response.headers['retry-after'])));
+        }
+        if (response.status === 200 && (!response.body || response.body.length > this.maxBytes)) {
+          throw new DiscoveryError('RESPONSE_SIZE', 200);
+        }
+        return {
+          url: current, status: response.status, body: response.body === null ? null : decodeXml(response.body),
+          etag: safeEtag(single(response.headers.etag)), lastModified: safeModified(single(response.headers['last-modified'])),
+        };
+      }
+      throw new DiscoveryError('REDIRECT_POLICY');
+    } catch (error) {
+      if (error instanceof DiscoveryError) throw error;
+      if (signal.aborted) throw new DiscoveryError(signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'TIMEOUT' : 'CANCELLED');
+      throw new DiscoveryError('CONNECT_FAILED');
+    }
+  }
+}
+const single = (value: string | string[] | undefined) => typeof value === 'string' ? value : undefined;

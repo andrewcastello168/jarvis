@@ -7,7 +7,9 @@
 | 1B | Local PostgreSQL account schema, JWT access, rotating sessions, onboarding, profile, interests, goals, and preference APIs and mobile flows. |
 | 2 | Provider-independent AI Engine, InferHub, streaming Assistant, and AI usage and budgets. |
 | 3 | Persistent conversations, consented memory with provenance and review, personal projects, bounded context retrieval, and user-managed transcript retention. |
-| 4 | Discovery feeds, source research, and personalization. |
+| 4A | Shared RSS and Atom ingestion, polling, source health, and unranked Latest articles. |
+| 4B | Personalized Radar, bounded relevance scoring, feedback, and subscriptions. |
+| 4C | Automatic Source Discovery and validation. |
 | 5 | Proactive briefing delivery and notifications. |
 | 6 | External integrations and consented permissions. |
 | 7 | Real-time Voice Assistant with consented microphone access. |

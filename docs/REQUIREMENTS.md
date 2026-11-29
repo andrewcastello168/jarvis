@@ -37,3 +37,11 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Keep automatic extraction and automatic confirmation off by default. With consent, review eligible user-authored evidence through the existing AI Engine. Save confirmed notes and manage corrections, provenance, archives, and deletion in Personal.
 - Independently manage projects and transcript retention. Exclude deleted and superseded facts from memory retrieval and linked context. Keep destructive transcript cleanup user-initiated.
 - Use local PostgreSQL and mock inference for verification. Live discovery, notification delivery, plugins, and voice remain separate phases.
+
+
+## Phase 4A
+
+- Poll operator-validated public RSS and Atom feeds once per source using bounded HTTP, source leases, conditional fetches, and backoff.
+- Store plain-text article metadata in shared PostgreSQL tables with deduplication, attribution, and bounded polling logs. Ingestion makes zero AI calls.
+- Show an authenticated, shared Latest collection and source status in Radar. For You, Watchlist, and Saved remain pending.
+- Verify locally with deterministic fixtures, including polling recovery, URL and XML security, and the mobile reading flow.

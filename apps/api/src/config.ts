@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { readAiConfig } from './ai/config';
+import { readDiscoveryConfig } from './discovery/config';
 
 const schema = z.object({
   JARVIS_JWT_SECRET: z.string().regex(/^[a-fA-F0-9]{64}$/),
@@ -37,6 +38,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     webOrigins,
     contextTokens: value.JARVIS_CONTEXT_TOKENS,
     ai: readAiConfig(env),
+    discovery: readDiscoveryConfig(env),
   };
 }
 

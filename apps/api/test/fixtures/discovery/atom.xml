@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en" xml:base="https://courtside.example.com/">
+  <id>urn:example:courtside</id>
+  <title>Courtside Journal</title>
+  <subtitle type="html">A weekly look at sport and community.</subtitle>
+  <link rel="alternate" href="/" />
+  <category term="Sport" />
+  <entry>
+    <id>urn:example:courtside:community-tennis</id>
+    <title>Why community courts matter</title>
+    <link rel="alternate" href="stories/community-tennis" />
+    <link rel="enclosure" type="image/jpeg" href="images/court.jpg" />
+    <updated>2025-11-26T15:30:00Z</updated>
+    <author><name>Sam Ledger</name></author>
+    <summary type="html">&lt;p&gt;Volunteer groups are turning practice into a way to meet the neighbors.&lt;/p&gt;</summary>
+    <content src="https://courtside.example.com/long-article" type="text/html" />
+    <category term="Community sport" />
+  </entry>
+  <entry>
+    <id>urn:example:courtside:guest-column</id>
+    <title>Guest column from the field</title>
+    <link rel="alternate" href="https://fieldnotes.example.com/stories/morning-light?issue=2&amp;fbclid=sample" />
+  </entry>
+</feed>
