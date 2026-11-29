@@ -1,0 +1,112 @@
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Radio } from '../icons';
+import { useAction, useJarvis } from '../state';
+import { space } from '../theme';
+import { Button, Copy, Label, Notice, Option, Row, SectionHeading, Tag } from '../ui';
+import { useAiResource } from './ai';
+
+type PublicTopic = { id: string; name: string };
+type TopicStatus = {
+  state: 'local' | 'linked' | 'consent_off' | 'pending' | 'running' | 'complete' | 'already_followed' | 'ambiguous' | 'review' | 'unavailable' | 'failed' | 'retry';
+  topicName: string | null; coverage: 'unknown' | 'missing' | 'partial' | 'covered'; facets: string[];
+  options: PublicTopic[]; sources: { name: string; origin: 'reuse' | 'discovery' | 'operator'; facets: string[] }[];
+  ready: boolean; pendingReviews: number; schedulerEnabled: boolean;
+};
+
+function sameLabel(left: string, right: string) {
+  const key = (value: string) => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  return key(left) === key(right);
+}
+
+export function TopicSuggestions({ input, select }: { input: string; select: (name: string) => void }) {
+  const { client } = useJarvis();
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(input.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [input]);
+  const result = useAiResource(useCallback(() => query.length >= 2
+    ? client.request<PublicTopic[]>(`/topics?q=${encodeURIComponent(query)}`) : Promise.resolve([]), [client, query]));
+  const alternatives = result.data?.filter(topic => !sameLabel(topic.name, input));
+  if (input.trim().length < 2 || !alternatives?.length) return null;
+  return <View style={styles.stack}>
+    <Label>PUBLIC TOPIC SUGGESTIONS</Label>
+    {alternatives.slice(0, 3).map(item => <Row key={item.id} icon={Radio} title={item.name} onPress={() => select(item.name)} />)}
+  </View>;
+}
+
+export function TopicDiscovery({ id, label, enabled }: { id: string; label: string; enabled: boolean }) {
+  const { client, online, account } = useJarvis();
+  const router = useRouter();
+  const action = useAction();
+  const [sharing, setSharing] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [checks, setChecks] = useState(0);
+  const result = useAiResource(useCallback(() => client.request<TopicStatus>(`/topics/watchlists/${id}`), [client, id]));
+  const { data, retry } = result;
+  const consent = account?.preferences.privacy.sourceDiscoveryConsent;
+  const waiting = data?.state === 'pending' || data?.state === 'running';
+  useEffect(() => {
+    if (!waiting || !data?.schedulerEnabled || checks >= 12 || !online) return;
+    const timer = setTimeout(() => { retry(); setChecks(count => count + 1); }, 2500);
+    return () => clearTimeout(timer);
+  }, [waiting, data?.schedulerEnabled, checks, online, retry]);
+
+  function request(choice?: string) {
+    action.run(async () => {
+      await client.request(`/topics/watchlists/${id}/discover`, { method: 'POST', body: { publicLabel: label, confirmedPublic: true, choice } });
+      setSharing(false);
+      setConfirmed(false);
+      setChecks(0);
+      retry();
+    });
+  }
+
+  if (result.error) return <View style={styles.stack}>
+    <Notice danger text={result.error} />
+    <Button label="Retry topic coverage" kind="quiet" onPress={retry} />
+  </View>;
+  if (!data) return null;
+  const state = data.state;
+  const coverage = { unknown: 'Coverage to assess', missing: 'Coverage gap', partial: 'Partial coverage', covered: 'Covered' }[data.coverage];
+  const canRequest = ['local', 'linked', 'consent_off'].includes(state);
+  const facets = data.facets.filter(facet => !sameLabel(facet, data.topicName ?? label));
+  return <View style={styles.stack}>
+    <SectionHeading title="Source coverage" />
+    {data.topicName && !sameLabel(data.topicName, label) && <Copy weight="semibold">{data.topicName}</Copy>}
+    {data.coverage !== 'unknown' && <Tag>{coverage}</Tag>}
+    {!!facets.length && <Copy tone="muted">{facets.join(' · ')}</Copy>}
+    {!!data.sources.length && <View>
+      {data.sources.map(source => <Row key={source.name + source.origin} icon={Radio} title={source.name}
+        subtitle={source.origin === 'reuse' ? 'Reused from the public registry' : 'Validated public source'} />)}
+      {!data.ready && <Notice text="Awaiting first articles from the mapped sources." />}
+    </View>}
+    {waiting && <Notice text={state === 'running' ? 'Discovering and validating public sources.' :
+      data.schedulerEnabled ? 'Source discovery is queued.' : 'Source discovery is queued for an operator run.'} />}
+    {state === 'review' && <Notice text={`${data.pendingReviews} validated ${data.pendingReviews === 1 ? 'source needs' : 'sources need'} operator review.`} />}
+    {state === 'unavailable' && <Notice text="Web search is unavailable. Existing public sources and articles stay accessible." />}
+    {state === 'retry' && <Notice text="Discovery is waiting for a later run." />}
+    {state === 'failed' && <Notice danger text="Discovery could not finish. You can still browse collected articles." />}
+    {state === 'already_followed' && <Notice text="This public topic is already followed. Your original label stays in the watchlist." />}
+    {state === 'ambiguous' && <View style={styles.stack}>
+      <Notice text="Choose an existing public topic only if it means the same thing." />
+      {data.options.map(item => <Button key={item.id} label={`Use ${item.name}`} kind="outline"
+        disabled={action.busy || !online || !enabled || !consent} onPress={() => request(item.id)} />)}
+      <Copy tone="muted">Leave this watchlist private if those choices are different.</Copy>
+    </View>}
+    {canRequest && !sharing && <Button label="Find public sources" kind="outline" disabled={!enabled || !online}
+      onPress={() => { if (!consent) router.push('/preference/privacy'); else setSharing(true); }} />}
+    {sharing && <View style={styles.stack}>
+      <Notice text={`Only the public label “${label}” may be sent to the configured AI and search providers. Confirm that it is safe to share.`} />
+      <Option label="This is a public topic" selected={confirmed} onPress={() => setConfirmed(value => !value)} />
+      <Button label="Request source discovery" disabled={!confirmed || !online || action.busy} onPress={() => request()} />
+      <Button label="Keep private" kind="quiet" onPress={() => setSharing(false)} />
+    </View>}
+    {!!action.error && <Notice danger text={action.error} />}
+    {(waiting || state === 'retry' || state === 'review') && <Button label="Check discovery status" kind="quiet" onPress={retry} />}
+  </View>;
+}
+
+const styles = StyleSheet.create({ stack: { gap: space.sm } });

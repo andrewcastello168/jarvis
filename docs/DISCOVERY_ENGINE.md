@@ -88,3 +88,7 @@ The automated suite uses deterministic RSS, Atom, and transport fixtures with an
 ## Personalized Radar boundary
 
 Phase 4B uses shared article IDs, topics, timestamps, and sanitized text for indexed candidate selection. It maintains its own private tables and does not change polling behavior. Automatic Source Discovery belongs to Phase 4C. [Radar Engine](RADAR_ENGINE.md)
+
+## Automatic registry admission
+
+The Phase 4C worker can reuse this registry, stage a validated feed for operator review, or register an eligible feed when its hostname is approved by operator policy. It shares per-host leases with the poller and uses the same parser and source registration persistence. Its search and AI steps are independent from collector cycles. [Source Discovery](SOURCE_DISCOVERY.md)

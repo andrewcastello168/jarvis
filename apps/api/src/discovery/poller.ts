@@ -59,6 +59,9 @@ export class DiscoveryPoller {
         .where(builder => builder.whereNull('s.lease_expires_at').orWhere('s.lease_expires_at', '<=', now))
         .whereNotExists(tx('jarvis_sources as h').select(1).whereRaw('h.endpoint_host = s.endpoint_host')
           .where(builder => builder.where('h.lease_expires_at', '>', now).orWhere('h.last_poll_at', '>', recent).orWhere('h.host_retry_until', '>', now)));
+      if (await tx.schema.hasTable('jarvis_topic_jobs')) {
+        query.whereNotExists(tx('jarvis_topic_jobs as j').select(1).whereRaw('j.outbound_host = s.endpoint_host').where('j.outbound_until', '>', now));
+      }
       if (sourceId) query.where('s.id', sourceId);
       else query.where('s.next_poll_at', '<=', now);
       const rows = await query.orderBy('s.next_poll_at').orderBy('s.id').limit(limit * 8).forUpdate('s').skipLocked();

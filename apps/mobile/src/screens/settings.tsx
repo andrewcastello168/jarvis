@@ -100,6 +100,9 @@ export function Preference() {
         <Option label="Allow AI ranking for Radar" selected={preferences?.privacy.radarAiConsent ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { radarAiConsent: !preferences?.privacy.radarAiConsent } }))} />
         <Copy tone="muted">The provider can receive public article snippets and match labels. Your notes and conversations stay out of Radar scoring.</Copy>
+        <Option label="Allow public source discovery" selected={preferences?.privacy.sourceDiscoveryConsent ?? false}
+          onPress={() => action.run(() => savePreferences({ privacy: { sourceDiscoveryConsent: !preferences?.privacy.sourceDiscoveryConsent } }))} />
+        <Copy tone="muted">When you request sources for a public topic, its confirmed label can be processed by the configured AI and search providers.</Copy>
         <Option label="Suggest memories from chat" selected={preferences?.privacy.automaticMemory ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { automaticMemory: !preferences?.privacy.automaticMemory } }))} />
         <Copy tone="muted">Enable this to let the AI provider review eligible statements. Turning it off keeps your existing memories.</Copy>

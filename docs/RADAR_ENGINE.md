@@ -63,3 +63,7 @@ A future Supabase Cron integration can invoke one bounded run through an authent
 ## Verification
 
 The local PostgreSQL suite checked ranking and rollback, cross-account isolation, candidate filtering, malformed output, consent revocation, and AI admission controls. Unchanged fixture inputs produced no additional Radar ledger entries. Chromium exercised the exported app across 320, 390, and 430 px in both themes with one completed simulated Radar request and zero charged micros. Native device behavior and live InferHub processing remain unverified. [Dark browser captures](screenshots/phase-4b-dark.jpg) · [Light browser captures](screenshots/phase-4b-light.jpg)
+
+## Shared topic signals
+
+Canonical names and verified aliases represent direct watchlist matches. Expanded keywords add bounded related-topic matches. Mapped sources widen candidate lookup via primary and secondary attributions. An article from a mapped publisher still needs a lexical signal to qualify. Coverage, keyword and alias updates advance the existing Radar state for affected accounts. The provider continues to receive approved explanation labels and public article snippets. [Topic Engine](TOPIC_ENGINE.md)

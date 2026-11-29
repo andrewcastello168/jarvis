@@ -1,5 +1,5 @@
 import type { Knex } from 'knex';
-import { type AiConfig, type Model, type Purpose } from './config';
+import { topicPurposes, type AiConfig, type Model, type Purpose } from './config';
 import { AiFailure, type AiProvider, type TokenUsage } from './contracts';
 
 type Period = 'daily' | 'monthly';
@@ -105,7 +105,7 @@ export class AiLedger {
         throw new AiFailure('AI_CAPACITY', true);
       }
 
-      if (purpose === 'memory_extraction' || purpose === 'radar_scoring') {
+      if (purpose === 'memory_extraction' || purpose === 'radar_scoring' || topicPurposes.some(item => item === purpose)) {
         const interactive = await trx('jarvis_messages').where({ status: 'generating' }).where('lease_until', '>', now).first('id');
         if (interactive || (this.config.appConcurrency > 1 && Number(all?.count) >= this.config.appConcurrency - 1)) {
           throw new AiFailure('AI_CAPACITY', true);

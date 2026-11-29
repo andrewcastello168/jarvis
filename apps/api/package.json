@@ -13,7 +13,8 @@
     "test": "pnpm run build && node --test test/*.test.cjs",
     "ai:catalog": "pnpm run build && node dist/ai/catalog.js",
     "discovery": "pnpm run build && node dist/discovery/cli.js",
-    "radar": "pnpm run build && node dist/radar/cli.js"
+    "radar": "pnpm run build && node dist/radar/cli.js",
+    "topics": "pnpm run build && node dist/topics/cli.js"
   },
   "dependencies": {
     "@nestjs/common": "12.0.3",
