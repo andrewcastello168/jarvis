@@ -203,9 +203,15 @@ export class MockProvider implements AiProvider {
     const evidence = request.messages.at(-1)?.content ?? '';
     const hint = request.messages[0]?.content.match(/Local relationship: (equivalent|different|archive)$/)?.[1];
     const action = hint === 'equivalent' ? 'MERGE' : hint === 'different' ? 'UPDATE' : hint === 'archive' ? 'ARCHIVE' : 'CREATE';
-    const text = request.structured?.name === 'jarvis_memory_decision'
-      ? JSON.stringify({ action, confidence: 0.99, evidence })
-      : request.structured ? JSON.stringify({ summary: 'A little clarity' }) : mockText;
+    let text = mockText;
+    if (request.structured?.name === 'jarvis_memory_decision') text = JSON.stringify({ action, confidence: 0.99, evidence });
+    else if (request.structured?.name === 'jarvis_radar_relevance') {
+      const candidates = JSON.parse(evidence) as { articleId: string; recommendationType: string; explanations: string[] }[];
+      text = JSON.stringify({ items: candidates.map(item => ({
+        articleId: item.articleId, score: item.recommendationType === 'direct' ? 88 : item.recommendationType === 'related' ? 76 : 70,
+        recommendationType: item.recommendationType, explanation: item.explanations[0],
+      })) });
+    } else if (request.structured) text = JSON.stringify({ summary: 'A little clarity' });
     const usage = {
       inputTokens: request.messages.reduce((count, message) => count + Math.ceil(Buffer.byteLength(message.content) / 4), 0),
       outputTokens: Math.ceil(Buffer.byteLength(text) / 4),

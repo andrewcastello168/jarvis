@@ -4,7 +4,7 @@ Phase 2 connects Assistant chat to a provider-independent engine. `AiProvider` d
 
 ## Model routing
 
-A server-controlled map selects one enabled allowlisted model for each purpose. Phase 3 runs `assistant_chat` and the optional structured `memory_extraction` route. The future purpose keys are `article_classification`, `radar_scoring`, `daily_briefing`, and `complex_reasoning`. Future features can call the engine with a purpose and bounded messages. Adding a provider entails an adapter and server configuration.
+A server-controlled map selects one enabled allowlisted model for each purpose. Phase 3 runs `assistant_chat` and the optional structured `memory_extraction` route. Phase 4B adds the optional structured `radar_scoring` route. The future purpose keys are `article_classification`, `daily_briefing`, and `complex_reasoning`. Future features can call the engine with a purpose and bounded messages. Adding a provider entails an adapter and server configuration.
 
 InferHub uses the fixed `https://api.inferhub.dev/v1` endpoint, Bearer authentication, and OpenAI-compatible chat completions. The adapter reads SSE frames, including in-stream errors and usage, and requires the stream terminator. It requests strict HTTP status, skips the upstream capacity queue, and sends the model’s maximum input and output price in dollars per million tokens on every request. Use exact model IDs with an upstream prefix. JARVIS makes no model substitutions. InferHub can route the approved model among its eligible serving publishers. [InferHub docs](https://inferhub.dev/docs)
 
@@ -22,7 +22,7 @@ For InferHub, use `JARVIS_AI_MODE=inferhub`, set `JARVIS_INFERHUB_API_KEY` on th
 | --- | --- |
 | `JARVIS_AI_MODE` | `disabled`, `mock`, or `inferhub`. Default `disabled`. |
 | `JARVIS_INFERHUB_API_KEY` | Server-only key. Blank by default. |
-| `JARVIS_AI_MODELS_JSON` | JSON array of approved model objects. Mock mode has one built-in model for both Phase 3 purposes. |
+| `JARVIS_AI_MODELS_JSON` | JSON array of approved model objects. Mock mode routes one built-in model to chat, memory extraction, and Radar scoring. |
 | `JARVIS_AI_ROUTES_JSON` | Map from purpose to enabled model ID, such as `{"assistant_chat":"upstream/model-id"}`. |
 | `JARVIS_AI_USER_DAILY_MICROS` | Default personal UTC-day limit, 1,000,000 micros. |
 | `JARVIS_AI_USER_MONTHLY_MICROS` | Default personal UTC-month limit, 10,000,000 micros. |
@@ -77,3 +77,5 @@ See the [conversation and context design](CONTEXT_ENGINE.md) and the [memory wor
 ## Browser verification
 
 Chromium exercised authenticated streaming, Markdown and code copying, stopping and retrying a response, approved model settings, and token and budget totals against the local mock. The budget and provider error screenshots use simulated HTTP responses. Layout checks covered 320, 390, and 430 pixel viewports across dark and light themes. [Assistant, model settings, and usage](screenshots/phase-2-assistant-usage.jpg) · [Budget and provider states](screenshots/phase-2-assistant-errors.jpg)
+
+Radar batches use the same usage ledger and have lower admission priority than interactive Assistant. The worker checks opt-in, derives grounded reasons from local matches, and supplies only public snippets and match labels. [Radar Engine](RADAR_ENGINE.md)

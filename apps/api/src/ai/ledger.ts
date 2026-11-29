@@ -105,7 +105,7 @@ export class AiLedger {
         throw new AiFailure('AI_CAPACITY', true);
       }
 
-      if (purpose === 'memory_extraction') {
+      if (purpose === 'memory_extraction' || purpose === 'radar_scoring') {
         const interactive = await trx('jarvis_messages').where({ status: 'generating' }).where('lease_until', '>', now).first('id');
         if (interactive || (this.config.appConcurrency > 1 && Number(all?.count) >= this.config.appConcurrency - 1)) {
           throw new AiFailure('AI_CAPACITY', true);

@@ -8,7 +8,7 @@ import { InferHubProvider, MockProvider } from './providers';
 
 export const AI_PROVIDER_OVERRIDE = Symbol('AI_PROVIDER_OVERRIDE');
 
-type EngineInput = { userId: string; requestId: string; purpose: Purpose; messages: Message[]; structured?: StructuredOutput };
+type EngineInput = { userId: string; requestId: string; purpose: Purpose; messages: Message[]; structured?: StructuredOutput; authorize?: () => Promise<boolean> };
 @Injectable()
 export class BrainService implements OnModuleInit {
   private readonly provider?: AiProvider;
@@ -59,7 +59,7 @@ export class BrainService implements OnModuleInit {
 
   async complete(input: EngineInput, signal: AbortSignal) {
     const run = await this.prepare(input, false, signal);
-    return run.execute();
+    return { ...await run.execute(), model: run.model };
   }
 
   private async prepare(input: EngineInput, streaming: boolean, signal: AbortSignal) {
@@ -94,6 +94,8 @@ export class BrainService implements OnModuleInit {
           text += part;
         };
         try {
+          combined.throwIfAborted();
+          if (input.authorize && !await input.authorize()) throw new AiFailure('AI_CANCELLED', true);
           combined.throwIfAborted();
           dispatched = true;
           if (streaming) {

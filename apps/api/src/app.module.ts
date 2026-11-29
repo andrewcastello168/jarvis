@@ -12,6 +12,9 @@ import { MemoryService } from './assistant/memories';
 import { MemoryWorker } from './assistant/memory-worker';
 import { DiscoveryController } from './discovery/controller';
 import { DiscoveryScheduler } from './discovery/scheduler';
+import { RadarController } from './radar/controller';
+import { RadarRanking } from './radar/ranking';
+import { RadarScheduler } from './radar/scheduler';
 import type { AiProvider } from './ai/contracts';
 
 @Controller('health')
@@ -25,8 +28,8 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController],
-      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler,
+      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController],
+      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler,
         { provide: AI_PROVIDER_OVERRIDE, useValue: provider },
         { provide: DB, useValue: db }, { provide: CONFIG, useValue: config }],
     };

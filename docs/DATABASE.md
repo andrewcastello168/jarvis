@@ -87,16 +87,23 @@ Migration `202611280004_phase_4a_discovery.cjs` adds three shared tables with UU
 
 Short claim and completion transactions surround network collection. The application checks the fencing token and lease before committing. Completed logs use a bounded retention window. Article attribution preserves the first source and records subsequent matches. See [Discovery Engine](DISCOVERY_ENGINE.md).
 
+## Phase 4B private Radar
+
+Migration `202611290005_phase_4b_radar.cjs` uses the existing Knex metadata. The public collection remains shared.
+
+| Table | Keys and fields |
+| --- | --- |
+| `jarvis_feed` | UUID PK, unique user and article FK pair, 0–100 score, grounded reason, direct/related/exploration type, method, policy, optional composite model FK, context and article fingerprints, ranked, seen, expiry, and write times. Indexed for user ranking and expiry. |
+| `jarvis_feedback` | Composite user and article PK/FKs, optional positive or negative vote, bookmark and dismissal times, and write times. Saved items use a partial user/bookmark-time index independent of the recommendation. |
+| `jarvis_watchlists` | UUID PK, user FK, either a normalized topic or a public source FK, priority, enabled status, and write times. Unique separately by owner/topic and owner/source. |
+| `jarvis_radar_state` | User PK/FK, dirty and completed input revisions, article update watermark, fenced lease, next run, refresh cooldown time, daily counter, outcome, and bounded evaluation checkpoints. One row per account avoids per-article rejection rows. |
+
+The migration adds GIN lookups for normalized article text and source attribution. Owner revisions are rotated by relevant profile, interest, project, memory, watchlist, preference, and feedback changes. Privacy changes clear affected recommendations. [Radar Engine](RADAR_ENGINE.md)
+
 ## Planned relationships
 
 ```mermaid
 erDiagram
-  JARVIS_USERS ||--o{ JARVIS_FEED : receives
-  JARVIS_ARTICLES ||--o{ JARVIS_FEED : ranks
-  JARVIS_USERS ||--o{ JARVIS_FEEDBACK : writes
-  JARVIS_ARTICLES ||--o{ JARVIS_FEEDBACK : receives
-  JARVIS_USERS ||--o{ JARVIS_WATCHLISTS : follows
-  JARVIS_SOURCES ||--o{ JARVIS_WATCHLISTS : watched
   JARVIS_USERS ||--o{ JARVIS_INSIGHTS : receives
   JARVIS_USERS ||--o{ JARVIS_BRIEFINGS : receives
   JARVIS_BACKGROUND_JOBS ||--o{ JARVIS_JOB_RUNS : executes
@@ -112,9 +119,6 @@ Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed
 
 | Planned table | Columns and key/index plan | Ownership and retention |
 | --- | --- | --- |
-| `jarvis_feed` | user/article FK, rank score, reason, policy/version, seen time, expiry. Unique user/article, index user/score/freshness. | Private qualifying recommendations and bounded history. |
-| `jarvis_feedback` | user/article FK, vote, bookmark, timestamps. Unique user/article, index user and bookmarks. | Private, user can retract. Decay older relevance signals. |
-| `jarvis_watchlists` | user/source FK, enabled, preference settings. Unique user/source, index source for dependency cleanup. | Private; following a source does not duplicate its polling. |
 | `jarvis_insights` | user FK, kind, body, provenance label, priority, status, expiry. Index user/status/expiry. | Private; expire old insights and honor source deletion. |
 | `jarvis_briefings` | user FK, local date and time zone, version, body, references, delivery state. Unique user/date/version. | Private, configurable expiry. |
 | `jarvis_background_jobs` | nullable user FK, kind, idempotency key, scheduled/run times, state, attempt, lease fencing token, bounded arguments. Unique idempotency key, runnable partial index. | Service-only. Remove arguments after completion and keep short metadata history. |

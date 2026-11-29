@@ -2,13 +2,15 @@ import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ArrowUpRight, CircleAlert, Radio } from '../icons';
-import { useJarvis } from '../state';
+import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
 import { BackButton, Button, Copy, Display, ExternalButton, Label, LoadingView, Notice, PageHeading, Row, Screen, StateView, Tag } from '../ui';
 import { useAiResource } from './ai';
+import { ArticleFeedback } from './radar-feedback';
+import type { Watchlist } from './radar-personal';
 
 type Attribution = { id: string; name: string; website: string | null };
-type Article = {
+export type Article = {
   id: string; title: string; excerpt: string; author: string | null; url: string | null; topics: string[];
   publishedAt: string | null; fetchedAt: string; source?: Attribution; attributions: Attribution[];
 };
@@ -17,7 +19,7 @@ type Source = Attribution & {
   description: string; topics: string[]; language: string | null;
   state: 'available' | 'pending' | 'delayed' | 'disabled'; updatedAt: string | null;
 };
-type Page<T> = { items: T[]; hasMore: boolean };
+export type Page<T> = { items: T[]; hasMore: boolean };
 const sourceState = { available: 'Available', pending: 'Awaiting first update', delayed: 'Update delayed', disabled: 'Paused' } as const;
 const perPage = 24;
 
@@ -28,14 +30,14 @@ function useDate() {
   }).format(new Date(value));
 }
 
-function DataError({ message, retry }: { message: string; retry: () => void }) {
+export function DataError({ message, retry }: { message: string; retry: () => void }) {
   return <View style={styles.stack}>
     <Notice danger text={message} />
     <Button label="Try again" kind="outline" onPress={retry} />
   </View>;
 }
 
-function ArticleRow({ article }: { article: Article }) {
+export function ArticleRow({ article }: { article: Article }) {
   const router = useRouter();
   const date = useDate();
   const byline = [article.source?.name, article.publishedAt ? date(article.publishedAt) : null].filter(Boolean).join(' · ');
@@ -71,7 +73,9 @@ export function LatestArticles({ compact = false }: { compact?: boolean }) {
 }
 
 export function DiscoverySources() {
-  const { client, colors } = useJarvis();
+  const { client, colors, online } = useJarvis();
+  const action = useAction();
+  const subs = useAiResource(useCallback(() => client.request<Watchlist[]>('/radar/watchlists'), [client]));
   const [offset, setOffset] = useState(0);
   const date = useDate();
   const result = useAiResource(useCallback(() => client.request<Page<Source>>(`/discovery/sources?limit=${perPage}&offset=${offset}`), [client, offset]));
@@ -80,7 +84,10 @@ export function DiscoverySources() {
   if (!result.data.items.length && !offset) return <StateView icon={Radio} title="No sources configured."
     description="Sources appear here after an operator validates and registers them." />;
   return <>
-    {result.data.items.map(source => <View key={source.id} style={[styles.source, { borderColor: colors.border }]}>
+    {!!action.error && <Notice danger text={action.error} />}
+    {result.data.items.map(source => {
+      const subscription = subs.data?.find(item => item.sourceId === source.id);
+      return <View key={source.id} style={[styles.source, { borderColor: colors.border }]}>
       <View style={styles.sourceHeading}>
         <Radio color={colors.accent} size={17} strokeWidth={1.65} />
         <Display size={29} style={styles.sourceTitle}>{source.name}</Display>
@@ -91,7 +98,14 @@ export function DiscoverySources() {
         <Tag>{sourceState[source.state]}</Tag>
         <Copy tone="muted" style={{ fontSize: 12 }}>{source.updatedAt ? `Last updated ${date(source.updatedAt, true)}` : 'No successful update yet'}</Copy>
       </View>
-    </View>)}
+      {subs.data && <Button label={subscription ? 'Unfollow source' : 'Follow source'} kind="quiet" disabled={action.busy || !online}
+        onPress={() => action.run(async () => {
+          await client.request(subscription ? `/radar/watchlists/${subscription.id}` : '/radar/watchlists',
+            { method: subscription ? 'DELETE' : 'POST', body: subscription ? undefined : { sourceId: source.id } });
+          subs.retry();
+        })} />}
+    </View>;
+    })}
     {!!offset && <Button kind="quiet" label="Previous sources" onPress={() => setOffset(page => Math.max(0, page - perPage))} />}
     {result.data.hasMore && <Button kind="quiet" label="More sources" onPress={() => setOffset(page => page + perPage)} />}
   </>;
@@ -119,6 +133,7 @@ export function CollectedArticle({ id }: { id: string }) {
           <Copy selectable>{article.content || article.excerpt || 'This feed did not provide an excerpt.'}</Copy>
         </View>
         {article.url && <ExternalButton label={article.source ? `Read at ${article.source.name}` : 'Open publisher article'} url={article.url} />}
+        <ArticleFeedback id={id} />
         {article.attributions.length > 1 && <Copy tone="muted">
           Also listed by {article.attributions.filter(source => source.id !== article.source?.id).map(source => source.name).join(', ')}.
         </Copy>}

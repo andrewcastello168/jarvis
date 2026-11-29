@@ -5,7 +5,7 @@ import { ApiError } from '../http';
 export const kinds = ['fact', 'preference', 'interest', 'goal', 'skill', 'work', 'project', 'decision'] as const;
 export type Kind = typeof kinds[number];
 export type Privacy = {
-  personalization?: boolean; automaticMemory?: boolean; memoryAutoConfirm?: boolean; conversationRetentionDays?: 30 | 90 | 365;
+  personalization?: boolean; radarAiConsent?: boolean; automaticMemory?: boolean; memoryAutoConfirm?: boolean; conversationRetentionDays?: 30 | 90 | 365;
 };
 export type ChatRow = {
   id: string; user_id: string; title: string; channel: 'text' | 'voice'; archived_at: Date | null;

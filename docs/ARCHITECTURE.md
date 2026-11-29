@@ -33,7 +33,7 @@ The protected Expo Router stack separates signed-out screens, onboarding, and th
 
 Account profile, interests, goals, and preferences come from the API. Device-scoped preview data is kept in an account-scoped AsyncStorage key. Anonymous Phase 1A preview data stays separate from account data. Assistant conversation history is stored in the account database and current streams are rendered in app memory. In live mode, the API sends bounded chat context to the configured provider. The welcome, typography, themes, orb, and motion settings still follow the [Design system](DESIGN_SYSTEM.md).
 
-Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Radar personalization, Voice, and plugins continue to use labeled previews. The future integration boundary is the API, with separate credentials and privileges for each service.
+Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Voice and plugins continue to use labeled previews. The future integration boundary is the API, with separate credentials and privileges for each service.
 
 ## Development boundaries
 
@@ -64,3 +64,7 @@ Chromium exercised the exported web app with local PostgreSQL and the mock provi
 ## Phase 4A Public discovery
 
 The Discovery module fetches registered public RSS and Atom feeds with a restricted HTTPS transport and stores shared sources, articles, and health. A local opt-in scheduler and operator CLI use the same lease-based poller. Read routes require an account, while the collector has no account or AI Engine dependency. Radar and Home show latest public articles. Personalized Radar, subscriptions, and automatic registration belong to later phases. [Discovery Engine](DISCOVERY_ENGINE.md)
+
+## Phase 4B Personalized Radar
+
+The ranking worker runs independently of collection. It shortlists recent candidates using local authorized signals and only batches qualifying public snippets through the existing AI Engine after separate consent. Private feed, feedback, and subscription APIs use the authenticated account. Ranking leases, checkpoints, and budget admission apply equally to the local worker and operator command. [Radar Engine](RADAR_ENGINE.md)

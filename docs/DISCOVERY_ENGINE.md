@@ -79,12 +79,12 @@ For a future serverless deployment, keep the in-process scheduler off. Supabase 
 - `GET /discovery/articles?limit=24&offset=0&sourceId=UUID` returns the latest shared articles, newest publication first with collection time as the fallback. The source filter includes secondary attribution.
 - `GET /discovery/articles/UUID` adds permitted content and language. Publisher links and attribution are presented separately from article text.
 
-The Radar Latest view shows a shared, unranked collection. Sources shows real registry status. For You, Watchlist, and Saved await the next phase.
+The Radar Latest view shows a shared, unranked collection. Sources shows real registry status. The Phase 4B Radar layer owns the private For You, Watchlist, and Saved collections.
 
 ## Verification
 
 The automated suite uses deterministic RSS, Atom, and transport fixtures with an isolated local PostgreSQL schema. It checks migrations in both directions, duplicate and conditional polling, lease recovery, and zero AI requests and usage rows. Chromium exercised the exported web app across both themes at 320, 390, and 430 px. The captures use test feeds. Live validation could not establish a connection to the example publishers from the development environment. [Dark browser captures](screenshots/phase-4a-dark.jpg) · [Light browser captures](screenshots/phase-4a-light.jpg)
 
-## Phase 4B boundary
+## Personalized Radar boundary
 
-Phase 4B can use the shared article IDs, topics, timestamp, and sanitized text for low-cost candidate filtering. It can use active interests, goals, projects, and relevant confirmed memories under the existing consent rules. Only qualifying candidates should reach bounded, batched AI relevance scoring. A new personalized layer will persist qualifying results in `jarvis_feed` and add user feedback and topic subscriptions. Ingestion remains independent of that layer. Automatic Source Discovery belongs to Phase 4C.
+Phase 4B uses shared article IDs, topics, timestamps, and sanitized text for indexed candidate selection. It maintains its own private tables and does not change polling behavior. Automatic Source Discovery belongs to Phase 4C. [Radar Engine](RADAR_ENGINE.md)
