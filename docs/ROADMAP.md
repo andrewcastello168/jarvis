@@ -13,6 +13,6 @@
 | 5 | Local-time daily briefings, grounded insights, high-relevance Radar alerts, notification inbox, and opt-in Expo push with separate receipts. |
 | 6A | Trusted plugin engine, mock Lapse, scoped policy, Assistant tool cards and confirmation. |
 | 6B | Postponed while Lapse is undergoing independent development. |
-| 7 | Turn-based voice conversations, consented recognition, streamed Assistant text, and interruptible platform speech playback. |
+| 7 | Foreground device recognition, normal Assistant text inference, and automatic, interruptible platform speech playback. |
 
 Production database roles, multi-instance throttling, environment configuration, and native device verification remain deployment work. Later phases have their own implementation scope.

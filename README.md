@@ -123,4 +123,4 @@ Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS
 
 ## Voice Mode
 
-Install FFmpeg with the `fd` protocol on the local API host and apply the latest local migrations. Set `JARVIS_STT_MODE=mock` to try the labeled voice flow without external speech requests. Open Voice Mode from Assistant or Home. Review the transcription before sending it to Assistant and use Play to hear a completed reply. External recognition is disabled by default. Live Lapse Phase 6B is postponed. [Voice Engine configuration and verification](docs/VOICE_ENGINE.md)
+Open Voice Mode from Assistant or Home. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. Live Lapse Phase 6B is postponed. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)

@@ -1,5 +1,6 @@
 import * as Speech from 'expo-speech';
 import { Platform } from 'react-native';
+import type { SpeechLocale } from './recognition-contract';
 
 export interface TextToSpeechProvider {
   available(): boolean;
@@ -37,7 +38,7 @@ export const platformSpeech: TextToSpeechProvider = {
   },
 };
 
-export function speechLanguage(language: string | undefined, profile: string | undefined) {
+export function speechLanguage(language: string | undefined, profile: string | undefined): SpeechLocale {
   return language === 'id' || (language !== 'en' && profile === 'Bahasa Indonesia') ? 'id-ID' : 'en-US';
 }
 

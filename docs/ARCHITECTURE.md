@@ -83,4 +83,4 @@ The trusted registry and owner-scoped engine authorize one bounded tool per expl
 
 ## Phase 7 Voice Assistant
 
-A foreground recorder submits a bounded turn to the authenticated recognition API. Speech configuration, consent and usage accounting are independent of the text provider. Reviewed transcripts enter the existing Assistant stream and are saved under the voice conversation channel. Completed replies can play through the platform speech engine. [Voice Engine](VOICE_ENGINE.md)
+Voice Mode uses device recognition and submits only the final text to the existing Assistant stream. It reuses the voice conversation channel, context policies, and text inference ledger. The platform speech engine can automatically read a completed reply. [Voice Mode](VOICE_ENGINE.md)

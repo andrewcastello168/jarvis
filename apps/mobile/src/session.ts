@@ -194,26 +194,6 @@ export class SessionClient {
     return this.request<T>(path, options);
   }
 
-  transcribe(requestId: string, recording: Blob | ArrayBuffer, contentType: string, signal: AbortSignal) {
-    return this.withAccess(async accessToken => {
-      signal.throwIfAborted();
-      const perform = web ? fetch : nativeFetch;
-      try {
-        const response = await perform(`${apiBase()}/voice/transcriptions/${requestId}`, {
-          method: 'POST', signal, body: recording,
-          headers: { 'Content-Type': contentType, Authorization: `Bearer ${accessToken}` },
-        });
-        const data = await response.json();
-        if (!response.ok) throw new ApiFailure(response.status, data.error?.code ?? 'VOICE_FAILED',
-          data.error?.message ?? 'Speech recognition could not complete.');
-        return data as { transcription: string; language: 'en' | 'id' | null; simulated: boolean };
-      } catch (error) {
-        if (signal.aborted || error instanceof ApiFailure) throw error;
-        throw new ApiFailure(0, 'VOICE_NETWORK', 'The transcription connection was interrupted. Record a new turn to try again.');
-      }
-    });
-  }
-
   async streamChat(input: ChatRequest, signal: AbortSignal, onProgress: (event: ChatProgress) => void) {
     const controller = new AbortController();
     const cancel = () => controller.abort();

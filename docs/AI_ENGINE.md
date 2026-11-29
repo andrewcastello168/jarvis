@@ -94,4 +94,4 @@ The optional `plugin_routing` route uses an approved structured-output model and
 
 ## Phase 7 voice turns
 
-Reviewed transcripts enter the same authenticated Assistant stream, context privacy rules, reservation and usage ledger as typed messages. Speech recognition has independent opt-in configuration and a separate duration and cost ledger. Platform playback sends no TTS requests from the JARVIS API. Private mock tool turns are excluded from playback and ordinary model context. [Voice Engine](VOICE_ENGINE.md)
+The device converts speech into text. The final message uses the same authenticated Assistant stream, context privacy rules, reservations and usage ledger as typed messages. Device speech playback adds no Assistant request. Private mock tool turns are excluded from playback and ordinary model context. [Voice Mode](VOICE_ENGINE.md)
