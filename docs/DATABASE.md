@@ -182,6 +182,10 @@ erDiagram
 
 Rollback removes the plugin tables and local-only marker. It first applies the existing context-suppression flag to plugin prompts so older code still excludes them. Retired ledger purposes map to the existing classification purpose to preserve accounting. [Plugin Engine](PLUGIN_ENGINE.md)
 
+## Phase 7 speech usage
+
+Migration `202611290009_phase_7_voice.cjs` adds `jarvis_speech_usage` for recognition admission and idempotency. Its composite key is `(user_id, request_id)` and the owner FK cascades on account deletion. Fields include provider, model, simulation flag, verified duration, reserved and estimated USD micros, outcome, start, deadline, and completion. The API stores no recording or returned transcription in this table. The existing preferences JSON stores voice settings, and voice messages reuse the existing conversation channel, retention, and privacy policies. Rollback removes only speech usage metadata. [Voice Engine](VOICE_ENGINE.md)
+
 ## Planned relationships
 
 ```mermaid

@@ -120,3 +120,7 @@ Apply local migrations and enable the daily briefing in notification settings. R
 ## Phase 6A plugins
 
 Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in Plugins. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Live linking requires the future delegated Lapse API. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)
+
+## Voice Mode
+
+Install FFmpeg with the `fd` protocol on the local API host and apply the latest local migrations. Set `JARVIS_STT_MODE=mock` to try the labeled voice flow without external speech requests. Open Voice Mode from Assistant or Home. Review the transcription before sending it to Assistant and use Play to hear a completed reply. External recognition is disabled by default. Live Lapse Phase 6B is postponed. [Voice Engine configuration and verification](docs/VOICE_ENGINE.md)

@@ -50,7 +50,7 @@ export function Assistant() {
         <IconButton icon={Plus} label="Start new conversation" disabled={!chat.id || chat.busy}
           onPress={() => { router.replace('/assistant'); setPrompt(''); }} />
         <IconButton icon={HistoryIcon} label="Conversation history" onPress={() => router.push('/history')} />
-        <IconButton icon={AudioLines} label="Open Voice Mode" onPress={() => router.push('/voice')} />
+        <IconButton icon={AudioLines} label="Open Voice Mode" onPress={() => router.push(chat.chat?.channel === 'voice' ? { pathname: '/voice', params: { conversationId: chat.chat.id } } : '/voice')} />
       </View>} />
     <View style={styles.context}>
       <Tag>{metadata.data?.mode === 'mock' ? 'Local simulation' : 'Saved chat'}</Tag>

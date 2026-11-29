@@ -19,6 +19,7 @@
         }
       ],
       "expo-secure-store",
+      ["expo-audio", { "microphonePermission": "Allow JARVIS to record when you start a voice turn.", "enableBackgroundRecording": false }],
       ["expo-notifications", { "defaultChannel": "jarvis-updates", "color": "#718D42" }]
     ],
     "web": {

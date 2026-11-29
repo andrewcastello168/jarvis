@@ -32,6 +32,7 @@ export { default as MessageCircle } from 'lucide-react-native/icons/message-circ
 export { default as Mic } from 'lucide-react-native/icons/mic';
 export { default as Orbit } from 'lucide-react-native/icons/orbit';
 export { default as Palette } from 'lucide-react-native/icons/palette';
+export { default as Play } from 'lucide-react-native/icons/play';
 export { default as Plus } from 'lucide-react-native/icons/plus';
 export { default as Puzzle } from 'lucide-react-native/icons/puzzle';
 export { default as Radar } from 'lucide-react-native/icons/radar';

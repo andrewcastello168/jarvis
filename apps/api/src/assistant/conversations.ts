@@ -20,7 +20,7 @@ function publicTurn(reply: MessageRow, prompt: MessageRow) {
   return {
     id: reply.request_id!, promptId: prompt.id, prompt: prompt.body!, response: reply.body ?? '', date: prompt.created_at, status: reply.status,
     error: error ? { code: error.code, message: error.message, retryable: error.retryable } : undefined,
-    model: reply.model_id, channel: reply.channel,
+    model: reply.model_id, channel: reply.channel, localOnly: reply.local_only,
   };
 }
 
@@ -28,11 +28,12 @@ function publicTurn(reply: MessageRow, prompt: MessageRow) {
 export class ConversationService {
   constructor(@Inject(DB) private readonly db: Knex, private readonly brain: BrainService, private readonly context: ContextService, private readonly plugins: PluginService) {}
 
-  async list(userId: string, filter: { q?: string; archived?: boolean; offset?: number }) {
+  async list(userId: string, filter: { q?: string; archived?: boolean; offset?: number; channel?: ChatRow['channel'] }) {
     const since = cutoff(await privacyFor(this.db, userId));
     const query = this.db<ChatRow>('jarvis_conversations').where({ user_id: userId }).where('last_activity_at', '>=', since);
     if (filter.archived) query.whereNotNull('archived_at');
     else query.whereNull('archived_at');
+    if (filter.channel) query.where('channel', filter.channel);
     if (filter.q) query.whereILike('title', like(filter.q));
     const [rows, count] = await Promise.all([
       query.orderBy('last_activity_at', 'desc').orderBy('id').offset(filter.offset ?? 0).limit(pageSize + 1),
@@ -41,12 +42,12 @@ export class ConversationService {
     return { items: rows.slice(0, pageSize).map(publicChat), hasMore: rows.length > pageSize, expired: Number(count?.count ?? 0) };
   }
 
-  async create(userId: string, title?: string) {
+  async create(userId: string, title?: string, channel: ChatRow['channel'] = 'text') {
     return this.db.transaction(async tx => {
       await lockOwner(tx, userId);
       const count = await tx('jarvis_conversations').where({ user_id: userId }).count('* as count').first();
       if (Number(count?.count) >= 500) throw conflict('Delete an old conversation before creating another.');
-      const [row] = await tx<ChatRow>('jarvis_conversations').insert({ user_id: userId, ...(title ? { title } : {}) }).returning('*');
+      const [row] = await tx<ChatRow>('jarvis_conversations').insert({ user_id: userId, channel, ...(title ? { title } : {}) }).returning('*');
       return publicChat(row);
     });
   }

@@ -10,8 +10,9 @@ import { MemoryService } from './memories';
 import { conflict, id, kinds, like, lockOwner, pageSize, search, title, unavailable, type ProjectRow } from './types';
 
 const offset = z.coerce.number().int().min(0).max(5000).optional();
-const chatsQuery = z.strictObject({ q: search.optional(), archived: z.enum(['true', 'false']).optional(), offset });
+const chatsQuery = z.strictObject({ q: search.optional(), archived: z.enum(['true', 'false']).optional(), channel: z.enum(['text', 'voice']).optional(), offset });
 const createChat = z.strictObject({ title: title.optional() });
+const newChat = createChat.extend({ channel: z.enum(['text', 'voice']).optional() });
 const chatPatch = createChat.extend({ archived: z.boolean().optional() });
 const chatView = z.strictObject({ before: z.coerce.number().int().min(1).max(2000).optional() });
 const memoryQuery = z.strictObject({ q: search.optional(), kind: z.enum(kinds).optional(), status: z.enum(['active', 'candidate', 'archived']).optional(), offset });
@@ -45,7 +46,8 @@ export class AssistantController {
 
   @Post('conversations')
   newConversation(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown) {
-    return this.chats.create(identity.userId, validate(createChat, body).title);
+    const input = validate(newChat, body);
+    return this.chats.create(identity.userId, input.title, input.channel);
   }
 
   @Get('conversations/:id')

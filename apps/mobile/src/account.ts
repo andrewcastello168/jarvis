@@ -14,7 +14,8 @@ export type AccountPreferences = {
     personalInsights: boolean; push: boolean; maxDailyAlerts: number; briefingAiConsent: boolean; lockScreenPreview: boolean; skipQuietBriefing: boolean;
   };
   discovery: { explore: boolean }; privacy: { personalization: boolean; radarAiConsent: boolean; sourceDiscoveryConsent: boolean; pluginRoutingAi: boolean; automaticMemory: boolean; memoryAutoConfirm: boolean; conversationRetentionDays: 30 | 90 | 365 };
-  voice: { transcript: boolean; haptics: boolean };
+  voice: { transcript: boolean; haptics: boolean; enabled: boolean; language: 'account' | 'auto' | 'en' | 'id';
+    voiceId: string | null; rate: number; externalConsent: boolean };
 };
 export type Account = { user: User; profile: Profile; interests: Interest[]; goals: Goal[]; preferences: AccountPreferences };
 export type OnboardingInput = Pick<Profile, 'displayName' | 'language' | 'timezone'> & { interests: string[]; goals: string[] };

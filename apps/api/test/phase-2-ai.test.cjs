@@ -57,7 +57,7 @@ before(async () => {
   db = knex({ ...local, searchPath: [schema], migrations: { ...local.migrations, schemaName: schema } });
   const [, files] = await db.migrate.latest();
   migrated = true;
-  assert.deepEqual(files, ['202611280001_phase_1b_accounts.cjs', '202611280002_phase_2_ai_engine.cjs', '202611280003_phase_3_assistant.cjs', '202611280004_phase_4a_discovery.cjs', '202611290005_phase_4b_radar.cjs', '202611290006_phase_4c_topics.cjs', '202611290007_phase_5_proactive.cjs', '202611290008_phase_6a_plugins.cjs']);
+  assert.deepEqual(files, ['202611280001_phase_1b_accounts.cjs', '202611280002_phase_2_ai_engine.cjs', '202611280003_phase_3_assistant.cjs', '202611280004_phase_4a_discovery.cjs', '202611290005_phase_4b_radar.cjs', '202611290006_phase_4c_topics.cjs', '202611290007_phase_5_proactive.cjs', '202611290008_phase_6a_plugins.cjs', '202611290009_phase_7_voice.cjs']);
   app = await createApp(db, config, true, probe);
   await app.listen(0, '127.0.0.1');
   origin = await app.getUrl();
@@ -113,7 +113,7 @@ async function events(response) {
 
 test('Phase 2 AI tables survive the Phase 3 migration unchanged', async () => {
   const laterTables = new Set(['jarvis_conversations', 'jarvis_messages', 'jarvis_memories', 'jarvis_memory_provenance', 'jarvis_projects',
-    'jarvis_articles', 'jarvis_polling_logs', 'jarvis_sources', 'jarvis_feed', 'jarvis_feedback', 'jarvis_watchlists', 'jarvis_radar_state', 'jarvis_topic_aliases', 'jarvis_topics', 'jarvis_topic_sources', 'jarvis_topic_jobs', 'jarvis_web_search_usage', 'jarvis_briefings', 'jarvis_devices', 'jarvis_notifications', 'jarvis_notification_history', 'jarvis_proactive_state', 'jarvis_plugins', 'jarvis_plugin_connections', 'jarvis_plugin_permissions', 'jarvis_plugin_executions', 'jarvis_plugin_audit', 'jarvis_plugin_mock_items']);
+    'jarvis_articles', 'jarvis_polling_logs', 'jarvis_sources', 'jarvis_feed', 'jarvis_feedback', 'jarvis_watchlists', 'jarvis_radar_state', 'jarvis_topic_aliases', 'jarvis_topics', 'jarvis_topic_sources', 'jarvis_topic_jobs', 'jarvis_web_search_usage', 'jarvis_briefings', 'jarvis_devices', 'jarvis_notifications', 'jarvis_notification_history', 'jarvis_proactive_state', 'jarvis_plugins', 'jarvis_plugin_connections', 'jarvis_plugin_permissions', 'jarvis_plugin_executions', 'jarvis_plugin_audit', 'jarvis_plugin_mock_items', 'jarvis_speech_usage']);
   assert.deepEqual((await tables()).filter(name => !laterTables.has(name)), [
     'jarvis_budgets', 'jarvis_goals', 'jarvis_interests', 'jarvis_knex_migrations', 'jarvis_knex_migrations_lock',
     'jarvis_models', 'jarvis_preferences', 'jarvis_profiles', 'jarvis_providers', 'jarvis_sessions', 'jarvis_token_usage', 'jarvis_users',

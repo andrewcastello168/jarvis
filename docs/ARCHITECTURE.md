@@ -23,7 +23,7 @@ Zod validates requests and environment variables. Error responses use `{ error: 
 | `PATCH /interests/:id`, `DELETE /interests/:id` | Update topic, priority, or active status, or remove an owned interest. |
 | `GET /goals`, `POST /goals` | List goals or create one with title, optional description, priority, status, and targetDate. |
 | `PATCH /goals/:id`, `DELETE /goals/:id` | Update goal fields or remove an owned goal. |
-| `GET /preferences`, `PATCH /preferences` | Read or merge theme, notifications.briefing and reminders, discovery.explore, privacy.personalization, and voice.transcript and haptics. |
+| `GET /preferences`, `PATCH /preferences` | Read or merge theme, notifications.briefing and reminders, discovery.explore, privacy.personalization, and validated voice settings. |
 
 Personal routes require a bearer token. Ownership is derived from the verified session. A different user’s resource ID returns 404. Browser auth requests must come from a configured exact Origin. Browser refresh is bound to an HttpOnly, SameSite=Strict cookie scoped to `/auth`, with Secure on HTTPS. Only loopback HTTP is supported for browser development. Auth responses sent to browsers return the access token and user ID. Native auth sends the refresh token through a JSON field.
 
@@ -33,7 +33,7 @@ The protected Expo Router stack separates signed-out screens, onboarding, and th
 
 Account profile, interests, goals, and preferences come from the API. Device-scoped preview data is kept in an account-scoped AsyncStorage key. Anonymous Phase 1A preview data stays separate from account data. Assistant conversation history is stored in the account database and current streams are rendered in app memory. In live mode, the API sends bounded chat context to the configured provider. The welcome, typography, themes, orb, and motion settings still follow the [Design system](DESIGN_SYSTEM.md).
 
-Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Voice remains a labeled preview. Phase 6A adds backend-driven plugin state with a labeled Lapse mock. The future integration boundary is the API, with separate credentials and privileges for each service.
+Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Phase 6A adds backend-driven plugin state with a labeled Lapse mock. Phase 7 connects foreground voice turns to the same Assistant and conversation history. The future integration boundary is the API, with separate credentials and privileges for each service.
 
 ## Development boundaries
 
@@ -79,4 +79,8 @@ Separate worker passes generate briefings, evaluate alerts, submit push attempts
 
 ## Phase 6A plugins
 
-The trusted registry and owner-scoped engine authorize one bounded tool per explicit Assistant turn. Local tool turns have separate provenance, are excluded from AI chat context and memory extraction, and use encrypted execution data. Mock writes require a separate, idempotent confirmation. Briefings can include a small authorized projection on a separate opt-in. The proposed versioned Lapse API needs delegated authorization before any live calls. [Plugin Engine](PLUGIN_ENGINE.md) · [Lapse integration](LAPSE_INTEGRATION.md)
+The trusted registry and owner-scoped engine authorize one bounded tool per explicit Assistant turn. Local tool turns have separate provenance, are excluded from AI chat context and memory extraction, and use encrypted execution data. Mock writes require a separate, idempotent confirmation. Briefings can include a small authorized projection on a separate opt-in. Phase 6B live Lapse is postponed. [Plugin Engine](PLUGIN_ENGINE.md) · [Lapse integration](LAPSE_INTEGRATION.md)
+
+## Phase 7 Voice Assistant
+
+A foreground recorder submits a bounded turn to the authenticated recognition API. Speech configuration, consent and usage accounting are independent of the text provider. Reviewed transcripts enter the existing Assistant stream and are saved under the voice conversation channel. Completed replies can play through the platform speech engine. [Voice Engine](VOICE_ENGINE.md)
