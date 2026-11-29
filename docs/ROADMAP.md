@@ -8,7 +8,7 @@
 | 2 | Provider-independent AI Engine, InferHub, streaming Assistant, and AI usage and budgets. |
 | 3 | Persistent conversations, consented memory with provenance and review, personal projects, bounded context retrieval, and user-managed transcript retention. |
 | 4A | Shared RSS and Atom ingestion, polling, source health, and unranked Latest articles. |
-| 4B | Personalized Radar, bounded relevance scoring, feedback, and subscriptions. |
+| 4B | Personalized Radar, consented batched relevance scoring, deterministic fallback, free-text watchlists, feedback, and Saved. |
 | 4C | Automatic Source Discovery and validation. |
 | 5 | Proactive briefing delivery and notifications. |
 | 6 | External integrations and consented permissions. |

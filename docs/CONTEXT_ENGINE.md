@@ -1,6 +1,6 @@
 # Context Engine
 
-`ContextService` is reusable by authorized backend callers. Phase 3 connects it to Assistant. Radar, Briefings, Voice, and Plugins will obtain their own consent and purpose-specific budgets in later phases.
+`ContextService` is reusable by authorized backend callers. Phase 3 connects it to Assistant. Phase 4B adds a limited local projection for Radar. Briefings, Voice, and Plugins remain future consumers.
 
 For each request the conversation service verifies the signed-in account owns the conversation and stores the new user turn. The engine loads only completed, server-authored history from that conversation. It searches confirmed active memories, selected profile fields, active interests, active goals, and active projects within the same account. Email, session information, saved passwords, and other users' records are excluded from retrieval.
 
@@ -11,3 +11,5 @@ PostgreSQL full-text search uses the `simple` dictionary, significant NFKC-norma
 Personal reference excerpts appear as JSON in an untrusted user-role message. System instructions stay separate. The composer never provides privileged roles, past messages, or memory text. Model output is treated as untrusted and cannot execute actions. The stream may report which source categories were attached, without returning hidden profile content. With personalization off, the engine sends only the current message and generic system instructions. Live providers process whatever is sent.
 
 Future semantic retrieval can implement the same owner-scoped ranking contract. If adopted, any embeddings must use separately approved processing, be deletable alongside the source, and follow consent and retention rules. Phase 3 uses neither embeddings nor an external index.
+
+Radar locally projects active interest topics, active goal and project titles, and relevant confirmed memories restricted to its nonsensitive preference and skill vocabulary. The ranker compares them to public articles and sends grounded match categories only, with separate Radar consent. [Radar Engine](RADAR_ENGINE.md)

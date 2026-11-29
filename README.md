@@ -104,3 +104,7 @@ Assistant saves chats to your account. Open its history to search, rename, archi
 ## Phase 4A public discovery
 
 Run `pnpm --filter @jarvis/api db:migrate` and register an operator-reviewed source file with `pnpm --filter @jarvis/api discovery register "$(pwd)/docs/discovery-sources.example.json"`. Run `pnpm --filter @jarvis/api discovery poll` for a bounded cycle, or set `JARVIS_DISCOVERY_SCHEDULER=true` in the root `.env` for local scheduled collection. Radar shows Latest and Sources to signed-in readers. [Discovery setup and commands](docs/DISCOVERY_ENGINE.md)
+
+## Phase 4B personalized Radar
+
+Run `pnpm --filter @jarvis/api db:migrate`, collect articles, and follow topics or add interests. Use **Refresh recommendations** to queue a run. Run one due account with `pnpm --filter @jarvis/api radar rank`, or enable `JARVIS_RADAR_SCHEDULER=true` locally. Set `JARVIS_AI_MODE=mock` and opt in under Privacy to test structured scoring without external requests. [Radar setup and API](docs/RADAR_ENGINE.md)

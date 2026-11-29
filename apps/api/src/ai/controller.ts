@@ -7,6 +7,7 @@ import { ApiError, type AuthenticatedRequest, validate } from '../http';
 import { AiFailure } from './contracts';
 import { ConversationService } from '../assistant/conversations';
 import { MemoryWorker } from '../assistant/memory-worker';
+import { RadarRanking } from '../radar/ranking';
 import { BrainService } from './service';
 
 const identifiers = { requestId: z.uuid(), conversationId: z.uuid() };
@@ -22,7 +23,7 @@ function normalized(error: unknown) {
 @Controller('ai')
 @UseGuards(AccessGuard)
 export class BrainController {
-  constructor(private readonly brain: BrainService, private readonly conversations: ConversationService, private readonly memory: MemoryWorker) {}
+  constructor(private readonly brain: BrainService, private readonly conversations: ConversationService, private readonly memory: MemoryWorker, private readonly radar: RadarRanking) {}
 
   @Get('config')
   config() { return this.brain.metadata(); }
@@ -42,7 +43,7 @@ export class BrainController {
     try {
       const userId = request.identity.userId;
       attempt = await this.conversations.start(userId, input);
-      await this.memory.yieldToChat(userId);
+      await Promise.all([this.memory.yieldToChat(userId), this.radar.yieldToChat(userId)]);
       const { run, sources } = await this.conversations.prepare(userId, attempt, controller.signal);
       if (!controller.signal.aborted) {
         response.status(200);

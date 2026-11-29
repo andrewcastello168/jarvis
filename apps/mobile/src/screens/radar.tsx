@@ -1,13 +1,14 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Bookmark, ListFilter, Radio, Sparkles, ThumbsDown, ThumbsUp } from '../icons';
+import { Bookmark, Radio, Sparkles, ThumbsDown, ThumbsUp } from '../icons';
 import { useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { discoveries, type Discovery, sources } from '../data';
 import { toggleItem, useJarvis } from '../state';
 import { CollectedArticle, DiscoverySources, LatestArticles } from './discovery';
-import { BackButton, Button, Copy, Display, ExternalButton, IconButton, Label, PageHeading, Screen, Segments, StateView, useTactile } from '../ui';
+import { ForYou, RadarWatchlist, SavedArticles } from './radar-personal';
+import { BackButton, Button, Copy, Display, ExternalButton, IconButton, Label, PageHeading, Screen, Segments, useTactile } from '../ui';
 
-const views = ['Latest', 'Sources', 'For You', 'Watchlist', 'Saved'] as const;
+const views = ['For You', 'Watchlist', 'Saved', 'Latest', 'Sources'] as const;
 
 export function DiscoveryRow({ item, compact = false }: { item: Discovery; compact?: boolean }) {
   const router = useRouter();
@@ -41,7 +42,7 @@ function StoryCover({ image, article = false }: { image: number; article?: boole
 }
 
 export function RadarScreen() {
-  const [current, setCurrent] = useState<(typeof views)[number]>('Latest');
+  const [current, setCurrent] = useState<(typeof views)[number]>('For You');
   return <Screen>
     <PageHeading title="Radar" description="Browse recent articles from public sources." />
     <Segments compact values={views} current={current} onChange={setCurrent} />
@@ -51,12 +52,9 @@ export function RadarScreen() {
       <LatestArticles />
     </>}
     {current === 'Sources' && <DiscoverySources />}
-    {current === 'For You' && <StateView icon={Sparkles} title="Personal recommendations are coming."
-      description="Browse the latest public articles in the meantime." action="See latest articles" onPress={() => setCurrent('Latest')} />}
-    {current === 'Watchlist' && <StateView icon={ListFilter} title="Watchlist is coming."
-      description="Browse the public source directory while topic subscriptions are in development." action="Browse sources" onPress={() => setCurrent('Sources')} />}
-    {current === 'Saved' && <StateView icon={Bookmark} title="Saved articles are coming."
-      description="Saving collected stories will be available in a later phase." action="See latest articles" onPress={() => setCurrent('Latest')} />}
+    {current === 'For You' && <ForYou latest={() => setCurrent('Latest')} watchlist={() => setCurrent('Watchlist')} />}
+    {current === 'Watchlist' && <RadarWatchlist sources={() => setCurrent('Sources')} />}
+    {current === 'Saved' && <SavedArticles latest={() => setCurrent('Latest')} />}
   </Screen>;
 }
 

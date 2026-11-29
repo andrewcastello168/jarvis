@@ -45,3 +45,10 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Store plain-text article metadata in shared PostgreSQL tables with deduplication, attribution, and bounded polling logs. Ingestion makes zero AI calls.
 - Show an authenticated, shared Latest collection and source status in Radar. For You, Watchlist, and Saved remain pending.
 - Verify locally with deterministic fixtures, including polling recovery, URL and XML security, and the mobile reading flow.
+
+## Phase 4B
+
+- Personalize the public collection using bounded local candidates, optional consented AI batches, and labeled heuristic fallback.
+- Keep subscriptions, feedback, and Saved private, and let users follow free-text topics with or without public sources.
+- Enforce ranking leases, daily caps, idempotency and budget rules. Keep public ingestion independent.
+- Preserve Latest and Sources while enabling For You, Watchlist and Saved. Automatic discovery remains Phase 4C.

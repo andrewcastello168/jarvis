@@ -90,13 +90,16 @@ export function Preference() {
       {page.id === 'discovery' && <>
         <Option label="Explore related topics" selected={preferences?.discovery.explore ?? true}
           onPress={() => action.run(() => savePreferences({ discovery: { explore: !preferences?.discovery.explore } }))} />
-        <Notice text="This choice is saved for live discovery. Radar currently shows sample stories." />
+        <Notice text="Allow a small number of recommendations that match part of a topic you follow." />
       </>}
       {page.id === 'privacy' && <>
         <Row title="Profile and preferences" subtitle="Saved to your JARVIS account." icon={LockKeyhole} />
         <Option label="Allow personalization" selected={preferences?.privacy.personalization ?? true}
           onPress={() => action.run(() => savePreferences({ privacy: { personalization: !preferences?.privacy.personalization } }))} />
-        <Copy tone="muted">With personalization off, Assistant sends only your current message and automatic extraction pauses.</Copy>
+        <Copy tone="muted">Turning off personalization also hides your personalized Radar feed.</Copy>
+        <Option label="Allow AI ranking for Radar" selected={preferences?.privacy.radarAiConsent ?? false}
+          onPress={() => action.run(() => savePreferences({ privacy: { radarAiConsent: !preferences?.privacy.radarAiConsent } }))} />
+        <Copy tone="muted">The provider can receive public article snippets and match labels. Your notes and conversations stay out of Radar scoring.</Copy>
         <Option label="Suggest memories from chat" selected={preferences?.privacy.automaticMemory ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { automaticMemory: !preferences?.privacy.automaticMemory } }))} />
         <Copy tone="muted">Enable this to let the AI provider review eligible statements. Turning it off keeps your existing memories.</Copy>

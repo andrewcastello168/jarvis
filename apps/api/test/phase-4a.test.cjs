@@ -46,7 +46,8 @@ before(async () => {
   await admin.raw('create schema ??', [schema]);
   created = true;
   db = knex({ ...local, searchPath: [schema], migrations: { ...local.migrations, schemaName: schema } });
-  assert.ok((await db.migrate.latest())[1].includes(migration));
+  for (const name of ['202611280001_phase_1b_accounts.cjs', '202611280002_phase_2_ai_engine.cjs',
+    '202611280003_phase_3_assistant.cjs', migration]) assert.ok((await db.migrate.up({ name }))[1].includes(name));
   app = await createApp(db, config, true, new Probe());
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl();

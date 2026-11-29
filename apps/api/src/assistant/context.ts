@@ -2,7 +2,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
 import type { Message } from '../ai/contracts';
-import { suppressedEvidence } from './extraction-policy';
+import type { Signal } from '../radar/types';
+import { eligibleMemory, suppressedEvidence } from './extraction-policy';
 import { cutoff, privacyFor, type MessageRow } from './types';
 
 export const chatInstructions: Message = {
@@ -64,6 +65,29 @@ export class ContextService {
       selected.push(item);
     }
     return selected;
+  }
+
+  // Radar uses only a narrow local projection. The provider receives match labels against public snippets.
+  async forRadar(userId: string): Promise<Signal[]> {
+    if ((await privacyFor(this.db, userId)).personalization === false) return [];
+    const [interests, goals, projects, memories] = await Promise.all([
+      this.db('jarvis_interests').where({ user_id: userId, active: true }).orderBy('priority', 'desc').orderBy('id').limit(20).select('topic', 'priority'),
+      this.db('jarvis_goals').where({ user_id: userId, status: 'active' }).orderBy('priority', 'desc').orderBy('id').limit(8).select('title', 'priority'),
+      this.db('jarvis_projects').where({ user_id: userId, status: 'active' }).orderBy('updated_at', 'desc').orderBy('id').limit(8).select('title'),
+      this.db('jarvis_memories').where({ user_id: userId, status: 'active' }).whereNotNull('confirmed_at')
+        .where(builder => builder.whereNull('expires_at').orWhere('expires_at', '>', new Date()))
+        .whereIn('kind', ['preference', 'skill']).orderBy('confirmed_at', 'desc').orderBy('id').limit(20).select('body'),
+    ]);
+    return [
+      ...interests.map(item => ({ kind: 'interest' as const, text: item.topic as string, priority: Number(item.priority) })),
+      ...goals.map(item => ({ kind: 'goal' as const, text: item.title as string, priority: Number(item.priority) })),
+      ...projects.map(item => ({ kind: 'project' as const, text: item.title as string, priority: 3 })),
+      ...memories.flatMap(item => {
+        const match = eligibleMemory(item.body ?? '');
+        return match && !match.archiveRequested && match.stance !== 'dislike'
+          ? [{ kind: 'memory' as const, text: match.key, priority: 2 }] : [];
+      }),
+    ];
   }
 
   async forChat(userId: string, conversationId: string, current: MessageRow, modelLimit: number) {
