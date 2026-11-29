@@ -87,6 +87,9 @@ export class PluginRouting {
       const zone = (await this.db('jarvis_profiles').where({ user_id: user }).first('timezone'))?.timezone ?? 'UTC';
       const call = parseTool(prompt.body!, localTime(new Date(), zone).day);
       if (!call) return { text: 'Ask for upcoming expirations, a date range, or create a mock item with a name, date and category.' };
+      if (reply.channel === 'voice' && !['lapse.items.list', 'lapse.items.get', 'lapse.items.upcoming', 'lapse.items.summary'].includes(call.tool)) {
+        return { text: 'Voice Mode can read mock Lapse items. Use Plugins to review a simulated change.' };
+      }
       const planned = await this.select(user, reply.request_id!, call, signal);
       const activity = await this.engine.run(user, reply.request_id!, planned, {
         origin: 'assistant', conversationId: reply.conversation_id, replyId: reply.id,

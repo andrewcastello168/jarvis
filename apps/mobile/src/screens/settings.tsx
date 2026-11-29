@@ -1,4 +1,5 @@
 import { AiModels } from './ai';
+import { VoiceSettings } from './voice-settings';
 import { NotificationSettings } from './notification-settings';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AudioLines, Bell, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Radar, Sparkles, UserRound, type LucideIcon } from '../icons';
@@ -14,12 +15,12 @@ const settings = [
   { id: 'appearance', title: 'Appearance', description: 'Light, dark, or system', icon: Palette },
   { id: 'language', title: 'Language', description: 'Your preferred language', icon: Earth },
   { id: 'models', title: 'AI providers and models', description: 'Provider preferences', icon: Sparkles },
-  { id: 'voice', title: 'Voice preferences', description: 'Transcript and feedback', icon: AudioLines },
+  { id: 'voice', title: 'Voice preferences', description: 'Language, voices, and microphone privacy', icon: AudioLines },
   { id: 'notifications', title: 'Notifications', description: 'Briefings, alerts, and device delivery', icon: Bell },
   { id: 'discovery', title: 'Discovery', description: 'Exploration preferences', icon: Radar },
   { id: 'privacy', title: 'Privacy and security', description: 'Personal context, memory, and chat retention', icon: LockKeyhole },
   { id: 'backup', title: 'Knowledge backup', description: 'Review what a backup would include', icon: CloudDownload },
-  { id: 'about', title: 'About', description: 'JARVIS Phase 5', icon: Info },
+  { id: 'about', title: 'About', description: 'JARVIS Phase 7', icon: Info },
 ] as const satisfies readonly { id: string; title: string; description: string; icon: LucideIcon }[];
 
 export function Settings() {
@@ -65,11 +66,7 @@ export function Preference() {
           onPress={() => action.run(() => saveProfile({ language }))} />)}
       </>}
       {page.id === 'voice' && <>
-        <Notice icon={AudioLines} text="Voice Mode is a scripted preview. It doesn’t use the microphone." />
-        <Option label="Show transcript by default" selected={prefs.transcripts}
-          onPress={() => action.run(() => savePreferences({ voice: { transcript: !prefs.transcripts } }))} />
-        <Option label="Haptic feedback" selected={prefs.haptics}
-          onPress={() => action.run(() => savePreferences({ voice: { haptics: !prefs.haptics } }))} />
+        <VoiceSettings busy={action.busy} save={voice => action.run(() => savePreferences({ voice }))} />
         <Button label="Open Voice Mode" kind="outline" icon={AudioLines} onPress={() => router.push('/voice')} />
       </>}
       {page.id === 'account' && <>

@@ -91,3 +91,7 @@ A user must opt in to the briefing route in notification preferences. It selects
 ## Phase 6A plugin routing
 
 The optional `plugin_routing` route uses an approved structured-output model and existing request accounting. Opted-in requests carry a generic presentation category and two fixed read-only tool names. Arguments and results are handled locally. Tool transcripts stay outside AI chat and memory extraction. Budget rejection, disabled AI or invalid output falls back to deterministic routing. [Plugin privacy and execution](PLUGIN_ENGINE.md)
+
+## Phase 7 voice turns
+
+Reviewed transcripts enter the same authenticated Assistant stream, context privacy rules, reservation and usage ledger as typed messages. Speech recognition has independent opt-in configuration and a separate duration and cost ledger. Platform playback sends no TTS requests from the JARVIS API. Private mock tool turns are excluded from playback and ordinary model context. [Voice Engine](VOICE_ENGINE.md)

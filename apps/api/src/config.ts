@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
+import { readVoiceConfig } from './voice/config';
 import { readAiConfig } from './ai/config';
 import { readProactiveConfig } from './proactive/config';
 import { readPluginConfig } from './plugins/config';
@@ -42,6 +43,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     webOrigins,
     contextTokens: value.JARVIS_CONTEXT_TOKENS,
     ai: readAiConfig(env),
+    voice: readVoiceConfig(env),
     discovery: readDiscoveryConfig(env),
     radar: readRadarConfig(env),
     topics: topicConfig(env),

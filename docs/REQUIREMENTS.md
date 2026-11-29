@@ -74,3 +74,12 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Keep tool provenance attached to the conversation while isolating plugin text and records from provider prompts.
 - Expire, revoke and fence pending execution and preserve sanitized audit history.
 - Keep live Lapse integration unavailable pending an independently verified delegated Phase 6B API.
+
+## Phase 7
+
+- Foreground tap-to-start/tap-to-stop recording, transcript review, and protected Assistant streaming in persistent voice conversations.
+- Separate external recognition consent, validated audio, bounded duration and usage, and no retained raw audio.
+- User-initiated, interruptible platform playback with supported English and Indonesian voices.
+- Existing Assistant context, memory and mock plugin isolation. Live Lapse is postponed.
+
+[Voice Engine](VOICE_ENGINE.md)

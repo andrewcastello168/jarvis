@@ -42,7 +42,10 @@ export const preferencesPatch = z.strictObject({
     personalization: z.boolean().optional(), radarAiConsent: z.boolean().optional(), sourceDiscoveryConsent: z.boolean().optional(), pluginRoutingAi: z.boolean().optional(), automaticMemory: z.boolean().optional(), memoryAutoConfirm: z.boolean().optional(),
     conversationRetentionDays: z.union([z.literal(30), z.literal(90), z.literal(365)]).optional(),
   }).optional(),
-  voice: z.strictObject({ transcript: z.boolean().optional(), haptics: z.boolean().optional() }).optional(),
+  voice: z.strictObject({ transcript: z.boolean().optional(), haptics: z.boolean().optional(), enabled: z.boolean().optional(),
+    language: z.enum(['account', 'auto', 'en', 'id']).optional(), voiceId: z.string().trim().min(1).max(240).nullable().optional(),
+    rate: z.number().min(0.75).max(1.25).optional(), externalConsent: z.boolean().optional(),
+  }).optional(),
 });
 
 export function normalizeTopic(topic: string) {

@@ -4,10 +4,11 @@ export type Turn = {
   id: string; prompt: string; promptId?: string; date: string; response: string;
   status: 'completed' | 'generating' | 'failed' | 'cancelled' | 'interrupted';
   activity?: PluginActivity;
+  localOnly?: boolean;
   error?: { code: string; message: string; retryable: boolean };
 };
 
-export type Conversation = { id: string; title: string; archivedAt: string | null; updatedAt: string };
+export type Conversation = { id: string; title: string; channel: 'text' | 'voice'; archivedAt: string | null; updatedAt: string };
 export type ConversationDetail = Conversation & { turns: Turn[]; before: number | null; memory: { active: number; suggested: number; processing: boolean } };
 export type Page<T> = { items: T[]; hasMore: boolean };
 
