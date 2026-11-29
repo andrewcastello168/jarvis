@@ -33,7 +33,7 @@ The protected Expo Router stack separates signed-out screens, onboarding, and th
 
 Account profile, interests, goals, and preferences come from the API. Device-scoped preview data is kept in an account-scoped AsyncStorage key. Anonymous Phase 1A preview data stays separate from account data. Assistant conversation history is stored in the account database and current streams are rendered in app memory. In live mode, the API sends bounded chat context to the configured provider. The welcome, typography, themes, orb, and motion settings still follow the [Design system](DESIGN_SYSTEM.md).
 
-Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Voice and plugins continue to use labeled previews. The future integration boundary is the API, with separate credentials and privileges for each service.
+Phase 1B stores preferences for future notifications, discovery exploration, and personalization. Phase 2 connects Assistant. Voice remains a labeled preview. Phase 6A adds backend-driven plugin state with a labeled Lapse mock. The future integration boundary is the API, with separate credentials and privileges for each service.
 
 ## Development boundaries
 
@@ -76,3 +76,7 @@ Private Radar watchlists can link to public canonical topics. A dedicated leased
 ## Phase 5 proactive intelligence
 
 Separate worker passes generate briefings, evaluate alerts, submit push attempts and check provider receipts. The account's local day and preferences govern scheduling. Briefings read already-ranked public articles and use local context or a consented, bounded AI excerpt selection. In-app events are independent of push. Device registration binds encrypted tokens to authenticated session families and revisions. Mobile keeps the Home bell and inbox inside the existing protected stack. [Proactive Engine](PROACTIVE_ENGINE.md) · [Notification Engine](NOTIFICATION_ENGINE.md)
+
+## Phase 6A plugins
+
+The trusted registry and owner-scoped engine authorize one bounded tool per explicit Assistant turn. Local tool turns have separate provenance, are excluded from AI chat context and memory extraction, and use encrypted execution data. Mock writes require a separate, idempotent confirmation. Briefings can include a small authorized projection on a separate opt-in. The proposed versioned Lapse API needs delegated authorization before any live calls. [Plugin Engine](PLUGIN_ENGINE.md) · [Lapse integration](LAPSE_INTEGRATION.md)

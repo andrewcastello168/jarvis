@@ -9,6 +9,7 @@ import { ConversationService } from '../assistant/conversations';
 import { MemoryWorker } from '../assistant/memory-worker';
 import { RadarRanking } from '../radar/ranking';
 import { ProactiveEngine } from '../proactive/engine';
+import { localPluginTurn, PluginRouting } from '../plugins/routing';
 import { TopicWorker } from '../topics/worker';
 import { BrainService } from './service';
 
@@ -25,10 +26,10 @@ function normalized(error: unknown) {
 @Controller('ai')
 @UseGuards(AccessGuard)
 export class BrainController {
-  constructor(private readonly brain: BrainService, private readonly conversations: ConversationService, private readonly memory: MemoryWorker, private readonly radar: RadarRanking, private readonly topics: TopicWorker, private readonly proactive: ProactiveEngine) {}
+  constructor(private readonly brain: BrainService, private readonly conversations: ConversationService, private readonly memory: MemoryWorker, private readonly radar: RadarRanking, private readonly topics: TopicWorker, private readonly proactive: ProactiveEngine, private readonly plugins: PluginRouting) {}
 
   @Get('config')
-  config() { return this.brain.metadata(); }
+  config() { return { ...this.brain.metadata(), localPlugins: this.plugins.localAvailable }; }
 
   @Get('usage')
   usage(@Req() request: AuthenticatedRequest) { return this.brain.usage(request.identity.userId); }
@@ -44,7 +45,20 @@ export class BrainController {
     let attempt: Awaited<ReturnType<ConversationService['start']>> | undefined;
     try {
       const userId = request.identity.userId;
-      attempt = await this.conversations.start(userId, input);
+      attempt = await this.conversations.start(userId, input, 'message' in input && localPluginTurn(input.message));
+      if (attempt.prompt.local_only) {
+        const result = await this.plugins.execute(userId, attempt.prompt, attempt.reply, controller.signal);
+        if (!await this.conversations.finishLocal(attempt, result.text)) throw new AiFailure('AI_CANCELLED');
+        if (!response.destroyed) {
+          response.status(200);
+          response.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+          response.setHeader('X-Accel-Buffering', 'no');
+          response.write(JSON.stringify({ type: 'delta', text: result.text }) + '\n');
+          if (result.activity) response.write(JSON.stringify({ type: 'tool', activity: result.activity }) + '\n');
+          response.end(JSON.stringify({ type: 'done', requestId: input.requestId, usage: null }) + '\n');
+        }
+        return;
+      }
       await Promise.all([this.memory.yieldToChat(userId), this.radar.yieldToChat(userId), this.topics.yieldToChat(userId), this.proactive.yieldToChat(userId)]);
       const { run, sources } = await this.conversations.prepare(userId, attempt, controller.signal);
       if (!controller.signal.aborted) {

@@ -6,6 +6,7 @@ import { CONFIG, DB, type Config } from '../config';
 import { presentArticles, type PublicArticleFields } from '../discovery/controller';
 import { ApiError, validate, type AuthenticatedRequest } from '../http';
 import { calendarDate, uuid } from '../schemas';
+import { PluginService } from '../plugins/service';
 import { completedFeed, insightView } from './candidates';
 import { PushDelivery } from './delivery';
 import { DeviceService, deviceInput } from './devices';
@@ -24,7 +25,7 @@ const summary = (row: Briefing) => ({
 @UseGuards(AccessGuard)
 export class ProactiveController {
   constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    private readonly engine: ProactiveEngine, private readonly devices: DeviceService, private readonly delivery: PushDelivery) {}
+    private readonly engine: ProactiveEngine, private readonly devices: DeviceService, private readonly delivery: PushDelivery, private readonly plugins: PluginService) {}
 
   private briefings(user: string, now = new Date()) {
     return this.db<Briefing>('jarvis_briefings').where({ user_id: user }).where('expires_at', '>', now);
@@ -45,6 +46,7 @@ export class ProactiveController {
         const article = records.get(ref.id);
         return article ? [{ ...article, excerpt: ref.excerpt }] : [];
       }),
+      pluginActivity: personalized && row.content.pluginExecutionId ? await this.plugins.briefingView(row.user_id, row.content.pluginExecutionId) : null,
       insight: personalized && row.content.insight ? await insightView(this.db, row.user_id, row.content.insight) : null,
     };
   }

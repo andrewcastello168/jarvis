@@ -81,7 +81,7 @@ export function useConversation() {
         if (controller.signal.aborted) return;
         if (event.type === 'context') setSources({ id: submitted.conversationId, labels: event.sources });
         else setLive(current => current?.input === submitted
-          ? { ...current, turn: { ...current.turn, response: current.turn.response + event.text } } : current);
+          ? { ...current, turn: { ...current.turn, ...(event.type === 'tool' ? { activity: event.activity } : { response: current.turn.response + event.text }) } } : current);
       });
       setLive(current => current?.input === submitted ? { ...current, turn: { ...current.turn, status: 'completed' } } : current);
     } catch (error) {

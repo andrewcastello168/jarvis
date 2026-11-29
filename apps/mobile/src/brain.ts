@@ -1,6 +1,9 @@
+import type { PluginActivity } from './plugin';
+
 export type Turn = {
   id: string; prompt: string; promptId?: string; date: string; response: string;
   status: 'completed' | 'generating' | 'failed' | 'cancelled' | 'interrupted';
+  activity?: PluginActivity;
   error?: { code: string; message: string; retryable: boolean };
 };
 
@@ -9,7 +12,7 @@ export type ConversationDetail = Conversation & { turns: Turn[]; before: number 
 export type Page<T> = { items: T[]; hasMore: boolean };
 
 export type AiMetadata = {
-  mode: 'disabled' | 'mock' | 'inferhub'; available: boolean;
+  mode: 'disabled' | 'mock' | 'inferhub'; available: boolean; localPlugins?: boolean;
   provider: { name: string; simulated: boolean } | null;
   activeModel: string | null;
   models: { id: string; name: string; streaming: boolean; structuredOutput: boolean; maxInputTokens: number; maxOutputTokens: number }[];

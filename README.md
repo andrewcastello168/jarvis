@@ -116,3 +116,7 @@ Watchlists are private by default. Enable **Allow public source discovery** unde
 ## Phase 5 briefings and notifications
 
 Apply local migrations and enable the daily briefing in notification settings. Run `pnpm --filter @jarvis/api proactive briefings` and `pnpm --filter @jarvis/api proactive alerts` for bounded passes or opt into the local scheduler. The inbox works on Expo Web without native push. Local delivery verification uses `JARVIS_PUSH_MODE=mock` and an independent encryption key. [Proactive Engine](docs/PROACTIVE_ENGINE.md) · [Notification setup](docs/NOTIFICATION_ENGINE.md)
+
+## Phase 6A plugins
+
+Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in Plugins. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Live linking requires the future delegated Lapse API. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)

@@ -2,6 +2,7 @@ import knex from 'knex';
 import { BrainService } from '../ai/service';
 import { ContextService } from '../assistant/context';
 import { loadRootEnv, readConfig } from '../config';
+import { PluginService } from '../plugins/service';
 import { PushDelivery } from './delivery';
 import { ProactiveEngine } from './engine';
 import { ProactiveScheduler } from './scheduler';
@@ -19,9 +20,10 @@ async function main() {
   try {
     const brain = new BrainService(db, config, null);
     if (operation === 'briefings') await brain.onModuleInit();
-    const engine = new ProactiveEngine(db, config, brain, new ContextService(db, config));
+    const plugins = new PluginService(db, config, null);
+    const engine = new ProactiveEngine(db, config, brain, new ContextService(db, config), plugins);
     const delivery = new PushDelivery(db, config, null);
-    const scheduler = new ProactiveScheduler(db, config, engine, delivery);
+    const scheduler = new ProactiveScheduler(db, config, engine, delivery, plugins);
     if (operation === 'prune') { await scheduler.prune(); console.log('Pruned expired proactive records.'); }
     if (operation === 'deliver') console.log(JSON.stringify({ jobs: await delivery.process(stop.signal), mode: delivery.mode }));
     if (operation === 'receipts') console.log(JSON.stringify({ jobs: await delivery.receipts(stop.signal), mode: delivery.mode }));

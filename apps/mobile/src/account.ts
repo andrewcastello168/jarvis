@@ -13,7 +13,7 @@ export type AccountPreferences = {
     briefing: boolean; reminders: boolean; briefingTime: string; quietStart: string; quietEnd: string; radarAlerts: boolean;
     personalInsights: boolean; push: boolean; maxDailyAlerts: number; briefingAiConsent: boolean; lockScreenPreview: boolean; skipQuietBriefing: boolean;
   };
-  discovery: { explore: boolean }; privacy: { personalization: boolean; radarAiConsent: boolean; sourceDiscoveryConsent: boolean; automaticMemory: boolean; memoryAutoConfirm: boolean; conversationRetentionDays: 30 | 90 | 365 };
+  discovery: { explore: boolean }; privacy: { personalization: boolean; radarAiConsent: boolean; sourceDiscoveryConsent: boolean; pluginRoutingAi: boolean; automaticMemory: boolean; memoryAutoConfirm: boolean; conversationRetentionDays: 30 | 90 | 365 };
   voice: { transcript: boolean; haptics: boolean };
 };
 export type Account = { user: User; profile: Profile; interests: Interest[]; goals: Goal[]; preferences: AccountPreferences };

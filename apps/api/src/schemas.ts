@@ -39,7 +39,7 @@ export const preferencesPatch = z.strictObject({
   notifications: notificationPreferencesPatch.optional(),
   discovery: z.strictObject({ explore: z.boolean().optional() }).optional(),
   privacy: z.strictObject({
-    personalization: z.boolean().optional(), radarAiConsent: z.boolean().optional(), sourceDiscoveryConsent: z.boolean().optional(), automaticMemory: z.boolean().optional(), memoryAutoConfirm: z.boolean().optional(),
+    personalization: z.boolean().optional(), radarAiConsent: z.boolean().optional(), sourceDiscoveryConsent: z.boolean().optional(), pluginRoutingAi: z.boolean().optional(), automaticMemory: z.boolean().optional(), memoryAutoConfirm: z.boolean().optional(),
     conversationRetentionDays: z.union([z.literal(30), z.literal(90), z.literal(365)]).optional(),
   }).optional(),
   voice: z.strictObject({ transcript: z.boolean().optional(), haptics: z.boolean().optional() }).optional(),

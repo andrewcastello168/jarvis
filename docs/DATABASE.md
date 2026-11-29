@@ -156,16 +156,38 @@ erDiagram
 
 Push tokens are never exported through the API. Records are scoped to the owner. Retention limits are 30 days for briefings and delivery history, seven days for alert and insight events, and 90 days for revoked installation metadata. Rollback removes only Phase 5 tables and triggers. Existing recommendations, preferences and AI ledger entries are preserved. [Proactive Engine](PROACTIVE_ENGINE.md) · [Notification Engine](NOTIFICATION_ENGINE.md)
 
+## Phase 6A plugins
+
+Additive migration `202611290008_phase_6a_plugins.cjs` seeds the approved Lapse catalog, adds `plugin_routing` to the existing AI ledger and marks explicitly local Assistant turns. It uses the existing migration metadata.
+
+| Table | Keys, fields and ownership |
+| --- | --- |
+| `jarvis_plugins` | UUID PK, unique registered slug, name, description, contract version, capabilities and status. |
+| `jarvis_plugin_connections` | UUID PK, same-owner relationship keys, plugin FK, verified external identity, at most one sealed credential or vault reference, mode, verification/expiry/revocation and timestamps. Active owner/plugin and external identity/plugin pairs are unique. |
+| `jarvis_plugin_permissions` | Composite connection/scope PK and same-owner FK, policy version, grant time and revocation time. |
+| `jarvis_plugin_executions` | Owner and connection FK, optional same-owner conversation reply FK, unique owner/request ID, tool, origin, scope, fingerprint, confirmation expiry, lease, status, result expiry and sealed argument/result envelopes. Indexes support owned history and retention. |
+| `jarvis_plugin_audit` | Same-owner connection FK, request ID, tool, scope, outcome and timestamp. No tool payloads. |
+| `jarvis_plugin_mock_items` | Same-owner connection FK and small synthetic item JSON. Cleared on disconnect. Live item data remains owned by Lapse. |
+
+```mermaid
+erDiagram
+  JARVIS_PLUGINS ||--o{ JARVIS_PLUGIN_CONNECTIONS : registers
+  JARVIS_USERS ||--o{ JARVIS_PLUGIN_CONNECTIONS : owns
+  JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_PERMISSIONS : grants
+  JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_EXECUTIONS : authorizes
+  JARVIS_MESSAGES o|--o{ JARVIS_PLUGIN_EXECUTIONS : records
+  JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_AUDIT : tracks
+  JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_MOCK_ITEMS : seeds
+```
+
+Rollback removes the plugin tables and local-only marker. It first applies the existing context-suppression flag to plugin prompts so older code still excludes them. Retired ledger purposes map to the existing classification purpose to preserve accounting. [Plugin Engine](PLUGIN_ENGINE.md)
+
 ## Planned relationships
 
 ```mermaid
 erDiagram
   JARVIS_USERS ||--o{ JARVIS_INSIGHTS : receives
   JARVIS_BACKGROUND_JOBS ||--o{ JARVIS_JOB_RUNS : executes
-  JARVIS_PLUGINS ||--o{ JARVIS_PLUGIN_CONNECTIONS : enables
-  JARVIS_USERS ||--o{ JARVIS_PLUGIN_CONNECTIONS : authorizes
-  JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_PERMISSIONS : scopes
-  JARVIS_PLUGIN_CONNECTIONS ||--o{ JARVIS_PLUGIN_AUDIT : records
 ```
 
 Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed user FK and use a same-owner composite FK when linking private records. Tables have UTC creation/update timestamps unless append-only. Payload columns store bounded, versioned data. Exact types and retention durations become release requirements before their migrations.
@@ -175,10 +197,7 @@ Planned entity PKs are UUID `id` unless specified. Private rows carry an indexed
 | `jarvis_insights` | user FK, kind, body, provenance label, priority, status, expiry. Index user/status/expiry. | Private; expire old insights and honor source deletion. |
 | `jarvis_background_jobs` | nullable user FK, kind, idempotency key, scheduled/run times, state, attempt, lease fencing token, bounded arguments. Unique idempotency key, runnable partial index. | Service-only. Remove arguments after completion and keep short metadata history. |
 | `jarvis_job_runs` | job FK, attempt number, start/end, sanitized outcome. Unique job/attempt. | Append-only operational history with bounded retention. |
-| `jarvis_plugins` | unique slug, version, endpoints and declarative capabilities, status. | Shared approved catalog. Version and disable retired plugins. |
-| `jarvis_plugin_connections` | user/plugin FK, external identity reference, vault reference, state, timestamps. Unique user/plugin/external identity. | Private, revoke and remove vault credentials on disconnect. |
 | `jarvis_plugin_permissions` | connection FK, scope, grant/revoke times, policy version. Unique connection/scope. | Private, explicit scoped grants and checked at action time. |
-| `jarvis_plugin_audit` | user/connection FK, action ID, scope, outcome, sanitized reference, timestamp. Unique action ID, index connection/date. | Restricted append-only audit history with documented deletion and retention. |
 
 ## Planned Radar and integrations
 
@@ -188,4 +207,4 @@ Candidate selection first applies inexpensive topic, keyword, time, language, wa
 
 All future fetchers use a restricted outbound client. Require allowed schemes and ports, validate resolved addresses and every redirect, and prevent connections to local, private, link-local, metadata, and other nonpublic targets. Use connection, redirect, decompressed-size, XML depth, and execution limits. Disable XML external entities and DTD resolution. Treat titles, HTML, and feed payloads as hostile content, sanitize rendering, and keep content separate from AI instructions. Execute allowlisted connector types with validated settings.
 
-Lapse remains an independent service. A future plugin uses its authenticated API with scope checks, revocation, and action audits. JARVIS needs no grants on Lapse tables.
+Lapse remains an independent service. Phase 6A uses a mock while the proposed delegated integration contract awaits Lapse changes. JARVIS needs no grants on Lapse tables.

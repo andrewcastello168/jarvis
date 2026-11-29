@@ -57,6 +57,7 @@ function Navigation() {
         <Stack.Screen name="notifications/[id]" />
         <Stack.Screen name="history" />
         <Stack.Screen name="integration/[id]" />
+        <Stack.Screen name="plugin-action/[id]" />
         <Stack.Screen name="preference/[id]" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="ai-usage" />

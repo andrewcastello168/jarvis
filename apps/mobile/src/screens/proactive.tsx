@@ -1,3 +1,5 @@
+import type { PluginActivity } from '../plugin';
+import { PluginCard } from './plugin-activity';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -14,7 +16,7 @@ type Insight = { title: string; body: string; action: string; target: Target };
 type BriefingStatus = 'queued' | 'generating' | 'ready' | 'failed';
 type BriefingItem = { id: string; kind: 'daily' | 'manual'; localDate: string; timezone: string;
   status: BriefingStatus; method: 'mock' | 'ai' | 'local' | null; generatedAt: string | null };
-type BriefingData = BriefingItem & { articles: Article[]; insight: Insight | null };
+type BriefingData = BriefingItem & { articles: Article[]; insight: Insight | null; pluginActivity?: PluginActivity | null };
 type Latest = {
   state: BriefingStatus | 'disabled' | 'waiting'; briefing: BriefingData | null; insight?: Insight | null; nextAt: string | null;
   schedulerEnabled: boolean;
@@ -89,7 +91,7 @@ export function InsightNote({ insight }: { insight: Insight }) {
 
 function BriefingBody({ data }: { data: BriefingData }) {
   const go = useTarget();
-  const hasUpdates = data.articles.length > 0 || !!data.insight;
+  const hasUpdates = data.articles.length > 0 || !!data.insight || !!data.pluginActivity;
   if (data.status !== 'ready') {
     return <StateView icon={CalendarClock} title={briefStatus[data.status]}
       description={data.status === 'failed' ? 'JARVIS couldn’t finish this briefing.' : 'This briefing is waiting for a worker run.'} />;
@@ -106,6 +108,7 @@ function BriefingBody({ data }: { data: BriefingData }) {
           subtitle={[article.source?.name, article.excerpt].filter(Boolean).join('\n')} onPress={() => go({ kind: 'article', id: article.id })} />)}
       </View>}
       {data.insight && <InsightNote insight={data.insight} />}
+      {data.pluginActivity && <PluginCard entry={data.pluginActivity} brief />}
     </> : <StateView icon={CircleDot} title="A quiet briefing." description="There are no qualifying updates in this briefing." />}
   </View>;
 }

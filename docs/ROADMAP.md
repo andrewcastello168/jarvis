@@ -11,7 +11,8 @@
 | 4B | Personalized Radar, consented batched relevance scoring, deterministic fallback, free-text watchlists, feedback, and Saved. |
 | 4C | Shared topic resolution, multilingual aliases, private subscriptions, public source reuse and automatic RSS/Atom discovery with bounded search and operator review. |
 | 5 | Local-time daily briefings, grounded insights, high-relevance Radar alerts, notification inbox, and opt-in Expo push with separate receipts. |
-| 6 | External integrations and consented permissions. |
+| 6A | Trusted plugin engine, mock Lapse, scoped policy, Assistant tool cards and confirmation. |
+| 6B | Delegated live Lapse authorization and staged integration verification. |
 | 7 | Real-time Voice Assistant with consented microphone access. |
 
 Production database roles, multi-instance throttling, environment configuration, and native device verification remain deployment work. Later phases have their own implementation scope.

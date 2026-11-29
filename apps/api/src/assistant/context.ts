@@ -116,10 +116,10 @@ export class ContextService {
     }
 
     const recent = await this.db<MessageRow>('jarvis_messages').where({
-      user_id: userId, conversation_id: conversationId, role: 'assistant', status: 'completed',
+      user_id: userId, conversation_id: conversationId, role: 'assistant', status: 'completed', local_only: false,
     }).where('created_at', '>=', cutoff(privacy)).where('sequence', '<', current.sequence).orderBy('sequence', 'desc').limit(8);
     const prompts = recent.length ? await this.db<MessageRow>('jarvis_messages')
-      .where({ user_id: userId, conversation_id: conversationId, role: 'user', context_suppressed: false }).whereIn('id', recent.map(row => row.reply_to!)) : [];
+      .where({ user_id: userId, conversation_id: conversationId, role: 'user', context_suppressed: false, local_only: false }).whereIn('id', recent.map(row => row.reply_to!)) : [];
     const hidden = await suppressedEvidence(this.db, userId, prompts);
     const terms = new Set(keywords(userMessage.content));
     const followUp = /\b(continue|earlier|more|previous|above|again|that|those)\b/i.test(userMessage.content);
