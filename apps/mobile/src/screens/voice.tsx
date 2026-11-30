@@ -10,10 +10,10 @@ import { MarkdownResponse } from './markdown';
 import { PluginCard } from './plugin-activity';
 
 const stages: Record<Stage, { title: string; detail: string }> = {
-  idle: { title: 'Ready when you are.', detail: 'Tap the microphone, then stop when you finish speaking.' },
+  idle: { title: 'Ready when you are.', detail: 'Tap the microphone to speak, or type a message.' },
   permission: { title: 'Microphone access', detail: 'Waiting for your device to grant permission.' },
-  listening: { title: 'Listening', detail: 'Your microphone is recording.' },
-  transcribing: { title: 'Transcribing', detail: 'Turning this recording into text.' },
+  listening: { title: 'Listening', detail: 'Your device is listening.' },
+  recognizing: { title: 'Recognizing', detail: 'Your device is finishing the transcription.' },
   reviewing: { title: 'Review your words', detail: 'Correct the transcript before sending it to Assistant.' },
   thinking: { title: 'Thinking', detail: 'Assistant is preparing your reply.' },
   preparing: { title: 'Starting playback', detail: 'Waiting for your device’s speech engine.' },
@@ -28,7 +28,7 @@ const wave = [0.22, 0.38, 0.51, 0.35, 0.73, 0.63, 0.91, 0.74, 1, 0.83, 0.67, 0.7
 function Waveform({ level }: { level?: number }) {
   const { colors, reducedMotion } = useJarvis();
   const measured = level !== undefined && Number.isFinite(level);
-  const strength = measured ? Math.max(0, Math.min(1, (level + 65) / 60)) : 0;
+  const strength = measured ? Math.max(0, Math.min(1, level / 10)) : 0;
   return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.wave}>
     {wave.map((weight, index) => <View key={index} style={{
       width: 3, height: 4 + (measured ? (reducedMotion ? 7 : strength * 28) * weight : 0),
@@ -55,8 +55,7 @@ function VoiceScreen() {
   const active = !resting && stage !== 'reviewing';
   const size = Math.min(238, width * 0.62, height * 0.32);
   const recording = stage === 'listening';
-  const canRecord = !!voice.status?.enabled && voice.status.mode !== 'disabled' && !voice.status.consentRequired &&
-    voice.restored && voice.supported && !voice.expired && online;
+  const canRecord = voice.enabled && voice.restored && voice.supported && !voice.expired && online;
   const settings = () => router.push({ pathname: '/preference/[id]', params: { id: 'voice' } });
 
   function end() {
@@ -86,35 +85,39 @@ function VoiceScreen() {
     <View style={styles.controls}>
       <IconButton icon={voice.muted ? VolumeX : Volume2} label={voice.muted ? 'Unmute playback' : 'Mute playback'}
         selected={voice.muted} onPress={voice.toggleMute} />
-      <IconButton icon={active ? Square : Mic} label={recording ? 'Stop recording' : stage === 'speaking' || stage === 'preparing'
-        ? 'Stop playback' : active ? 'Cancel voice turn' : 'Start recording'} filled
+      <IconButton icon={active ? Square : Mic} label={recording ? 'Stop listening' : stage === 'speaking' || stage === 'preparing'
+        ? 'Stop playback' : active ? 'Cancel voice turn' : 'Start listening'} filled
         disabled={!active && (!canRecord || stage === 'reviewing')} onPress={() => {
-          if (recording) void voice.endRecording();
+          if (recording) voice.endRecognition();
           else if (active) voice.stop();
           else void voice.start();
         }} />
       <IconButton icon={X} label="End voice session" onPress={end} />
     </View>
-    <Copy tone="faint" style={styles.caption}>{voice.status?.mode === 'mock' ? 'Mock transcription · No external audio processing' : 'One turn at a time · Microphone off between turns'}</Copy>
+    <Copy tone="faint" style={styles.caption}>Your device handles speech. It may use a network service.</Copy>
 
     <View style={styles.flow}>
       {!!action.error && <Notice danger text={action.error} />}
       {voice.expired && <Notice text="This 15-minute session has ended. Reopen Voice Mode to pick up the same conversation." />}
-      {!voice.supported && <Notice text="Microphone capture needs a supported device or an HTTPS browser." />}
-      {voice.status?.consentRequired && <><Notice text="This server uses OpenAI to transcribe recordings. Allow external speech recognition in Voice settings first." />
-        <Button label="Review speech permissions" kind="outline" onPress={settings} /></>}
-      {voice.status?.mode === 'disabled' && <Notice text="Speech recognition is disabled on this server. Assistant is available for typed conversations." />}
-      {voice.status?.enabled === false && <Button label="Enable Voice Mode in settings" kind="outline" onPress={settings} />}
-      {!voice.status && stage === 'failed' && <Button label="Check voice availability" kind="outline" onPress={voice.reloadStatus} />}
+      {!voice.supported && <Notice text="Speech recognition is unavailable here. Type a message or use keyboard dictation." />}
+      {!voice.enabled && <Button label="Enable Voice Mode in settings" kind="outline" onPress={settings} />}
+      {voice.interim && (recording || stage === 'recognizing') && <Copy tone="muted" style={styles.caption}>{voice.interim}</Copy>}
+      {(stage === 'preparing' || stage === 'speaking') && canRecord &&
+        <Button label="Interrupt and speak" kind="outline" icon={Mic} onPress={voice.start} />}
+      {resting && voice.enabled && <Button label="Type a message" kind={voice.supported ? 'quiet' : 'outline'} onPress={voice.edit} />}
+      {resting && voice.activated && <Button label="Pause microphone session" kind="quiet" onPress={() => voice.stop()} />}
       {active && !recording && stage !== 'preparing' && stage !== 'speaking' && <Button label="Cancel turn" kind="quiet" onPress={() => voice.stop()} />}
       {stage === 'reviewing' && <View style={[styles.panel, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Field label="Transcript to send" value={voice.draft} onChangeText={voice.setDraft} multiline maxLength={4000} />
+        <Field label="Message to send" value={voice.draft} onChangeText={voice.setDraft} multiline maxLength={4000} />
         <Button label="Send to Assistant" disabled={!voice.draft.trim() || !online || voice.expired} onPress={() => void voice.send()} />
-        <Button label="Discard recording" kind="quiet" onPress={voice.discard} />
+        <Button label="Discard draft" kind="quiet" onPress={voice.discard} />
       </View>}
       {resting && voice.recovery && <Button label="Check or retry reply" kind="outline" disabled={!online || voice.expired} onPress={() => void voice.recover()} />}
-      {resting && !voice.recovery && !!voice.draft.trim() && <Button label="Send saved transcript" kind="outline" disabled={!online || voice.expired} onPress={() => void voice.send()} />}
+      {resting && !voice.recovery && !!voice.draft.trim() && <Button label="Send saved draft" kind="outline" disabled={!online || voice.expired} onPress={() => void voice.send()} />}
       {!active && stage !== 'reviewing' && voice.canPlay && <Button label="Play latest reply" icon={Play} kind="outline" disabled={voice.expired} onPress={() => void voice.play()} />}
+      {!prefs.transcripts && voice.latest?.response && !voice.latest.localOnly && <View style={[styles.panel, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Label accent>LATEST REPLY</Label><MarkdownResponse text={voice.latest.response} />
+      </View>}
       {voice.turns.at(-1)?.activity && <PluginCard entry={voice.turns.at(-1)!.activity!} />}
 
       <View style={styles.transcriptHeader}>

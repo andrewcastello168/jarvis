@@ -4,7 +4,6 @@ import type { z } from 'zod';
 import { AccessGuard } from './auth';
 import { DB } from './config';
 import { ApiError, type AuthenticatedRequest, validate } from './http';
-import { voiceDefaults } from './voice/config';
 import { calendarDate, goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, uuid } from './schemas';
 
 type ProfilePatch = z.output<typeof profilePatch>;
@@ -77,7 +76,8 @@ function publicPreferences(row: PreferencesRow) {
   return {
     theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications },
     discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
-    voice: { ...voiceDefaults, ...row.voice },
+    voice: { enabled: true, transcript: false, haptics: true, language: 'account', rate: 1, voiceId: null,
+      autoPlayback: true, autoSubmit: false, continuous: false, ...row.voice },
   };
 }
 

@@ -44,7 +44,8 @@ export const preferencesPatch = z.strictObject({
   }).optional(),
   voice: z.strictObject({ transcript: z.boolean().optional(), haptics: z.boolean().optional(), enabled: z.boolean().optional(),
     language: z.enum(['account', 'auto', 'en', 'id']).optional(), voiceId: z.string().trim().min(1).max(240).nullable().optional(),
-    rate: z.number().min(0.75).max(1.25).optional(), externalConsent: z.boolean().optional(),
+    rate: z.number().min(0.75).max(1.25).optional(), autoPlayback: z.boolean().optional(), autoSubmit: z.boolean().optional(),
+    continuous: z.boolean().optional(),
   }).optional(),
 });
 
