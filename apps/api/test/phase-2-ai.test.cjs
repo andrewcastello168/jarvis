@@ -55,7 +55,10 @@ before(async () => {
   await admin.raw('create schema ??', [schema]);
   created = true;
   db = knex({ ...local, searchPath: [schema], migrations: { ...local.migrations, schemaName: schema } });
-  const [, files] = await db.migrate.latest();
+  const [, pending] = await db.migrate.list();
+  const names = pending.map(migration => migration.file).filter(name => name < '202612050011_v1_production.cjs');
+  const files = [];
+  for (const name of names) files.push(...(await db.migrate.up({ name }))[1]);
   migrated = true;
   assert.deepEqual(files, ['202611280001_phase_1b_accounts.cjs', '202611280002_phase_2_ai_engine.cjs', '202611280003_phase_3_assistant.cjs', '202611280004_phase_4a_discovery.cjs', '202611290005_phase_4b_radar.cjs', '202611290006_phase_4c_topics.cjs', '202611290007_phase_5_proactive.cjs', '202611290008_phase_6a_plugins.cjs', '202611290009_phase_7_voice.cjs', '202611290010_retire_speech_usage.cjs']);
   app = await createApp(db, config, true, probe);
@@ -67,7 +70,7 @@ after(async () => {
   try {
     if (app) await app.close();
     if (migrated) {
-      const [, files] = await db.migrate.rollback();
+      const [, files] = await db.migrate.rollback(undefined, true);
       assert.ok(files.includes('202611280002_phase_2_ai_engine.cjs'));
       assert.deepEqual(await tables(), ['jarvis_knex_migrations', 'jarvis_knex_migrations_lock']);
     }

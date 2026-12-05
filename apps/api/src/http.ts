@@ -35,3 +35,15 @@ export class ErrorResponseFilter implements ExceptionFilter {
 }
 
 export type AuthenticatedRequest = Request & { identity: { userId: string; familyId: string } };
+
+export async function withinRequest<T>(response: Response, milliseconds: number, work: (signal: AbortSignal) => Promise<T>) {
+  const closed = new AbortController();
+  const disconnect = () => { if (!response.writableEnded) closed.abort(); };
+  response.once('close', disconnect);
+  if (response.destroyed) closed.abort();
+  try {
+    return await work(AbortSignal.any([closed.signal, AbortSignal.timeout(milliseconds)]));
+  } finally {
+    response.off('close', disconnect);
+  }
+}

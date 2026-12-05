@@ -124,3 +124,7 @@ Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS
 ## Voice Mode
 
 Open Voice Mode from Assistant or Home. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. Live Lapse Phase 6B is postponed. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)
+
+## Production V1
+
+See the [Vercel, Supabase Cron, and retention runbook](docs/PRODUCTION_V1.md) for the deployment configuration, SQL setup, and operator diagnostics.

@@ -15,7 +15,7 @@ export type Briefing = {
   id: string; user_id: string; kind: 'daily' | 'manual'; local_date: Date | string; timezone: string;
   status: 'queued' | 'generating' | 'ready' | 'failed'; content: BriefingContent;
   method: 'local' | 'mock' | 'ai' | null; request_id: string; ai_started_at: Date | null;
-  generated_at: Date | null; expires_at: Date; policy: string; created_at: Date; updated_at: Date;
+  generation_attempts: number; generated_at: Date | null; expires_at: Date; policy: string; created_at: Date; updated_at: Date;
 };
 export type Event = {
   id: string; user_id: string; kind: Kind; title: string; body: string; created_at: Date; read_at: Date | null;
@@ -40,7 +40,9 @@ export async function settings(db: Knex, userId: string, lock = false) {
   if (lock) query.forShare('u', 'pr', 'p');
   const row = await query.first('pr.timezone', 'p.notifications', 'p.privacy');
   if (!row) return null;
-  return { zone: row.timezone as string, prefs: { ...notificationDefaults, ...row.notifications } as typeof notificationDefaults,
+  const global = await db('jarvis_proactive_policy').where({ singleton: true }).first('briefing_local_time');
+  return { zone: row.timezone as string, prefs: { ...notificationDefaults, ...row.notifications,
+    briefingTime: global?.briefing_local_time.slice(0, 5) ?? notificationDefaults.briefingTime } as typeof notificationDefaults,
     personalized: row.privacy?.personalization !== false };
 }
 

@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { Radio } from '../icons';
 import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
-import { Button, Copy, Label, Notice, Option, Row, SectionHeading, Tag } from '../ui';
+import { Button, Copy, Label, LoadingView, Notice, Option, Row, SectionHeading, Tag } from '../ui';
 import { useAiResource } from './ai';
 
 type PublicTopic = { id: string; name: string };
@@ -37,7 +37,7 @@ export function TopicSuggestions({ input, select }: { input: string; select: (na
   </View>;
 }
 
-export function TopicDiscovery({ id, label, enabled }: { id: string; label: string; enabled: boolean }) {
+export function TopicDiscovery({ id, label, enabled, onArticles }: { id: string; label: string; enabled: boolean; onArticles: () => void }) {
   const { client, online, account } = useJarvis();
   const router = useRouter();
   const action = useAction();
@@ -48,11 +48,14 @@ export function TopicDiscovery({ id, label, enabled }: { id: string; label: stri
   const { data, retry } = result;
   const consent = account?.preferences.privacy.sourceDiscoveryConsent;
   const waiting = data?.state === 'pending' || data?.state === 'running';
+  const hasSources = !!data?.sources.length;
+  const awaitingArticles = hasSources && !data?.ready;
+  useEffect(() => { if (data?.ready) onArticles(); }, [data?.ready, onArticles]);
   useEffect(() => {
-    if (!waiting || !data?.schedulerEnabled || checks >= 12 || !online) return;
+    if ((!waiting && !awaitingArticles) || !data?.schedulerEnabled || checks >= 12 || !online) return;
     const timer = setTimeout(() => { retry(); setChecks(count => count + 1); }, 2500);
     return () => clearTimeout(timer);
-  }, [waiting, data?.schedulerEnabled, checks, online, retry]);
+  }, [waiting, awaitingArticles, data?.schedulerEnabled, checks, online, retry]);
 
   function request(choice?: string) {
     action.run(async () => {
@@ -68,15 +71,17 @@ export function TopicDiscovery({ id, label, enabled }: { id: string; label: stri
     <Notice danger text={result.error} />
     <Button label="Retry topic coverage" kind="quiet" onPress={retry} />
   </View>;
-  if (!data) return null;
+  if (!data) return <LoadingView />;
   const state = data.state;
   const coverage = { unknown: 'Coverage to assess', missing: 'Coverage gap', partial: 'Partial coverage', covered: 'Covered' }[data.coverage];
-  const canRequest = ['local', 'linked', 'consent_off'].includes(state);
+  const canRequest = data.coverage !== 'covered' && ['local', 'linked', 'consent_off', 'failed', 'unavailable'].includes(state);
   const facets = data.facets.filter(facet => !sameLabel(facet, data.topicName ?? label));
   return <View style={styles.stack}>
     <SectionHeading title="Source coverage" />
     {data.topicName && !sameLabel(data.topicName, label) && <Copy weight="semibold">{data.topicName}</Copy>}
-    {data.coverage !== 'unknown' && <Tag>{coverage}</Tag>}
+    {data.coverage !== 'unknown' && <Tag>{data.coverage === 'covered' && !data.ready ? 'Sources found' : coverage}</Tag>}
+    {action.busy && <Notice text="Checking existing coverage and looking for relevant public sources." />}
+    {state === 'complete' && !hasSources && <Notice text="No eligible sources were found for this topic yet." />}
     {!!facets.length && <Copy tone="muted">{facets.join(' · ')}</Copy>}
     {!!data.sources.length && <View>
       {data.sources.map(source => <Row key={source.name + source.origin} icon={Radio} title={source.name}
@@ -105,7 +110,7 @@ export function TopicDiscovery({ id, label, enabled }: { id: string; label: stri
       <Button label="Keep private" kind="quiet" onPress={() => setSharing(false)} />
     </View>}
     {!!action.error && <Notice danger text={action.error} />}
-    {(waiting || state === 'retry' || state === 'review') && <Button label="Check discovery status" kind="quiet" onPress={retry} />}
+    {(waiting || awaitingArticles || state === 'retry' || state === 'review') && <Button label="Check discovery status" kind="quiet" onPress={retry} />}
   </View>;
 }
 

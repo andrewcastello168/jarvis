@@ -1,0 +1,66 @@
+-- Run manually in the reviewed JARVIS Supabase project after the V1 migration.
+-- Enable Supabase Cron, pg_net, Vault, and pgcrypto (in schema extensions).
+-- Create Vault secrets jarvis_api_origin and jarvis_cron_secret before running.
+-- Use a stable HTTPS API origin with no trailing slash, and 64 hex secret characters.
+
+begin;
+
+create or replace function jarvis.dispatch_v1_job(operation text) returns bigint
+language plpgsql set search_path = pg_catalog as $$
+declare
+  origin text;
+  secret text;
+  issued_at text := floor(extract(epoch from clock_timestamp()))::bigint::text;
+  route text;
+begin
+  if operation not in ('topics', 'discovery', 'radar', 'proactive', 'notifications') then
+    raise exception 'Unknown JARVIS job';
+  end if;
+  route := '/internal/jobs/' || operation;
+  select decrypted_secret into strict origin from vault.decrypted_secrets where name = 'jarvis_api_origin';
+  select decrypted_secret into strict secret from vault.decrypted_secrets where name = 'jarvis_cron_secret';
+  if origin !~ '^https://[a-z0-9.-]+$' or secret !~ '^[[:xdigit:]]{64}$' then
+    raise exception 'Invalid JARVIS Cron Vault configuration';
+  end if;
+  return net.http_post(
+    url := origin || route, body := '{}'::jsonb,
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'X-Jarvis-Cron-Timestamp', issued_at,
+      'X-Jarvis-Cron-Signature', encode(extensions.hmac(convert_to('POST ' || route || ':' || issued_at, 'UTF8'),
+        decode(secret, 'hex'), 'sha256'), 'hex')
+    ),
+    timeout_milliseconds := 30000
+  );
+end
+$$;
+revoke all on function jarvis.dispatch_v1_job(text) from public;
+
+-- Check only queue eligibility here. The API still validates demand and claims leases itself.
+select cron.schedule('jarvis-v1-topics', '45 * * * *', $job$
+  select jarvis.dispatch_v1_job('topics') where exists (
+    select 1 from jarvis.jarvis_topic_jobs j
+    join jarvis.jarvis_watchlists w on w.enabled and w.discovery_key is not null
+      and ((j.kind = 'coverage' and w.topic_id = j.topic_id)
+        or (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key))
+    join jarvis.jarvis_users u on u.id = w.user_id and u.status = 'active'
+    join jarvis.jarvis_preferences p on p.user_id = w.user_id and p.privacy->'sourceDiscoveryConsent' = 'true'::jsonb
+    where j.next_at <= now()
+      and (j.state in ('pending', 'retry') or (j.state = 'running' and j.lease_until <= now()))
+  )
+$job$);
+select cron.schedule('jarvis-v1-discovery', '0 * * * *', $$select jarvis.dispatch_v1_job('discovery')$$);
+select cron.schedule('jarvis-v1-radar', '10 * * * *', $$select jarvis.dispatch_v1_job('radar')$$);
+select cron.schedule('jarvis-v1-proactive', '20 * * * *', $$select jarvis.dispatch_v1_job('proactive')$$);
+select cron.schedule('jarvis-v1-notifications', '30 * * * *', $$select jarvis.dispatch_v1_job('notifications')$$);
+select cron.schedule('jarvis-v1-cleanup', '0 20 * * *', $job$
+  do $cleanup$
+  declare report jsonb;
+  begin
+    report := jarvis.jarvis_cleanup(false, 1000);
+    raise log 'JARVIS cleanup %', report;
+  end
+  $cleanup$
+$job$);
+
+commit;

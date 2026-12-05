@@ -7,13 +7,17 @@ async function bootstrap() {
   const config = readConfig();
   const db = knex(require('../knexfile.cjs'));
   try {
-    await db.raw('select 1');
+    const result = await db.raw<{ rows: [{ schema: string }] }>('select current_schema() as schema');
+    if (db.client.config.migrations.schemaName === 'jarvis' && result.rows[0]?.schema !== 'jarvis') {
+      throw new Error('The hosted role must default to the jarvis schema.');
+    }
     const app = await createApp(db, config);
     app.enableShutdownHooks();
-    await app.listen(config.port, config.host);
+    await app.listen(config.serverless ? Number(process.env.PORT) || config.port : config.port,
+      config.serverless ? '0.0.0.0' : config.host);
   } catch {
     await db.destroy();
-    throw new Error('JARVIS could not start. Check the local database and API configuration.');
+    throw new Error('JARVIS could not start. Check the database and API configuration.');
   }
 }
 

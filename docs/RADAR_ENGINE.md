@@ -12,8 +12,8 @@ For local AI verification, set `JARVIS_AI_MODE=mock` and enable **Allow AI ranki
 | --- | --- |
 | `JARVIS_RADAR_SCHEDULER` | `false`. Turn on the local worker explicitly. |
 | `JARVIS_RADAR_TICK_MS` | 15,000 ms. Each tick can process one due account. |
-| `JARVIS_RADAR_INTERVAL_MINUTES` | 360 minutes between ordinary passes. Range 30–1440. |
-| `JARVIS_RADAR_RUNS_PER_DAY` | Four claimed runs per account per UTC day. Range 1–8. |
+| `JARVIS_RADAR_INTERVAL_MINUTES` | 60 minutes between ordinary passes. Range 30–1440. |
+| `JARVIS_RADAR_RUNS_PER_DAY` | 24 local claims per account per UTC day. Range 1–48. |
 | `JARVIS_RADAR_MAX_CANDIDATES` | 16 shortlisted items per run. Range 1–32. |
 | `JARVIS_RADAR_MAX_BATCHES` | Two model batches per run, each with up to four candidates. Range 1–4. |
 | `JARVIS_RADAR_THRESHOLD` | 70 on the 0–100 ranking scale. Range 1–100. |
@@ -22,7 +22,7 @@ The threshold is a ranking heuristic. It does not estimate the probability that 
 
 ## Selection and scoring
 
-The Context Engine gets bounded local signals from active interests, goal and project titles, and confirmed nonsensitive preference or skill memories that match its safe extraction vocabulary. Ranking adds enabled watchlist topics, attributed sources, and recent liked article topics. It normalizes Unicode with NFKC and omits Indonesian and English stopwords. A GIN-indexed PostgreSQL search checks recent titles, excerpts, exact topic metadata, and source attributions. SQL takes a bounded recent slice, then the service compares exact and partial lexical matches, priority, freshness, language, and feedback. The slice admits no articles older than 14 days by publication or, when absent, collection date.
+The Context Engine gets bounded local signals from active interests, goal and project titles, and confirmed nonsensitive preference or skill memories that match its safe extraction vocabulary. Ranking adds enabled watchlist topics, attributed sources, and recent liked article topics. It normalizes Unicode with NFKC and omits Indonesian and English stopwords. A GIN-indexed PostgreSQL search checks recent titles, excerpts, exact topic metadata, and source attributions. SQL takes a bounded recent slice, then the service compares exact and partial lexical matches, priority, freshness, language, and feedback. The slice admits no articles older than seven days by publication or, when absent, collection date.
 
 An exact interest, watchlist, or source match is **Direct**. Exact matches with goals, projects, eligible memories, or liked topics are **Related**. **Exploration** requires a partial lexical match, an enabled exploration setting, and an existing direct or related candidate. Exploration occupies at most one fifth of the configured shortlist and at most two entries. A feed without relevant candidates makes zero provider calls.
 
@@ -58,7 +58,7 @@ Lists that return articles accept `limit` and `offset`. Watchlist matching evalu
 
 A developer following Software Engineering sees software testing and architecture articles. A photographer following Photography sees a story about morning light from the same shared collection. A skiing article with no match is omitted from both model batches. Repeating an unchanged ranking does not create new usage records for those candidates.
 
-A future Supabase Cron integration can invoke one bounded run through an authenticated service-only endpoint. Use a dedicated identity, enforce the same DB lease and daily caps, and propagate the invocation deadline. Production infrastructure remains separate. Phase 4C can use the normalized identities of enabled, uncovered free-text subscriptions as a discovery input, with provider consent and deduplication. New validated sources will join the shared Phase 4A registry.
+Supabase Cron uses `POST /internal/jobs/radar` for bounded local ranking and separately configured advanced ranking. The endpoint enforces database leases, daily caps, and its invocation deadline. Source discovery has independent consent, deduplication, and scheduling. See [V1 production operation](PRODUCTION_V1.md).
 
 ## Verification
 
@@ -67,3 +67,7 @@ The local PostgreSQL suite checked ranking and rollback, cross-account isolation
 ## Shared topic signals
 
 Canonical names and verified aliases represent direct watchlist matches. Expanded keywords add bounded related-topic matches. Mapped sources widen candidate lookup via primary and secondary attributions. An article from a mapped publisher still needs a lexical signal to qualify. Coverage, keyword and alias updates advance the existing Radar state for affected accounts. The provider continues to receive approved explanation labels and public article snippets. [Topic Engine](TOPIC_ENGINE.md)
+
+## Production V1
+
+V1 runs an hourly local ranking pass with zero inference. Optional advanced ranking uses a separate consent-gated daily allowance and preserves the evaluation cache. [Production operation](PRODUCTION_V1.md)

@@ -17,6 +17,7 @@ export type RadarState = {
   user_id: string; revision: string; input_revision: string | null; last_revision: string | null;
   last_context_fingerprint: string | null; last_policy_version: string | null;
   last_collection_at: Date | null; lease_id: string | null; lease_until: Date | null;
+  ai_run_day: Date | string | null; ai_runs_today: number; next_ai_at: Date; last_candidates_fingerprint: string | null;
   next_run_at: Date; requested_at: Date | null; last_ranked_at: Date | null; run_day: Date | string | null;
   runs_today: number; last_outcome: string | null; evaluations: Evaluation[];
 };
@@ -29,7 +30,7 @@ export type Feedback = {
   dismissed_at: Date | null; updated_at: Date;
 };
 
-export const recentMs = 14 * 86_400_000;
+export const recentMs = 7 * 86_400_000;
 export const evaluationMs = 21 * 86_400_000;
 export const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const utcDay = () => new Date().toISOString().slice(0, 10);

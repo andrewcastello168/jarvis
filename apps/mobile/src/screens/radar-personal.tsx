@@ -145,9 +145,11 @@ export function RadarWatchlist({ sources }: { sources: () => void }) {
       <Label>PRIORITY</Label>
       <View style={styles.choices}>{[1, 2, 3, 4, 5].map(priority => <Option key={priority} label={`Priority ${priority}`}
         selected={priority === editor.priority} onPress={() => setEditor({ ...editor, priority })} />)}</View>
-      <Button label="Save subscription" disabled={!online || !editor.topic.trim() || action.busy} onPress={() => mutate(() =>
-        client.request(editor.id ? `/radar/watchlists/${editor.id}` : '/radar/watchlists', { method: editor.id ? 'PATCH' : 'POST',
-          body: editor.sourceId ? { priority: editor.priority } : { topic: editor.topic, priority: editor.priority } }))} />
+      <Button label="Save subscription" disabled={!online || !editor.topic.trim() || action.busy} onPress={() => mutate(async () => {
+        const item = await client.request<Watchlist>(editor.id ? `/radar/watchlists/${editor.id}` : '/radar/watchlists', { method: editor.id ? 'PATCH' : 'POST',
+          body: editor.sourceId ? { priority: editor.priority } : { topic: editor.topic, priority: editor.priority } });
+        if (!editor.id) setSelected(item);
+      })} />
       <Button label="Cancel" kind="quiet" onPress={() => setEditor(undefined)} />
     </View>}
     {list.data?.map(item => <View key={item.id} style={[styles.row, { borderColor: colors.border }]}>
@@ -171,7 +173,7 @@ function WatchArticles({ item, back }: { item: Watchlist; back: () => void }) {
   return <View style={styles.stack}>
     <SectionHeading title={item.topic ?? item.sourceName ?? 'Source'} action="Back to watchlist" onPress={back} />
     {!item.enabled && <Copy tone="muted">Monitoring is paused. You can still browse collected articles.</Copy>}
-    {item.topic && <TopicDiscovery id={item.id} label={item.topic} enabled={item.enabled} />}
+    {item.topic && <TopicDiscovery id={item.id} label={item.topic} enabled={item.enabled} onArticles={page.retry} />}
     {page.error ? <DataError message={page.error} retry={page.retry} /> : !page.data ? <LoadingView /> : <>
       {!page.data.items.length && !page.offset && <StateView icon={Radio} title="No matching articles."
         description="The current collection has no recent articles for this subscription." />}

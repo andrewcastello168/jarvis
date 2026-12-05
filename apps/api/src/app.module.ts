@@ -11,6 +11,9 @@ import { ContextService } from './assistant/context';
 import { MemoryService } from './assistant/memories';
 import { MemoryWorker } from './assistant/memory-worker';
 import { DiscoveryController } from './discovery/controller';
+import { DiscoveryPoller } from './discovery/poller';
+import { SecureFeedHttp } from './discovery/http';
+import { InternalJobs } from './internal/jobs';
 import { DiscoveryScheduler } from './discovery/scheduler';
 import { RadarController } from './radar/controller';
 import { RadarRanking } from './radar/ranking';
@@ -39,10 +42,12 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ProactiveController, PluginController],
+      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ProactiveController, PluginController, InternalJobs],
       providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicWorker,
         PluginService, PluginRouting, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
         ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },
+        { provide: DiscoveryPoller, inject: [DB, CONFIG],
+          useFactory: (database: Knex, runtime: Config) => new DiscoveryPoller(database, runtime.discovery, new SecureFeedHttp(runtime.discovery.maxBytes)) },
         { provide: TOPIC_TRANSPORT, useValue: null },
         { provide: AI_PROVIDER_OVERRIDE, useValue: provider },
         { provide: DB, useValue: db }, { provide: CONFIG, useValue: config }],

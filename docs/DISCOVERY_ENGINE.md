@@ -54,7 +54,7 @@ A claim transaction takes a short advisory lock, selects due active rows with `F
 
 The timeout covers DNS, connection, response, and same-host redirects. Conditional request headers travel only to that host. An accepted 200 updates validators only after successful parsing and persistence. A 304 advances the source schedule without reprocessing articles. Failure leaves existing validators and last success intact. The next attempt is scheduled with capped exponential delay and jitter, respecting valid `Retry-After` for up to 24 hours. Failures are isolated by source. Shutdown cancels requests and waits for the cycle to settle.
 
-A cycle removes up to 1,000 completed logs older than the configured window. Operations retain individual attempts for 14 days by default. Registered sources and articles remain until the operator applies a publisher-removal or retention policy. Pausing a source leaves its collected articles available. The read API omits internal endpoints, lease information, validators, and error details.
+The hosted daily cleanup removes up to 1,000 completed logs older than seven days. Local cycles can expire logs on the same default window. The V1 cleanup applies seven-day article retention and honors active references. Registered sources remain in the catalog. Pausing a source leaves its collected articles available. The read API omits internal endpoints, lease information, validators, and error details.
 
 ## Security and configuration
 
@@ -71,7 +71,7 @@ Outbound fetching accepts HTTPS on port 443 for named hosts. It rejects URL cred
 | `JARVIS_DISCOVERY_HOST_GAP_MS` | `3000` between polling starts on the same hostname. |
 | `JARVIS_DISCOVERY_LOG_DAYS` | `14` days for completed operational logs. |
 
-For a future serverless deployment, keep the in-process scheduler off. Supabase Cron can call a dedicated internal HTTPS job endpoint on the deployment that validates a service-only credential or expiring signed request before running exactly one bounded `runCycle`. Set batch size and timeouts below the deployment deadline, pass request cancellation to the poller, and use an ingestion-only database role. The ordinary app token must not authorize that endpoint. Cron and this administrative route remain deployment work.
+In hosted mode Supabase Cron signs requests to `POST /internal/jobs/discovery` for one bounded collection pass. Follow the [V1 deployment guide](PRODUCTION_V1.md) to configure the service credential and leave the local interval disabled.
 
 ## Authenticated read API
 
@@ -92,3 +92,7 @@ Phase 4B uses shared article IDs, topics, timestamps, and sanitized text for ind
 ## Automatic registry admission
 
 The Phase 4C worker can reuse this registry, stage a validated feed for operator review, or register an eligible feed when its hostname is approved by operator policy. It shares per-host leases with the poller and uses the same parser and source registration persistence. Its search and AI steps are independent from collector cycles. [Source Discovery](SOURCE_DISCOVERY.md)
+
+## Production V1
+
+V1 defaults new feeds to an hourly interval. Verified corrections from the primary publisher update shared article metadata. Supabase Cron drives bounded polling and daily reference-safe retention. [Production operation](PRODUCTION_V1.md)

@@ -3,6 +3,7 @@ import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
 import { ApiError } from '../http';
 import { normalized, words } from '../radar/candidates';
+import { subscriptionArticles } from './signals';
 import { cooldownMs, coverageKey, publicPhrase, resolutionKey, type Job, type Subscription, type Topic } from './types';
 
 const missing = () => new ApiError(404, 'NOT_FOUND', 'This watchlist item is unavailable.');
@@ -110,8 +111,15 @@ export class TopicCatalog {
         const other = await tx<Subscription>('jarvis_watchlists').where({ user_id: owner, enabled: true, topic_id: topicId }).whereNot({ id }).first('id');
         if (other) throw duplicate();
         await mine.update({ topic_id: topicId, discovery_key: normalized(label) });
-        await ensureCoverage(tx, topicId, owner);
-        return { state: 'queued' };
+        const topic = await tx<Topic>('jarvis_topics').where({ id: topicId }).first();
+        const covered = topic && assessCoverage(topic.facets, await freshMappings(tx, topicId).select('m.facets')).state === 'covered';
+        if (!covered) {
+          await ensureCoverage(tx, topicId, owner);
+          await tx('jarvis_topic_jobs').where({ key: coverageKey(topicId) }).whereIn('state', ['complete', 'failed', 'unavailable'])
+            .where('updated_at', '<', new Date(Date.now() - cooldownMs))
+            .update({ state: 'pending', next_at: new Date(), failures: 0 });
+        }
+        return { key: covered ? null : coverageKey(topicId), topicId };
       }
       if (!request) {
         const count = await tx('jarvis_topic_jobs').where({ requested_by: owner, kind: 'resolve' }).count<{ count: string }[]>('* as count').first();
@@ -119,7 +127,7 @@ export class TopicCatalog {
       }
       await tx('jarvis_topic_jobs').insert({ key, kind: 'resolve', label, requested_by: owner }).onConflict('key').ignore();
       await mine.update({ discovery_key: normalized(label) });
-      return { state: 'queued' };
+      return { key, topicId: null };
     });
   }
 
@@ -132,18 +140,16 @@ export class TopicCatalog {
     const options = job?.choices?.length ? await this.db<Topic>('jarvis_topics').whereIn('id', job.choices).select('id', 'name') : [];
     const sources = topic ? await freshMappings(this.db, topic.id).orderBy('s.name')
       .select('s.name', 'm.facets', 'm.origin').limit(12) : [];
-    const ready = topic && sources.length ? !!await this.db('jarvis_articles as a').whereExists(
-      freshMappings(this.db, topic.id).select(1).whereRaw('m.source_id = any(a.attribution_ids)'),
-    ).first('a.id') : false;
+    const ready = !!topic && (await subscriptionArticles(this.db, watch)).length > 0;
     const consent = await this.db('jarvis_preferences as p').where('p.user_id', owner).whereRaw(consentSql).first('p.user_id');
     const coverageMeasured = sources.length > 0 || !!job && job.coverage !== 'unknown';
     return {
       state: !watch.discovery_key ? topic ? 'linked' : 'local' : !consent ? 'consent_off'
-        : job?.state === 'complete' && !topic ? 'already_followed' : job?.state ?? 'pending',
+        : job?.state === 'complete' && !topic ? 'already_followed' : job?.state ?? (topic ? 'linked' : 'pending'),
       coverage: topic && coverageMeasured ? assessCoverage(topic.facets, sources).state : 'unknown',
       topicName: topic?.name ?? null,
       facets: topic?.facets ?? [], sources, options, ready, pendingReviews: job?.review?.length ?? 0,
-      schedulerEnabled: this.config.topics.enabled,
+      schedulerEnabled: this.config.topics.enabled || !!this.config.cronSecret,
     };
   }
 

@@ -23,9 +23,19 @@ export async function storeArticles(tx: Knex.Transaction, source: Source, items:
   await tx.raw('select pg_advisory_xact_lock(4849158, 42)');
   const entries = items.map(item => ({ item, ...identities(source.id, item) }));
   const keys = [...new Set(entries.flatMap(entry => entry.keys))];
+  const tombstones = await tx.schema.hasTable('jarvis_article_tombstones');
+  const retired = new Set<string>();
+  if (tombstones) {
+    const rows = await tx('jarvis_article_tombstones').whereIn('identity_key', keys).where('expires_at', '>', now)
+      .select<{ identity_key: string; expires_at: Date }[]>('identity_key', 'expires_at');
+    for (const row of rows) retired.add(row.identity_key);
+    const renew = rows.filter(row => +row.expires_at - +now < 7 * 86_400_000).map(row => row.identity_key);
+    if (renew.length) await tx('jarvis_article_tombstones').whereIn('identity_key', renew)
+      .update({ expires_at: new Date(+now + 30 * 86_400_000) });
+  }
   const matches = await tx<ArticleRow>('jarvis_articles').whereRaw('identity_keys && ?::text[]', [keys])
-    .select('id', 'identity_keys', 'attribution_ids');
-  const byKey = new Map<string, Pick<ArticleRow, 'id' | 'identity_keys' | 'attribution_ids'>>();
+    .select('*');
+  const byKey = new Map<string, ArticleRow>();
   for (const row of matches) for (const key of row.identity_keys) byKey.set(key, row);
 
   let inserted = 0;
@@ -42,22 +52,36 @@ export async function storeArticles(tx: Knex.Transaction, source: Source, items:
       duplicates++;
       const nextKeys = [...new Set([...existing.identity_keys, ...aliases])].slice(0, 64);
       const attributions = [...new Set([...existing.attribution_ids, source.id])].slice(0, 32);
-      if (nextKeys.length !== existing.identity_keys.length || attributions.length !== existing.attribution_ids.length) {
+      const ownArticle = existing.source_id === source.id && (
+        existing.canonical_url === item.canonicalUrl || (!!item.externalId && item.externalId === existing.external_id &&
+          new URL(existing.canonical_url).hostname === new URL(item.canonicalUrl).hostname));
+      const topics = [...new Set([...item.topics, ...source.topics])].slice(0, 16);
+      const next = ownArticle ? {
+        title: item.title, excerpt: item.excerpt || existing.excerpt,
+        content: item.content ?? existing.content, author: item.author ?? existing.author,
+        image: item.image ?? existing.image, topics: topics.length ? topics : existing.topics,
+        language: item.language ?? source.language ?? existing.language,
+        published_at: item.publishedAt ?? existing.published_at,
+      } : {};
+      const corrected = Object.entries(next).some(([key, value]) =>
+        JSON.stringify(value) !== JSON.stringify(existing[key as keyof ArticleRow]));
+      if (corrected || nextKeys.length !== existing.identity_keys.length || attributions.length !== existing.attribution_ids.length) {
         await tx<ArticleRow>('jarvis_articles').where({ id: existing.id }).update({
-          identity_keys: nextKeys, attribution_ids: attributions, updated_at: now,
+          ...next, identity_keys: nextKeys, attribution_ids: attributions, updated_at: now,
         });
-        existing.identity_keys = nextKeys;
-        existing.attribution_ids = attributions;
+        Object.assign(existing, next, { identity_keys: nextKeys, attribution_ids: attributions });
         for (const key of nextKeys) byKey.set(key, existing);
       }
       continue;
     }
+    if (aliases.some(key => retired.has(key))) { duplicates++; continue; }
+    if (tombstones && item.publishedAt && +item.publishedAt <= +now - 7 * 86_400_000) continue;
     const [row] = await tx<ArticleRow>('jarvis_articles').insert({
       source_id: source.id, external_id: item.externalId, canonical_url: item.canonicalUrl, title: item.title,
       excerpt: item.excerpt, content: item.content, author: item.author, image: item.image, fingerprint,
       identity_keys: aliases, attribution_ids: [source.id], topics: [...new Set([...item.topics, ...source.topics])].slice(0, 16),
       language: item.language ?? source.language, published_at: item.publishedAt, fetched_at: now,
-    }).returning(['id', 'identity_keys', 'attribution_ids']);
+    }).returning('*');
     for (const key of row.identity_keys) byKey.set(key, row);
     inserted++;
   }

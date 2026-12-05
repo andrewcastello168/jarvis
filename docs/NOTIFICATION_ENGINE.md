@@ -34,3 +34,7 @@ pnpm --filter @jarvis/api proactive prune
 | Update schedule, push, quiet hours and previews | `PATCH /preferences` |
 
 Briefings expire after 30 days, and Radar or insight events after seven days. Delivery metadata is bounded by event retention and a 30-day upper limit. Revoked device rows without tokens can be pruned after 90 days. The scheduler and `prune` command delete expired rows in bounded batches. Local tests cover provider submission and receipts without real APNs, FCM, Expo or InferHub credentials. Native permission prompts, real lock-screen display and native tap handling require an actual configured device.
+
+## Production V1
+
+V1 runs submission and due receipt checks in the bounded notification Cron pass. Daily cleanup runs directly in PostgreSQL. [Production operation](PRODUCTION_V1.md)

@@ -9,6 +9,7 @@ import { readRadarConfig } from './radar/config';
 import { readDiscoveryConfig } from './discovery/config';
 
 const schema = z.object({
+  JARVIS_CRON_SECRET: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
   JARVIS_JWT_SECRET: z.string().regex(/^[a-fA-F0-9]{64}$/),
   JARVIS_ACCESS_TTL_SECONDS: z.coerce.number().int().min(1).max(3600).default(900),
   JARVIS_REFRESH_TTL_SECONDS: z.coerce.number().int().min(60).max(7776000).default(2592000),
@@ -33,7 +34,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
       throw new Error('JARVIS_WEB_ORIGINS requires exact HTTPS origins or loopback HTTP origins');
     }
   }
+  const serverless = env.VERCEL === '1' || env.NODE_ENV === 'production';
   return {
+    serverless, cronSecret: value.JARVIS_CRON_SECRET,
     jwtSecret: Buffer.from(value.JARVIS_JWT_SECRET, 'hex'),
     accessTtl: value.JARVIS_ACCESS_TTL_SECONDS,
     refreshTtl: value.JARVIS_REFRESH_TTL_SECONDS,
@@ -42,10 +45,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     webOrigins,
     contextTokens: value.JARVIS_CONTEXT_TOKENS,
     ai: readAiConfig(env),
-    discovery: readDiscoveryConfig(env),
-    radar: readRadarConfig(env),
-    topics: topicConfig(env),
-    proactive: readProactiveConfig(env),
+    discovery: { ...readDiscoveryConfig(env), ...(serverless && { enabled: false }) },
+    radar: { ...readRadarConfig(env), ...(serverless && { enabled: false }) },
+    topics: { ...topicConfig(env), ...(serverless && { enabled: false }) },
+    proactive: { ...readProactiveConfig(env), ...(serverless && { enabled: false }) },
     plugins: readPluginConfig(env),
   };
 }

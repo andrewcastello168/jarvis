@@ -35,4 +35,8 @@ pnpm --filter @jarvis/api topics approve <topic-uuid> 'https://approved.example.
 pnpm --filter @jarvis/api topics reexpand <topic-uuid>
 ```
 
-Use the scheduler for a local opt-in or call the bounded command from an operator-managed worker. A future Supabase Cron setup could wake that worker by an authenticated private dispatch, with an independent JARVIS database role. This phase provisions no remote infrastructure. Live Brave, live InferHub and real publisher eligibility require separate verification and approved credentials. [Topic lifecycle and fixture](TOPIC_ENGINE.md)
+Use the local opt-in scheduler or bounded operator command in development. In hosted mode [Supabase Cron](PRODUCTION_V1.md) signs requests only when eligible jobs are pending. Registering the SQL is a separate deployment step. Live Brave, live InferHub and real publisher eligibility require separate verification and approved credentials. [Topic lifecycle and fixture](TOPIC_ENGINE.md)
+
+## Production V1
+
+V1 attempts an immediate bounded pass with consent and continues durable eligible jobs through Supabase Cron. Existing shared coverage bypasses external discovery. [Production operation](PRODUCTION_V1.md)

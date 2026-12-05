@@ -106,7 +106,7 @@ export class ProactiveEngine {
         if (!state) return;
         if (scope === 'briefings') await tx('jarvis_briefings').where({ user_id: lease.user_id, status: 'generating' })
           .where('request_id', tx('jarvis_proactive_state').where({ user_id: lease.user_id }).select('request_id'))
-          .update({ status: signal.aborted ? 'queued' : 'failed', updated_at: now });
+          .update({ status: tx.raw("case when generation_attempts < 3 then 'queued' else 'failed' end"), updated_at: now });
         await tx('jarvis_proactive_state').where({ user_id: lease.user_id }).update({ [nextColumn(scope)]: new Date(+now + 5 * minute) });
       });
       return 'failed';
@@ -144,7 +144,14 @@ export class ProactiveEngine {
         const id = await this.insert(tx, user, date, current.zone, 'daily', now);
         briefing = (await rows.clone().where({ id }).first())!;
       }
-      await tx('jarvis_briefings').where({ id: briefing.id }).update({ status: 'generating', timezone: current.zone, updated_at: now });
+      if (briefing.generation_attempts >= 3) {
+        await tx('jarvis_briefings').where({ id: briefing.id }).update({ status: 'failed', updated_at: now });
+        await schedule(tomorrow);
+        return null;
+      }
+      await tx('jarvis_briefings').where({ id: briefing.id }).update({
+        status: 'generating', timezone: current.zone, updated_at: now, generation_attempts: briefing.generation_attempts + 1,
+      });
       await tx('jarvis_proactive_state').where({ user_id: user }).update({ request_id: briefing.request_id });
       return { current, briefing, date, tomorrow };
     });
@@ -164,7 +171,7 @@ export class ProactiveEngine {
     const inputHash = fingerprint([policy, date, selected.map(item => [item.id, item.excerpt, item.score]), insight]);
     let articles = input.local;
     let model: { provider: string; id: string } | undefined;
-    if (selected.length && !briefing.ai_started_at && current.prefs.briefingAiConsent && this.brain.canRun('daily_briefing')) {
+    if (this.config.proactive.briefingAiEnabled && selected.length && !briefing.ai_started_at && current.prefs.briefingAiConsent && this.brain.canRun('daily_briefing')) {
       const marked = await this.db.transaction(async tx => {
         const flags = await settings(tx, user, true);
         if (!flags?.prefs.briefing || !flags.prefs.briefingAiConsent || !flags.personalized ||
@@ -188,6 +195,7 @@ export class ProactiveEngine {
     }
     signal.throwIfAborted();
     return this.db.transaction(async tx => {
+      await tx.raw('select pg_advisory_xact_lock_shared(4849158, 81)');
       const finished = clock();
       const latest = await settings(tx, user, true);
       if (!latest?.prefs.briefing || localTime(finished, latest.zone).day !== date ||
@@ -221,6 +229,7 @@ export class ProactiveEngine {
   private alert(lease: Lease, now: Date) {
     const user = lease.user_id;
     return this.db.transaction(async tx => {
+      await tx.raw('select pg_advisory_xact_lock_shared(4849158, 81)');
       const current = await settings(tx, user, true);
       if (!await this.owns(tx, lease, now).forUpdate().first()) return 'stale';
       const row = tx('jarvis_proactive_state').where({ user_id: user });

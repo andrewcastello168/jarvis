@@ -9,7 +9,7 @@ import { useAiResource } from './ai';
 
 type Preferences = AccountPreferences['notifications'];
 type Delivery = {
-  mode: 'disabled' | 'mock' | 'expo'; activeDevices: number;
+  mode: 'disabled' | 'mock' | 'expo'; activeDevices: number; briefingLocalTime: string; briefingAiAvailable: boolean;
   latestAttempt: { state: 'queued' | 'submitted' | 'accepted' | 'failed' | 'ambiguous' | 'cancelled'; mode: 'mock' | 'expo' } | null;
 };
 const deliveryLabels = {
@@ -17,7 +17,7 @@ const deliveryLabels = {
   failed: 'Delivery failed', ambiguous: 'Delivery could not be confirmed', cancelled: 'Delivery cancelled',
 };
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-type Times = Pick<Preferences, 'briefingTime' | 'quietStart' | 'quietEnd'>;
+type Times = Pick<Preferences, 'quietStart' | 'quietEnd'>;
 
 export function NotificationSettings() {
   const { account, client, online, savePreferences } = useJarvis();
@@ -37,12 +37,15 @@ export function NotificationSettings() {
   });
   const canEnable = Platform.OS !== 'web' && push && online && status.data?.mode !== 'disabled';
   const latestAttempt = status.data?.latestAttempt;
+  const briefingTime = status.data?.briefingLocalTime ?? '07:00';
+  const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
+    .format(new Date('2000-01-01T' + briefingTime + ':00Z'));
 
   return <View style={styles.stack}>
     <SectionHeading title="Schedule" />
     <Option label="Daily briefing" selected={prefs.briefing} onPress={() => save({ briefing: !prefs.briefing })} />
     <Option label="Skip notifications for quiet briefings" selected={prefs.skipQuietBriefing} onPress={() => save({ skipQuietBriefing: !prefs.skipQuietBriefing })} />
-    <Copy tone="muted">Delivery uses {account.profile.timezone}. Enter times in 24-hour format.</Copy>
+    <Copy tone="muted">Briefings are prepared around {clock} local time ({account.profile.timezone}). Enter quiet hours in 24-hour format.</Copy>
     <Schedule initial={prefs} save={save} busy={action.busy || !online} />
     <Copy tone="muted">Give quiet hours the same start and end time to turn them off.</Copy>
     <SectionHeading title="Alerts" />
@@ -53,9 +56,11 @@ export function NotificationSettings() {
       {[0, 1, 2, 3, 4].map(count => <Option key={count} label={`${count} ${count === 1 ? 'alert' : 'alerts'}`}
         selected={prefs.maxDailyAlerts === count} onPress={() => save({ maxDailyAlerts: count })} />)}
     </View>
-    <SectionHeading title="Briefing AI" />
-    <Option label="Allow AI to select briefing excerpts" selected={prefs.briefingAiConsent} onPress={() => save({ briefingAiConsent: !prefs.briefingAiConsent })} />
-    <Copy tone="muted">The configured AI provider receives public snippets and match categories. Personal notes and project titles stay in JARVIS.</Copy>
+    {status.data?.briefingAiAvailable && <>
+      <SectionHeading title="Briefing AI" />
+      <Option label="Allow AI to select briefing excerpts" selected={prefs.briefingAiConsent} onPress={() => save({ briefingAiConsent: !prefs.briefingAiConsent })} />
+      <Copy tone="muted">The configured AI provider receives public snippets and match categories. Personal notes and project titles stay in JARVIS.</Copy>
+    </>}
     <SectionHeading title="Device delivery" />
     <Option label="Push notifications" selected={prefs.push} onPress={() => {
       setRegistration(undefined);
@@ -81,19 +86,17 @@ export function NotificationSettings() {
 }
 
 function Schedule({ initial, save, busy }: { initial: Times; save: (value: Times) => void; busy: boolean }) {
-  const [time, setTime] = useState(initial.briefingTime);
   const [start, setStart] = useState(initial.quietStart);
   const [end, setEnd] = useState(initial.quietEnd);
-  const changed = time !== initial.briefingTime || start !== initial.quietStart || end !== initial.quietEnd;
-  const valid = [time, start, end].every(value => timePattern.test(value));
+  const changed = start !== initial.quietStart || end !== initial.quietEnd;
+  const valid = [start, end].every(value => timePattern.test(value));
   return <View style={styles.stack}>
-    <Field label="Briefing time" value={time} onChangeText={setTime} maxLength={5} autoCorrect={false} />
     <View style={styles.choices}>
       <View style={styles.input}><Field label="Quiet hours start" value={start} onChangeText={setStart} maxLength={5} autoCorrect={false} /></View>
       <View style={styles.input}><Field label="Quiet hours end" value={end} onChangeText={setEnd} maxLength={5} autoCorrect={false} /></View>
     </View>
     <Button label="Save schedule" kind="outline" disabled={!valid || !changed || busy}
-      onPress={() => save({ briefingTime: time, quietStart: start, quietEnd: end })} />
+      onPress={() => save({ quietStart: start, quietEnd: end })} />
   </View>;
 }
 

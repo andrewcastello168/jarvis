@@ -274,7 +274,8 @@ test('opted-in routing sends only structural features and falls back under budge
 
 test('briefing opt-in is independent and revoking read access removes both new use and saved results', async () => {
   await scope(owner, 'briefing:read');
-  await request('/preferences', owner, 'PATCH', { notifications: { briefing: true, briefingTime: '00:00' } });
+  await db('jarvis_proactive_policy').where({ singleton: true }).update({ briefing_local_time: '00:00' });
+  await request('/preferences', owner, 'PATCH', { notifications: { briefing: true } });
   const now = new Date(Date.now() + 1000);
   assert.equal(await app.get(ProactiveEngine).runOne('briefings', active(), now, owner.userId), 'ready');
   const brief = await request('/briefings/latest', owner);

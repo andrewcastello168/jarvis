@@ -74,7 +74,7 @@ function publicGoal(row: GoalRow) {
 
 function publicPreferences(row: PreferencesRow) {
   return {
-    theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications },
+    theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications, briefingTime: notificationDefaults.briefingTime },
     discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
     voice: { enabled: true, transcript: false, haptics: true, language: 'account', rate: 1, voiceId: null,
       autoPlayback: true, autoSubmit: false, continuous: false, ...row.voice },
@@ -203,7 +203,8 @@ export class PersonalService {
       if (!row) throw missing();
       const [updated] = await trx<PreferencesRow>('jarvis_preferences').where({ user_id: userId }).update({
         theme: input.theme ?? row.theme,
-        notifications: { ...row.notifications, ...input.notifications },
+        notifications: Object.fromEntries(Object.entries({ ...row.notifications, ...input.notifications })
+          .filter(([key]) => key !== 'briefingTime')),
         discovery: { ...row.discovery, ...input.discovery },
         privacy: { ...row.privacy, ...input.privacy },
         voice: { ...row.voice, ...input.voice },

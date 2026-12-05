@@ -34,10 +34,14 @@ All operations are authenticated. Viewing Home or history causes no generation. 
 
 ## Local operation
 
-Run the Phase 5 migration on local PostgreSQL. Use `pnpm --filter @jarvis/api proactive briefings` and `pnpm --filter @jarvis/api proactive alerts` for separate bounded passes. Set `JARVIS_PROACTIVE_SCHEDULER=true` for an opt-in local loop. `JARVIS_PROACTIVE_TICK_MS` defaults to 30000 and `JARVIS_PROACTIVE_BATCH` to five. The Radar alert threshold is set with `JARVIS_PROACTIVE_ALERT_THRESHOLD`. A future deployment can use a dedicated worker or an authenticated private invocation from Supabase Cron. Deploy the worker with bounded concurrency and provision a separate role manually. This repository does not provision remote infrastructure. [Database](DATABASE.md#phase-5-proactive-intelligence) · [Notification Engine](NOTIFICATION_ENGINE.md)
+Run the Phase 5 migration on local PostgreSQL. Use `pnpm --filter @jarvis/api proactive briefings` and `pnpm --filter @jarvis/api proactive alerts` for separate bounded passes. Set `JARVIS_PROACTIVE_SCHEDULER=true` for an opt-in local loop. `JARVIS_PROACTIVE_TICK_MS` defaults to 30000 and `JARVIS_PROACTIVE_BATCH` to five. The Radar alert threshold is set with `JARVIS_PROACTIVE_ALERT_THRESHOLD`. Hosted [Supabase Cron](PRODUCTION_V1.md) calls the authenticated, bounded proactive route. The local interval is disabled on Vercel. [Database](DATABASE.md#phase-5-proactive-intelligence) · [Notification Engine](NOTIFICATION_ENGINE.md)
 
 ## Verification
 
 The local scenario ranks an article through the existing Radar worker, generates and persists a consented mock briefing, creates a separate unread event, submits it to mock delivery and fetches a simulated receipt. It verifies the owned briefing and article through the notification route, then repeats the worker pass to check that the same briefing, event, delivery and AI request are not duplicated.
 
 Chromium exercised schedule changes, the empty and populated notification center, read tracking, simulated push-link routing, briefing history and article details at 320, 390 and 430 px. The screenshots use local sources and a disposable account. [Dark](screenshots/phase-5-dark.jpg) · [Light](screenshots/phase-5-light.jpg)
+
+## Production V1
+
+V1 uses a single database-backed local briefing hour. Mobile synchronizes the IANA timezone and failed work can retry the same daily row within its local day. [Production operation](PRODUCTION_V1.md)

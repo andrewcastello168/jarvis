@@ -55,14 +55,15 @@ export class ProactiveController {
   async latest(@Req() { identity }: AuthenticatedRequest) {
     const current = await settings(this.db, identity.userId);
     const now = new Date();
-    const schedulerEnabled = this.config.proactive.enabled;
+    const schedulerEnabled = this.config.proactive.enabled || !!this.config.cronSecret;
     const insight = current?.personalized && current.prefs.personalInsights ? await this.latestInsight(identity.userId) : null;
-    if (!current?.prefs.briefing) return { state: 'disabled', briefing: null, nextAt: null, insight, schedulerEnabled };
+    if (!current?.prefs.briefing) return { state: 'disabled', briefing: null, nextAt: null, insight, schedulerEnabled,
+      briefingLocalTime: current?.prefs.briefingTime ?? '07:00' };
     const { day: date } = localTime(now, current.zone);
     const row = await this.briefings(identity.userId, now).where({ local_date: date }).orderBy('created_at', 'desc').orderBy('kind', 'desc').first();
     return {
       state: row?.status ?? 'waiting', briefing: row ? await this.briefingView(row, current.personalized) : null, insight,
-      nextAt: localInstant(date, current.prefs.briefingTime, current.zone), schedulerEnabled,
+      nextAt: localInstant(date, current.prefs.briefingTime, current.zone), schedulerEnabled, briefingLocalTime: current.prefs.briefingTime,
     };
   }
 
@@ -133,15 +134,17 @@ export class ProactiveController {
   @Get('notifications/delivery')
   async status(@Req() { identity }: AuthenticatedRequest) {
     const now = new Date();
-    const [count, last] = await Promise.all([
+    const [count, last, current] = await Promise.all([
       this.db('jarvis_devices as d').where({ 'd.user_id': identity.userId }).whereNull('d.revoked_at')
         .where('d.last_seen_at', '>=', new Date(+now - 60 * day))
         .whereExists(activeFamily(this.db, now).whereRaw('s.user_id = d.user_id and s.family_id = d.family_id').select(1))
         .count('* as total').first(),
       this.db('jarvis_notification_history').where({ user_id: identity.userId })
         .orderBy('created_at', 'desc').first('state', 'provider', 'updated_at'),
+      settings(this.db, identity.userId),
     ]);
-    return { mode: this.delivery.mode, activeDevices: Number(count?.total ?? 0),
+    return { mode: this.delivery.mode, briefingLocalTime: current?.prefs.briefingTime ?? '07:00',
+      briefingAiAvailable: this.config.proactive.briefingAiEnabled, activeDevices: Number(count?.total ?? 0),
       latestAttempt: last ? { state: last.state === 'sending' ? 'queued' : last.state, mode: last.provider, updatedAt: last.updated_at } : null };
   }
 

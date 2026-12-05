@@ -7,9 +7,9 @@ import { presentArticles } from '../discovery/controller';
 import type { ArticleRow } from '../discovery/types';
 import { ApiError, type AuthenticatedRequest, validate } from '../http';
 import { calendarDate, topicSchema, uuid } from '../schemas';
-import { articleQuery, matching, normalized } from './candidates';
+import { normalized } from './candidates';
 import { exactTopic } from '../topics/catalog';
-import { subscriptionSignals } from '../topics/signals';
+import { subscriptionArticles } from '../topics/signals';
 import { RadarRanking } from './ranking';
 import { utcDay, type Feedback, type Method, type RadarState, type RecommendationType, type Watchlist } from './types';
 
@@ -89,7 +89,7 @@ export class RadarController {
       runs >= this.config.radar.runsPerDay ? resetAt : 0);
     return {
       personalized: settings.personalized, consent: settings.consent, scoringAvailable: this.ranking.configured(),
-      schedulerEnabled: this.config.radar.enabled, running: !!row?.lease_until && +row.lease_until > now,
+      schedulerEnabled: this.config.radar.enabled || !!this.config.cronSecret, running: !!row?.lease_until && +row.lease_until > now,
       queued: !!row?.requested_at && (!row.last_ranked_at || +row.requested_at > +row.last_ranked_at),
       lastOutcome: row?.last_outcome ?? null, lastRankedAt: row?.last_ranked_at ?? null,
       nextRefreshAt: nextRequest > now ? new Date(nextRequest) : null,
@@ -175,10 +175,7 @@ export class RadarController {
     const { limit, offset } = validate(page, raw);
     const row = await this.db<Watchlist>('jarvis_watchlists').where({ user_id: identity.userId, id: validate(uuid, id) }).first();
     if (!row) throw missing();
-    const signals = await subscriptionSignals(this.db, [row]);
-    const query = articleQuery(this.db, signals).orderByRaw('coalesce(published_at, fetched_at) desc').orderBy('id');
-    // Search a bounded lexical window. Apply exact matching to the normalized article and its topics.
-    const articles = (await query.limit(600)).filter(item => signals.some(signal => matching(signal, item) === 'exact'));
+    const articles = await subscriptionArticles(this.db, row);
     return { items: await presentArticles(this.db, articles.slice(offset, offset + limit)), hasMore: articles.length > offset + limit };
   }
 
@@ -193,6 +190,7 @@ export class RadarController {
     const data = validate(feedbackPatch, body);
     const scope = { user_id: identity.userId, article_id: articleId };
     return this.db.transaction(async tx => {
+      await tx.raw('select pg_advisory_xact_lock_shared(4849158, 81)');
       if (!await tx('jarvis_articles').where({ id: articleId }).first('id')) throw missing();
       await tx<Feedback>('jarvis_feedback').insert(scope).onConflict(['user_id', 'article_id']).ignore();
       const previous = await tx<Feedback>('jarvis_feedback').where(scope).forUpdate().first();

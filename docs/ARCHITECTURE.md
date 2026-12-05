@@ -84,3 +84,7 @@ The trusted registry and owner-scoped engine authorize one bounded tool per expl
 ## Phase 7 Voice Assistant
 
 Voice Mode uses device recognition and submits only the final text to the existing Assistant stream. It reuses the voice conversation channel, context policies, and text inference ledger. The platform speech engine can automatically read a completed reply. [Voice Mode](VOICE_ENGINE.md)
+
+## Production V1
+
+V1 adds a TLS-enabled hosted connection, signed bounded job endpoints and database-owned Cron scheduling. Hosted instances suppress the local timer loops. [Production operation](PRODUCTION_V1.md)
