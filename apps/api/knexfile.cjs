@@ -12,11 +12,13 @@ const migrations = {
 
 function verifyHostedSchema(connection, done) {
   connection.query('select current_schema() as schema', (error, result) => {
-    if (error) return done(error, connection);
-    if (result.rows[0]?.schema !== 'jarvis') {
-      return done(new Error('The hosted database role must default to the jarvis schema.'), connection);
+    const failure = error ?? (result.rows[0]?.schema === 'jarvis' ? null :
+      new Error('The hosted database role must default to the jarvis schema.'));
+    if (failure) {
+      connection.end(() => done(failure));
+      return;
     }
-    return done(null, connection);
+    done(null, connection);
   });
 }
 
