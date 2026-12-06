@@ -19,9 +19,9 @@ type BriefingItem = { id: string; kind: 'daily' | 'manual'; localDate: string; t
 type BriefingData = BriefingItem & { articles: Article[]; insight: Insight | null; pluginActivity?: PluginActivity | null };
 type Latest = {
   state: BriefingStatus | 'disabled' | 'waiting'; briefing: BriefingData | null; insight?: Insight | null; nextAt: string | null;
-  schedulerEnabled: boolean;
+  schedulerEnabled: boolean; previous?: BriefingItem | null;
 };
-type Notification = { id: string; title: string; body: string; kind: 'briefing' | 'radar' | 'insight'; readAt: string | null;
+export type Notification = { id: string; title: string; body: string; kind: 'briefing' | 'radar' | 'insight'; readAt: string | null;
   createdAt: string; target: Target | null; related: { id: string; title: string }[] };
 const notificationIcon = { briefing: BookOpen, radar: Radio, insight: Sparkles };
 const progress = (status?: string) => status === 'queued' || status === 'generating';
@@ -129,10 +129,10 @@ export function Briefing() {
       {!online && <Notice text="You’re offline. Connect to check for updates." />}
       {result.error && <DataError message={result.error} retry={result.refresh} />}
       {!data && !result.error && <LoadingView />}
-      {data?.state === 'disabled' && <StateView icon={CalendarClock} title="Briefings are off." description="Choose when you’d like your daily briefing."
+      {data?.state === 'disabled' && <StateView icon={CalendarClock} title="Briefings are off." description="Enable your daily briefing in notification settings."
         action="Notification settings" onPress={() => router.push('/preference/notifications')} />}
       {data?.state === 'waiting' && <StateView icon={BookOpen} title="Today’s briefing isn’t ready."
-        description={data.schedulerEnabled ? `Your local schedule is ${time}.` : 'Briefings are processed by an operator run in this environment.'} />}
+        description={data.schedulerEnabled ? `Today’s briefing is scheduled around ${time} local time.` : 'Briefings are processed by an operator run in this environment.'} />}
       {data?.briefing && <BriefingBody data={data.briefing} />}
       {data && data.state !== 'disabled' && <Button kind="outline" label={progress(data.state) ? 'Check briefing status' :
         data.state === 'ready' ? 'Request a refresh' : 'Request briefing'}

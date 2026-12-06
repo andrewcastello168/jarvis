@@ -6,7 +6,8 @@ import { abortable, safeEtag, safeModified } from './http';
 import { storeArticles } from './store';
 import { DiscoveryError, type FeedResponse, type FeedTransport, type ParsedFeed, type PollLog, type Source } from './types';
 
-type Claim = { source: Source; token: string; started: Date };
+type Claim = { source: Source; token: string; started: Date; hourly: boolean };
+const hourMs = 60 * 60 * 1000;
 type PollResult = { sourceId: string; outcome: Exclude<PollLog['outcome'], 'running' | 'lease_expired'> | 'stale'; metrics?: {
   fetched: number; inserted: number; duplicates: number; skipped: number;
 }; error?: string };
@@ -38,19 +39,20 @@ export class DiscoveryPoller {
 
   constructor(private readonly db: Knex, private readonly config: DiscoveryConfig, private readonly transport: FeedTransport) {}
 
-  async runCycle(signal: AbortSignal, sourceId?: string): Promise<PollResult[]> {
+  async runCycle(signal: AbortSignal, sourceId?: string,
+    { retainLogs = true, dueOnly = false, hourly = false } = {}): Promise<PollResult[]> {
     const results: PollResult[] = [];
     const cap = sourceId ? 1 : this.config.batchSize;
     while (results.length < cap && !signal.aborted) {
-      const leases = await this.claim(Math.min(this.config.concurrency, cap - results.length), sourceId);
+      const leases = await this.claim(Math.min(this.config.concurrency, cap - results.length), sourceId, dueOnly, hourly);
       if (!leases.length) break;
       results.push(...await Promise.all(leases.map(lease => this.poll(lease, signal))));
     }
-    if (!signal.aborted) await this.retainLogs();
+    if (retainLogs && !signal.aborted) await this.retainLogs();
     return results;
   }
 
-  private async claim(limit: number, sourceId?: string) {
+  private async claim(limit: number, sourceId: string | undefined, dueOnly: boolean, hourly: boolean) {
     return this.db.transaction(async tx => {
       await tx.raw('select pg_advisory_xact_lock(4849158, 41)');
       const now = await databaseTime(tx);
@@ -63,7 +65,7 @@ export class DiscoveryPoller {
         query.whereNotExists(tx('jarvis_topic_jobs as j').select(1).whereRaw('j.outbound_host = s.endpoint_host').where('j.outbound_until', '>', now));
       }
       if (sourceId) query.where('s.id', sourceId);
-      else query.where('s.next_poll_at', '<=', now);
+      if (!sourceId || dueOnly) query.where('s.next_poll_at', '<=', now);
       const rows = await query.orderBy('s.next_poll_at').orderBy('s.id').limit(limit * 8).forUpdate('s').skipLocked();
       const leased: Claim[] = [];
       const hosts = new Set<string>();
@@ -80,7 +82,7 @@ export class DiscoveryPoller {
         await tx<PollLog>('jarvis_polling_logs').insert({
           source_id: source.id, attempt_id: token, outcome: 'running', started_at: now,
         });
-        leased.push({ source, token, started: now });
+        leased.push({ source, token, started: now, hourly });
       }
       return leased;
     });
@@ -135,8 +137,12 @@ export class DiscoveryPoller {
         duration_ms: Math.max(0, +completed - +started), completed_at: completed,
         error_code: issue?.code ?? null, error_message: issue?.message ?? null,
       });
+      // An hourly Cron pass can start a few seconds later than its next scheduled invocation.
+      const interval = nextDelay(owned, error);
+      const next = claim.hourly && !error && interval === hourMs
+        ? (Math.floor(+completed / hourMs) + 1) * hourMs : +completed + interval;
       await tx<Source>('jarvis_sources').where({ id: source.id, lease_token: token }).update({
-        ...released, updated_at: completed, next_poll_at: new Date(+completed + nextDelay(owned, error)),
+        ...released, updated_at: completed, next_poll_at: new Date(next),
         consecutive_failures: error ? owned.consecutive_failures + (cancelled ? 0 : 1) : 0,
         host_retry_until: error?.retryAfterMs ? new Date(+completed + error.retryAfterMs) : null,
         ...(!error && { last_successful_poll_at: completed }),

@@ -6,10 +6,11 @@ export type Review = { endpoint: string; name: string; evidence: string[] };
 export type Checkpoint = { id: string; result?: unknown };
 export type Job = { key: string; kind: 'resolve' | 'coverage'; label: string | null; topic_id: string | null;
   requested_by: string | null; revision: string; lease_token: string | null; lease_until: Date | null; next_at: Date;
+  outbound_host: string | null; outbound_until: Date | null;
   state: string; coverage: string; failures: number; checkpoints: Record<string, Checkpoint>; review: Review[]; choices: string[];
-  history: { state: string; at: string }[] };
+  updated_at: Date; history: { state: string; at: string }[] };
 export type Subscription = { id: string; user_id: string; topic: string | null; normalized_topic: string | null;
-  source_id: string | null; enabled: boolean; topic_id: string | null; discovery_key: string | null };
+  source_id: string | null; priority: number; enabled: boolean; topic_id: string | null; discovery_key: string | null };
 
 const confidential = /\b(private|confidential|internal|secret|password|passcode|token|credential|medical|diagnosis|cancer|pregnan\w*|religion|sexual\w*|politic\w*|salary|bank|account|address|employee|employer|company|project|kanker|agama|politik|rahasia|sandi|hamil|medis|alamat|gaji|rekening|perusahaan|proyek)\b/iu;
 export function publicPhrase(value: string) {

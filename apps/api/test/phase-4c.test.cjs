@@ -23,6 +23,7 @@ const migration = '202611290006_phase_4c_topics.cjs';
 const model = { id: 'mock/topics-test', name: 'Topic fixtures', enabled: true, streaming: true, structuredOutput: true,
   maxInputTokens: 8192, maxOutputTokens: 512, timeoutMs: 4000, inputMicrosPerMillion: 1000000, outputMicrosPerMillion: 1000000 };
 const config = readConfig({
+  JARVIS_TOPIC_IMMEDIATE_MS: '0',
   JARVIS_JWT_SECRET: randomBytes(32).toString('hex'), JARVIS_AI_MODE: 'mock',
   JARVIS_AI_MODELS_JSON: JSON.stringify([model]),
   JARVIS_AI_ROUTES_JSON: JSON.stringify(Object.fromEntries(['assistant_chat', 'topic_resolution', 'topic_expansion', 'topic_source_relevance'].map(purpose => [purpose, model.id]))),
@@ -136,6 +137,7 @@ before(async () => {
   const [legacy] = await db('jarvis_users').insert({ email: 'legacy@example.test', password_hash: 'fixture-only' }).returning('id');
   [{ id: legacyId }] = await db('jarvis_watchlists').insert({ user_id: legacy.id, topic: 'Old private label', normalized_topic: 'old private label', priority: 5 }).returning('id');
   assert.deepEqual((await db.migrate.up())[1], [migration]);
+  await db.migrate.latest();
   app = await createApp(db, config, true, probe);
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl();

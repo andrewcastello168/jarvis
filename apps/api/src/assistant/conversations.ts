@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { DB } from '../config';
+import { CONFIG, DB, type Config } from '../config';
 import { AiFailure, failures } from '../ai/contracts';
 import { BrainService } from '../ai/service';
 import { ContextService } from './context';
@@ -26,7 +26,7 @@ function publicTurn(reply: MessageRow, prompt: MessageRow) {
 
 @Injectable()
 export class ConversationService {
-  constructor(@Inject(DB) private readonly db: Knex, private readonly brain: BrainService, private readonly context: ContextService, private readonly plugins: PluginService) {}
+  constructor(@Inject(DB) private readonly db: Knex, private readonly brain: BrainService, private readonly context: ContextService, private readonly plugins: PluginService, @Inject(CONFIG) private readonly config: Config) {}
 
   async list(userId: string, filter: { q?: string; archived?: boolean; offset?: number; channel?: ChatRow['channel'] }) {
     const since = cutoff(await privacyFor(this.db, userId));
@@ -184,7 +184,7 @@ export class ConversationService {
       const changed = await row.update({
         status: 'completed', body: result.text, provider_key: result.model.provider, model_id: result.model.id, finished_at: now,
       });
-      if (changed && this.brain.canRun('memory_extraction') && eligibleMemory(prompt.body!)) {
+      if (changed && !this.config.serverless && this.brain.canRun('memory_extraction') && eligibleMemory(prompt.body!)) {
         const privacy = await privacyFor(tx, reply.user_id);
         if (privacy.automaticMemory === true && privacy.personalization !== false) {
           await messages().where({ ...scope, id: prompt.id, extraction_state: 'none' })

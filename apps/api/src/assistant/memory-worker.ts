@@ -19,7 +19,7 @@ export class MemoryWorker implements OnModuleInit, OnModuleDestroy {
     private readonly brain: BrainService, private readonly memories: MemoryService) {}
 
   onModuleInit() {
-    if (!this.brain.canRun('memory_extraction')) return;
+    if (this.config.serverless || !this.brain.canRun('memory_extraction')) return;
     this.timer = setInterval(() => {
       if (this.tick || this.closing) return;
       this.tick = this.processOne().catch(() => { /* Recovered by the durable lease. No private data is logged. */ })

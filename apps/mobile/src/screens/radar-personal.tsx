@@ -10,12 +10,12 @@ import { TopicDiscovery, TopicSuggestions } from './topic-discovery';
 import { ArticleRow, DataError, type Article, type Page } from './discovery';
 
 type Recommendation = { score: number; explanation: string; recommendationType: 'direct' | 'related' | 'exploration'; method: 'ai' | 'mock' | 'heuristic'; seenAt: string | null };
-type FeedArticle = Article & { relevance: Recommendation };
+export type FeedArticle = Article & { relevance: Recommendation };
 type Status = {
   personalized: boolean; consent: boolean; scoringAvailable: boolean; schedulerEnabled: boolean;
   running: boolean; queued: boolean; lastOutcome: string | null; lastRankedAt: string | null; nextRefreshAt: string | null;
 };
-export type Watchlist = { id: string; topic: string | null; sourceId: string | null; sourceName: string | null; priority: number; enabled: boolean };
+export type Watchlist = { id: string; topic: string | null; sourceId: string | null; sourceName: string | null; priority: number; enabled: boolean; knownTopic?: boolean; hasMappedSources?: boolean };
 const perPage = 12;
 const method = { ai: 'AI-ranked', mock: 'Simulated AI ranking', heuristic: 'Topic match' };
 const styles = StyleSheet.create({
@@ -72,7 +72,7 @@ export function ForYou({ latest, watchlist }: { latest: () => void; watchlist: (
     {status.running || status.queued ? <Notice text={status.running ? 'Updating your recommendations.' : status.schedulerEnabled
       ? 'Your update is queued.' : 'Your update is queued for the next operator ranking cycle.'} /> :
       <Copy tone="muted">{status.consent && status.scoringAvailable ? 'Recommendations from the topics and sources you follow.'
-        : 'Recommendations use local topic matches.'}</Copy>}
+        : 'Ranked locally using your interests, goals, watchlist and feedback.'}</Copy>}
     {!!action.error && <Notice danger text={action.error} />}
     <View style={styles.choices}>
       <Button label="Refresh recommendations" kind="outline" disabled={action.busy || !online || status.running || !!status.nextRefreshAt} onPress={refresh} />
@@ -113,11 +113,12 @@ export function SavedArticles({ latest }: { latest: () => void }) {
   </>;
 }
 
-export function RadarWatchlist({ sources }: { sources: () => void }) {
+export function RadarWatchlist({ sources, watchId }: { sources: () => void; watchId?: string }) {
   const { client, colors, online } = useJarvis();
   const list = useAiResource(useCallback(() => client.request<Watchlist[]>('/radar/watchlists'), [client]));
   const [editor, setEditor] = useState<{ id?: string; topic: string; priority: number; sourceId?: string }>();
   const [selected, setSelected] = useState<Watchlist>();
+  const [requested, setRequested] = useState(watchId);
   const [confirm, setConfirm] = useState<string>();
   const action = useAction();
   const mutate = (task: () => Promise<unknown>) => action.run(async () => {
@@ -127,10 +128,11 @@ export function RadarWatchlist({ sources }: { sources: () => void }) {
     list.retry();
   });
 
-  if (selected) return <WatchArticles key={selected.id} item={selected} back={() => setSelected(undefined)} />;
+  const current = selected ?? list.data?.find(item => item.id === requested);
+  if (current) return <WatchArticles key={current.id} item={current} back={() => { setRequested(undefined); setSelected(undefined); }} />;
   return <View style={styles.stack}>
     <SectionHeading title="Your watchlist" action="Browse sources" onPress={sources} />
-    <Copy tone="muted">Follow any topic you want to keep track of.</Copy>
+    <Copy tone="muted">Follow specific topics or publishers. Manage broader interests and goals in Personal.</Copy>
     {!!action.error && <Notice danger text={action.error} />}
     {list.error && <DataError message={list.error} retry={list.retry} />}
     {!list.data && !list.error && <LoadingView />}
@@ -145,9 +147,11 @@ export function RadarWatchlist({ sources }: { sources: () => void }) {
       <Label>PRIORITY</Label>
       <View style={styles.choices}>{[1, 2, 3, 4, 5].map(priority => <Option key={priority} label={`Priority ${priority}`}
         selected={priority === editor.priority} onPress={() => setEditor({ ...editor, priority })} />)}</View>
-      <Button label="Save subscription" disabled={!online || !editor.topic.trim() || action.busy} onPress={() => mutate(() =>
-        client.request(editor.id ? `/radar/watchlists/${editor.id}` : '/radar/watchlists', { method: editor.id ? 'PATCH' : 'POST',
-          body: editor.sourceId ? { priority: editor.priority } : { topic: editor.topic, priority: editor.priority } }))} />
+      <Button label="Save subscription" disabled={!online || !editor.topic.trim() || action.busy} onPress={() => mutate(async () => {
+        const item = await client.request<Watchlist>(editor.id ? `/radar/watchlists/${editor.id}` : '/radar/watchlists', { method: editor.id ? 'PATCH' : 'POST',
+          body: editor.sourceId ? { priority: editor.priority } : { topic: editor.topic, priority: editor.priority } });
+        if (!editor.id) setSelected(item);
+      })} />
       <Button label="Cancel" kind="quiet" onPress={() => setEditor(undefined)} />
     </View>}
     {list.data?.map(item => <View key={item.id} style={[styles.row, { borderColor: colors.border }]}>
@@ -168,15 +172,15 @@ export function RadarWatchlist({ sources }: { sources: () => void }) {
 
 function WatchArticles({ item, back }: { item: Watchlist; back: () => void }) {
   const page = usePage<Article>(`/radar/watchlists/${item.id}/articles`);
+  const discovery = item.topic && <TopicDiscovery id={item.id} label={item.topic} enabled={item.enabled} onArticles={page.retry} />;
   return <View style={styles.stack}>
-    <SectionHeading title={item.topic ?? item.sourceName ?? 'Source'} action="Back to watchlist" onPress={back} />
+    <SectionHeading title={item.topic ?? item.sourceName ?? 'Source'} action="All topics" onPress={back} />
     {!item.enabled && <Copy tone="muted">Monitoring is paused. You can still browse collected articles.</Copy>}
-    {item.topic && <TopicDiscovery id={item.id} label={item.topic} enabled={item.enabled} />}
     {page.error ? <DataError message={page.error} retry={page.retry} /> : !page.data ? <LoadingView /> : <>
-      {!page.data.items.length && !page.offset && <StateView icon={Radio} title="No matching articles."
-        description="The current collection has no recent articles for this subscription." />}
+      {!page.data.items.length && !page.offset && <Copy tone="muted">There are no recent articles for this topic yet.</Copy>}
       {page.data.items.map(article => <ArticleRow key={article.id} article={article} />)}
       <Pages offset={page.offset} hasMore={page.data.hasMore} change={page.setOffset} />
     </>}
+    {discovery}
   </View>;
 }

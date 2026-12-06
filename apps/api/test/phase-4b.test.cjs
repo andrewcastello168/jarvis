@@ -20,7 +20,8 @@ const config = readConfig({
   JARVIS_JWT_SECRET: randomBytes(32).toString('hex'), JARVIS_AI_MODE: 'mock',
   JARVIS_AI_MODELS_JSON: JSON.stringify([model]),
   JARVIS_AI_ROUTES_JSON: '{"assistant_chat":"mock/radar-tests","radar_scoring":"mock/radar-tests"}',
-  JARVIS_AI_REQUESTS_PER_MINUTE: '3',
+  JARVIS_AI_REQUESTS_PER_MINUTE: '3', JARVIS_RADAR_AI_ENABLED: 'true', JARVIS_RADAR_AI_RUNS_PER_DAY: '8',
+  JARVIS_RADAR_RUNS_PER_DAY: '4',
 });
 class Probe extends MockProvider {
   calls = [];
@@ -282,7 +283,7 @@ test('budget, rate, unavailable model, and UTC daily cap keep deterministic rank
   const off = rate;
   await due(off);
   const unavailable = new RadarRanking(db, config, { canRun: () => false, route: () => undefined }, app.get(require('../dist/assistant/context').ContextService));
-  assert.equal((await unavailable.runOne(active(), off.userId)).outcome, 'fallback');
+  assert.equal((await unavailable.runOne(active(), off.userId)).outcome, 'unchanged');
   assert.equal((await feed(off)).items[0].relevance.method, 'heuristic');
   assert.equal((await usage(off)).length, 0);
   for (let index = 2; index < config.radar.runsPerDay; index++) {

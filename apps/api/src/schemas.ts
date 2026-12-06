@@ -21,6 +21,7 @@ export const profilePatch = z.strictObject({
   description: label(1000).nullable().optional(), language: z.enum(languages).optional(), timezone: timezone.optional(),
 });
 export const topicSchema = label(80).refine(value => normalizeTopic(value).length <= 240, 'This topic is too long.');
+export const watchTopic = topicSchema.refine(value => /[\p{L}\p{N}]/u.test(value), 'Enter a topic name.');
 export const interestCreate = z.strictObject({ topic: topicSchema, priority: priority.optional() });
 export const interestPatch = interestCreate.partial().extend({ active: z.boolean().optional() });
 export const goalCreate = z.strictObject({
@@ -29,8 +30,8 @@ export const goalCreate = z.strictObject({
 });
 export const goalPatch = goalCreate.partial();
 export const onboarding = z.strictObject({
-  displayName: label(64), language: z.enum(languages), timezone,
-  interests: z.array(topicSchema).max(30), goals: z.array(label(120)).max(30),
+  displayName: label(64), occupation: label(120).nullable().optional(), language: z.enum(languages), timezone,
+  interests: z.array(topicSchema).max(30), goals: z.array(label(120)).max(30), watchlist: z.array(watchTopic).max(8).default([]),
 }).refine(value => new Set(value.interests.map(normalizeTopic)).size === value.interests.length, {
   path: ['interests'], message: 'Each interest must be unique.',
 });

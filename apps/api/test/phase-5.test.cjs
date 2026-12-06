@@ -25,7 +25,7 @@ const model = { id: 'mock/briefing-fixtures', name: 'Local briefing fixtures', e
 const env = {
   JARVIS_JWT_SECRET: randomBytes(32).toString('hex'), JARVIS_AI_MODE: 'mock',
   JARVIS_AI_MODELS_JSON: JSON.stringify([model]), JARVIS_AI_ROUTES_JSON: JSON.stringify({ assistant_chat: model.id, daily_briefing: model.id }),
-  JARVIS_PUSH_MODE: 'mock', JARVIS_PUSH_KEY: randomBytes(32).toString('hex'),
+  JARVIS_BRIEFING_AI_ENABLED: 'true', JARVIS_PUSH_MODE: 'mock', JARVIS_PUSH_KEY: randomBytes(32).toString('hex'),
 };
 const config = readConfig(env);
 const tick = () => new Date(Date.now() + 1000);
@@ -106,6 +106,7 @@ before(async () => {
   db = knex({ ...local, searchPath: [schema], migrations: { ...local.migrations, schemaName: schema } });
   const [, files] = await db.migrate.latest();
   assert.ok(files.includes(migration));
+  await db('jarvis_proactive_policy').update({ briefing_local_time: '00:00' });
   app = await createApp(db, config, true, ai);
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl();

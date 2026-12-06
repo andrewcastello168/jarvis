@@ -212,3 +212,7 @@ Candidate selection first applies inexpensive topic, keyword, time, language, wa
 All future fetchers use a restricted outbound client. Require allowed schemes and ports, validate resolved addresses and every redirect, and prevent connections to local, private, link-local, metadata, and other nonpublic targets. Use connection, redirect, decompressed-size, XML depth, and execution limits. Disable XML external entities and DTD resolution. Treat titles, HTML, and feed payloads as hostile content, sanitize rendering, and keep content separate from AI instructions. Execute allowlisted connector types with validated settings.
 
 Lapse remains an independent service. Phase 6A uses a mock while the proposed delegated integration contract awaits Lapse changes. JARVIS needs no grants on Lapse tables.
+
+## Production V1
+
+The V1 forward migration adds global briefing policy, bounded generation retry and AI ranking counters, and reference-safe article cleanup. Prepare the isolated schema and database roles before running migrations. [Production operation](PRODUCTION_V1.md)

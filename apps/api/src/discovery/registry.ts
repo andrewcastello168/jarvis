@@ -13,7 +13,7 @@ export const sourceSpec = z.strictObject({
   website: z.string().trim().min(1).max(2000).optional(),
   topics: z.array(z.string().trim().min(1).max(60)).max(12).default([]),
   language: z.string().regex(/^[a-z]{2,8}(?:-[a-z0-9]{1,8}){0,4}$/i).max(35).optional(),
-  intervalSeconds: intervalSeconds.default(1800),
+  intervalSeconds: intervalSeconds.default(3600),
   allowFullContent: z.boolean().default(false),
 });
 export type SourceSpec = z.output<typeof sourceSpec>;

@@ -16,3 +16,7 @@
 | 7 | Foreground device recognition, normal Assistant text inference, and automatic, interruptible platform speech playback. |
 
 Production database roles, multi-instance throttling, environment configuration, and native device verification remain deployment work. Later phases have their own implementation scope.
+
+## V1 production
+
+The [production runbook](PRODUCTION_V1.md) covers Vercel, pooled Supabase PostgreSQL, signed Cron dispatch, immediate topic discovery, local hourly ranking, the global briefing hour, and reference-safe retention. Hosted provider configuration, Cron activation, and native push verification remain deployment work.

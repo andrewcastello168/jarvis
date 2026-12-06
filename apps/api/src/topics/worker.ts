@@ -88,12 +88,13 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
 
   async runOne(signal = this.stop.signal, key?: string) {
     if (signal.aborted) return { state: 'idle' };
-    await this.jobs.housekeep();
+    if (!key) await this.jobs.housekeep();
     const job = await this.jobs.claim(key);
     if (!job) return { state: 'idle' };
     try {
       return job.kind === 'resolve' ? await this.resolve(job, signal) : await this.collect(job, signal);
     } catch (error) {
+      if (signal.aborted) return { state: await this.jobs.pause(job) ? 'pending' : 'stale' };
       const temporary = error instanceof Deferred || error instanceof Fenced || signal.aborted;
       const state = temporary && job.failures < 2 ? 'retry' : 'failed';
       return { state: await this.jobs.finish(job, state) ? state : 'stale' };
@@ -101,6 +102,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   private async infer(job: Lease, step: string, purpose: Purpose, prompt: Prompt, signal: AbortSignal) {
+    signal.throwIfAborted();
     if (!this.brain.canRun(purpose)) return undefined;
     const checkpoint = await this.jobs.reserve(job, step);
     if (checkpoint.replay) return checkpoint.result;
@@ -202,7 +204,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async reuse(job: Lease, topic: Topic, signal: AbortSignal) {
+  private async reuse(job: Lease, topic: Topic, signal: AbortSignal, allowAi = true) {
     const query = [...new Set(words([topic.name, ...topic.keywords, ...topic.facets].join(' '), 36))].join(' | ');
     if (!query) return;
     const normalizedTopics = [topic.name, ...topic.keywords, ...topic.facets].map(normalized);
@@ -233,7 +235,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
             facets: [], evidence: match.evidence, score: match.score, validated_at: new Date(), updated_at: new Date(),
           });
         });
-      } else if (match.score >= 58 && modelChecks++ < 1) {
+      } else if (allowAi && match.score >= 58 && modelChecks++ < 1) {
         const result = sourceDecision.safeParse(await this.infer(job, 'relevance:' + source.id + ':' + topic.expansion_version,
           'topic_source_relevance', relevancePrompt(source, topic.name, match.evidence), signal));
         if (result.success && result.data.relevant) await this.map(job, topic, source.id, { ...match, score: 70 }, 'reuse');
@@ -258,7 +260,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     const valid = await tx('jarvis_sources').where({ id: sourceId, status: 'active' }).first('id');
     if (!valid) return;
     const mapped = await tx('jarvis_topic_sources').where({ topic_id: topic.id, source_id: sourceId }).first('source_id');
-    if (!mapped && await this.atSourceLimit(tx, topic.id)) return;
+    if (!mapped && origin !== 'operator' && await this.atSourceLimit(tx, topic.id)) return;
     await tx('jarvis_topic_sources').insert({
       topic_id: topic.id, source_id: sourceId, status: 'active', score: evidence.score,
       facets: evidence.facets, evidence: evidence.evidence, origin, validated_at: new Date(), updated_at: new Date(),
@@ -267,6 +269,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   private async search(job: Lease, topic: Topic, facet: string, signal: AbortSignal) {
+    signal.throwIfAborted();
     const provider = this.transport.search;
     if (!provider) return [];
     const step = 'search:' + fingerprint([topic.expansion_version, facet]);
@@ -292,10 +295,14 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     const item = searchCandidate(input);
     if (!item) return undefined;
     const read = async <T>(url: string, request: (scope: AbortSignal) => Promise<T>) => {
+      signal.throwIfAborted();
       await this.jobs.acquireHost(job, url);
       if (!await this.jobs.authorized(job)) throw new Fenced();
       try { return await request(AbortSignal.any([signal, AbortSignal.timeout(this.config.discovery.timeoutMs)])); }
-      finally { await delay(this.config.discovery.hostGapMs, undefined, { signal }).catch(() => {}); }
+      finally {
+        await delay(this.config.discovery.hostGapMs, undefined, { signal }).catch(() => {});
+        if (!signal.aborted) await this.jobs.releaseHost(job, url);
+      }
     };
     if (item.direct) return read(item.url.href, scope =>
       validateSource(this.config.discovery, this.transport.feed, sourceSpec.parse({ endpoint: item.url.href }), scope));
@@ -311,6 +318,11 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
   private async collect(job: Lease, signal: AbortSignal) {
     const found = await this.db<Topic>('jarvis_topics').where({ id: job.topic_id! }).first();
     if (!found) throw new Fenced();
+    if (found.expansion_status === 'pending' && (await this.coverage(found)).state !== 'covered') await this.reuse(job, found, signal, false);
+    if ((await this.coverage(found)).state === 'covered') {
+      const complete = await this.jobs.finish(job, 'complete', { coverage: 'covered' });
+      return { state: complete ? 'complete' : 'stale', coverage: 'covered' };
+    }
     const topic = await this.expanded(job, found, signal);
     await this.reuse(job, topic, signal);
     let coverage = await this.coverage(topic);
@@ -324,23 +336,31 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
         if (attempted.has(url) || attempted.size >= 10) continue;
         attempted.add(url);
         try {
-          const existing = await this.db<Source>('jarvis_sources').where({ endpoint_url: url }).first('id');
-          if (existing) continue; // Existing relevant registry entries were considered first. Never contact a disabled row.
-          const value = await this.inspect(job, url, signal);
-          if (!value) continue;
-          const evidence = this.feedEvidence(value, topic);
-          if (evidence.score < 74) continue;
-          if (!this.config.topics.trusted.includes(value.record.endpoint_host)) {
-            if (!pending.some(item => item.endpoint === value.record.endpoint_url) && pending.length < 8) {
-              pending.push({ endpoint: value.record.endpoint_url, name: value.record.name, evidence: evidence.evidence });
+          signal.throwIfAborted();
+          const step = 'feed:' + fingerprint([topic.expansion_version, url]);
+          const checkpoint = await this.jobs.reserve(job, step);
+          if (checkpoint.replay && checkpoint.result === true) continue;
+          const candidate = await this.db<Source>('jarvis_sources').where({ endpoint_url: url }).first('id');
+          // Existing sources were assessed by reuse. Active or disabled, do not fetch them here.
+          const value = candidate ? undefined : await this.inspect(job, url, signal);
+          signal.throwIfAborted();
+          if (value) {
+            const evidence = this.feedEvidence(value, topic);
+            if (evidence.score >= 74) {
+              if (this.config.topics.trusted.includes(value.record.endpoint_host)) {
+                await this.jobs.fenced(job, async tx => {
+                  signal.throwIfAborted();
+                  if (await this.atSourceLimit(tx, topic.id)) return;
+                  const source = await this.register(tx, value);
+                  if (source?.status === 'active') await this.saveMapping(tx, topic, source.id, evidence, 'discovery');
+                });
+              } else if (!pending.some(item => item.endpoint === value.record.endpoint_url) && pending.length < 8) {
+                pending.push({ endpoint: value.record.endpoint_url, name: value.record.name, evidence: evidence.evidence });
+                await this.jobs.fenced(job, tx => tx('jarvis_topic_jobs').where({ key: job.key }).update({ review: JSON.stringify(pending) }));
+              }
             }
-          } else {
-            await this.jobs.fenced(job, async tx => {
-              if (await this.atSourceLimit(tx, topic.id)) return;
-              const source = await this.register(tx, value);
-              if (source && source.status === 'active') await this.saveMapping(tx, topic, source.id, evidence, 'discovery');
-            });
           }
+          await this.jobs.checkpoint(job, step, true);
           coverage = await this.coverage(topic);
           if (coverage.sources >= this.config.topics.sourceLimit || !coverage.missing.includes(facet)) break;
         } catch (error) {
@@ -351,6 +371,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     }
     const state = pending.length && coverage.state !== 'covered' ? 'review' : coverage.state === 'covered' ? 'complete'
       : postponed && job.failures < 2 ? 'retry' : this.transport.search ? 'complete' : 'unavailable';
+    signal.throwIfAborted();
     if (!await this.jobs.authorized(job)) throw new Fenced();
     return { state: await this.jobs.finish(job, state, { coverage: coverage.state, review: pending }) ? state : 'stale',
       coverage: coverage.state, sources: coverage.sources };
@@ -390,7 +411,6 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
       const evidence = this.feedEvidence(value, topic);
       if (evidence.score < 74) throw new Error('Source is no longer relevant.');
       const result = await this.jobs.fenced(lease, async (tx, row) => {
-        if (await this.atSourceLimit(tx, topic.id)) throw new Error('This topic reached its source limit.');
         const source = await this.register(tx, value);
         if (!source || source.status === 'disabled') throw new Error('This source is unavailable.');
         await this.saveMapping(tx, topic, source.id, evidence, 'operator');

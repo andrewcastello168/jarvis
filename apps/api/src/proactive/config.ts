@@ -18,6 +18,7 @@ const envSchema = z.object({
   JARVIS_PROACTIVE_TICK_MS: z.coerce.number().int().min(1000).max(300_000).default(30_000),
   JARVIS_PROACTIVE_BATCH: z.coerce.number().int().min(1).max(20).default(5),
   JARVIS_PROACTIVE_ALERT_THRESHOLD: z.coerce.number().int().min(75).max(100).default(90),
+  JARVIS_BRIEFING_AI_ENABLED: z.enum(['true', 'false']).default('false'),
   JARVIS_PUSH_MODE: z.enum(['disabled', 'mock', 'expo']).default('disabled'),
   JARVIS_PUSH_KEY: z.string().trim().regex(/^(?:[0-9a-fA-F]{64})?$/).default(''),
   JARVIS_EXPO_PUSH_ACCESS_TOKEN: z.string().trim().regex(/^[\x21-\x7e]{0,512}$/).default(''),
@@ -28,6 +29,7 @@ export function readProactiveConfig(env: NodeJS.ProcessEnv) {
   const value = result.data;
   return {
     enabled: value.JARVIS_PROACTIVE_SCHEDULER === 'true', tickMs: value.JARVIS_PROACTIVE_TICK_MS, batch: value.JARVIS_PROACTIVE_BATCH,
+    briefingAiEnabled: value.JARVIS_BRIEFING_AI_ENABLED === 'true',
     threshold: value.JARVIS_PROACTIVE_ALERT_THRESHOLD, pushMode: value.JARVIS_PUSH_MODE,
     pushKey: value.JARVIS_PUSH_KEY ? Buffer.from(value.JARVIS_PUSH_KEY, 'hex') : null, expoAccessToken: value.JARVIS_EXPO_PUSH_ACCESS_TOKEN,
   };

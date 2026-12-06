@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Platform } from 'react-native';
+import { AccessibilityInfo, AppState as NativeAppState, Platform } from 'react-native';
 import { type Account, type AccountPreferences, type Goal, type Interest, loadAccount, type OnboardingInput, type PreferenceInput, type Profile } from './account';
 import { errorMessage, SessionClient } from './session';
 import type { AiMetadata, AiUsage } from './brain';
@@ -90,6 +90,32 @@ export function AppProvider({ children }: PropsWithChildren) {
   }
 
   useEffect(() => { void restore(); }, []);
+
+  const savedZone = account?.profile.timezone;
+  useEffect(() => {
+    if (!owner || !online) return;
+    let active = true;
+    let pending = false;
+    function syncZone() {
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (!owner || !timezone || timezone === savedZone || pending) return;
+      pending = true;
+      void client.requestForUser<Profile>(owner, '/profile', { method: 'PATCH', body: { timezone } })
+        .then(profile => {
+          if (active) setAccount(current => current?.user.id === owner
+            ? { ...current, profile: { ...current.profile, timezone: profile.timezone } } : current);
+        }).catch(() => { /* Try again on foreground or reconnect. */ }).finally(() => { pending = false; });
+    }
+    const listener = NativeAppState.addEventListener('change', state => { if (state === 'active') syncZone(); });
+    const visible = () => { if (document.visibilityState === 'visible') syncZone(); };
+    if (Platform.OS === 'web' && typeof document !== 'undefined') document.addEventListener('visibilitychange', visible);
+    syncZone();
+    return () => {
+      active = false;
+      listener.remove();
+      if (Platform.OS === 'web' && typeof document !== 'undefined') document.removeEventListener('visibilitychange', visible);
+    };
+  }, [client, owner, online, savedZone]);
 
   useEffect(() => {
     let active = true;

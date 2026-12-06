@@ -1,8 +1,9 @@
 import type { Knex } from 'knex';
+import { articleQuery, matching } from '../radar/candidates';
 import type { Signal, Watchlist } from '../radar/types';
 import type { Topic } from './types';
 
-export async function subscriptionSignals(db: Knex, rows: Watchlist[]): Promise<Signal[]> {
+export async function subscriptionSignals(db: Knex, rows: Pick<Watchlist, 'topic_id' | 'source_id' | 'topic' | 'priority'>[]): Promise<Signal[]> {
   const ids = [...new Set(rows.flatMap(row => row.topic_id ?? []))];
   const [topics, aliases, maps] = ids.length ? await Promise.all([
     db<Topic>('jarvis_topics').whereIn('id', ids).select('id', 'name', 'keywords'),
@@ -21,4 +22,22 @@ export async function subscriptionSignals(db: Knex, rows: Watchlist[]): Promise<
       ...topic.keywords.slice(0, 8).map(text => ({ kind: 'related_topic' as const, text, priority: Math.min(row.priority, 3) })),
     ];
   });
+}
+
+type ArticleSubscription = Pick<Watchlist, 'topic_id' | 'source_id' | 'topic' | 'priority'>;
+
+function recentSubscriptionArticles(db: Knex, signals: Signal[]) {
+  return articleQuery(db, signals).orderByRaw('coalesce(published_at, fetched_at) desc').orderBy('id').limit(600);
+}
+
+export async function subscriptionArticles(db: Knex, row: ArticleSubscription) {
+  const signals = await subscriptionSignals(db, [row]);
+  const recent = await recentSubscriptionArticles(db, signals);
+  return recent.filter(item => signals.some(signal => matching(signal, item) === 'exact'));
+}
+
+export async function hasSubscriptionArticles(db: Knex, row: ArticleSubscription) {
+  const signals = await subscriptionSignals(db, [row]);
+  const recent = await recentSubscriptionArticles(db, signals).select('title', 'excerpt', 'topics', 'attribution_ids');
+  return recent.some(item => signals.some(signal => matching(signal, item) === 'exact'));
 }

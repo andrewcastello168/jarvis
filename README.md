@@ -84,7 +84,7 @@ Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and 
 
 Browser cookies require matching loopback hostnames or same-site HTTPS service domains. For a physical device on a trusted development LAN, explicitly bind `JARVIS_API_HOST=0.0.0.0` and set `EXPO_PUBLIC_API_URL` to the reachable development API address. PostgreSQL stays on loopback. The API, mobile app, and production deployments use separate configuration.
 
-`pnpm test` uses an isolated schema in the local Compose database and verifies both migration directions. `pnpm --filter @jarvis/api db:rollback` reverses the latest Knex batch and drops that batch’s tables and data. A fresh setup that applied both phases together can roll back both in one batch.
+`pnpm test` uses isolated schemas in the local Compose database. Historical feature migrations include rollback checks. V1 migrations are forward-only. Use a disposable database to rehearse recovery and follow the [V1 deployment runbook](docs/PRODUCTION_V1.md) for release rollback.
 
 See [Requirements](docs/REQUIREMENTS.md), [Architecture and routes](docs/ARCHITECTURE.md), [Database](docs/DATABASE.md), [Lapse reference](docs/LAPSE_REFERENCE.md), [Design system](docs/DESIGN_SYSTEM.md), and [Roadmap](docs/ROADMAP.md).
 
@@ -124,3 +124,7 @@ Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS
 ## Voice Mode
 
 Open Voice Mode from Assistant or Home. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. Live Lapse Phase 6B is postponed. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)
+
+## Production V1
+
+See the [Vercel, Supabase Cron, and retention runbook](docs/PRODUCTION_V1.md) for the deployment configuration, SQL setup, and operator diagnostics.

@@ -1,15 +1,17 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
+import { TopicCollection } from '../topics/collection';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
 import { AccessGuard } from '../auth';
 import { CONFIG, DB, type Config } from '../config';
 import { presentArticles } from '../discovery/controller';
 import type { ArticleRow } from '../discovery/types';
-import { ApiError, type AuthenticatedRequest, validate } from '../http';
-import { calendarDate, topicSchema, uuid } from '../schemas';
-import { articleQuery, matching, normalized } from './candidates';
+import { ApiError, type AuthenticatedRequest, validate, withinRequest } from '../http';
+import { calendarDate, uuid, watchTopic } from '../schemas';
+import { normalized } from './candidates';
 import { exactTopic } from '../topics/catalog';
-import { subscriptionSignals } from '../topics/signals';
+import { subscriptionArticles } from '../topics/signals';
 import { RadarRanking } from './ranking';
 import { utcDay, type Feedback, type Method, type RadarState, type RecommendationType, type Watchlist } from './types';
 
@@ -18,7 +20,7 @@ const page = z.strictObject({
   offset: z.coerce.number().int().min(0).max(1200).default(0),
 });
 const fields = {
-  topic: topicSchema.refine(value => /[\p{L}\p{N}]/u.test(value), 'Enter a topic name.').optional(),
+  topic: watchTopic.optional(),
   sourceId: uuid.optional(), priority: z.number().int().min(1).max(5).optional(), enabled: z.boolean().optional(),
 };
 const watchCreate = z.strictObject(fields).refine(value => !!value.topic !== !!value.sourceId, 'Choose a topic or a source.');
@@ -38,13 +40,14 @@ function feedbackView(row?: Feedback) {
 }
 
 function listView(row: Watchlist & { source_name?: string }) {
-  return { id: row.id, topic: row.topic, sourceId: row.source_id, sourceName: row.source_name ?? null, priority: row.priority, enabled: row.enabled };
+  return { id: row.id, topic: row.topic, sourceId: row.source_id, sourceName: row.source_name ?? null,
+    priority: row.priority, enabled: row.enabled, knownTopic: !!row.topic_id };
 }
 
 @Controller('radar')
 @UseGuards(AccessGuard)
 export class RadarController {
-  constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config, private readonly ranking: RadarRanking) {}
+  constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config, private readonly ranking: RadarRanking, private readonly collection: TopicCollection) {}
 
   @Get('feed')
   async feed(@Req() { identity }: AuthenticatedRequest, @Query() raw: unknown) {
@@ -89,7 +92,7 @@ export class RadarController {
       runs >= this.config.radar.runsPerDay ? resetAt : 0);
     return {
       personalized: settings.personalized, consent: settings.consent, scoringAvailable: this.ranking.configured(),
-      schedulerEnabled: this.config.radar.enabled, running: !!row?.lease_until && +row.lease_until > now,
+      schedulerEnabled: this.config.radar.enabled || !!this.config.cronSecret, running: !!row?.lease_until && +row.lease_until > now,
       queued: !!row?.requested_at && (!row.last_ranked_at || +row.requested_at > +row.last_ranked_at),
       lastOutcome: row?.last_outcome ?? null, lastRankedAt: row?.last_ranked_at ?? null,
       nextRefreshAt: nextRequest > now ? new Date(nextRequest) : null,
@@ -118,13 +121,23 @@ export class RadarController {
   async watchlists(@Req() { identity }: AuthenticatedRequest) {
     const rows = await this.db('jarvis_watchlists as w').leftJoin('jarvis_sources as s', 's.id', 'w.source_id')
       .where('w.user_id', identity.userId).select('w.*', { source_name: 's.name' })
-      .orderBy('w.enabled', 'desc').orderBy('w.priority', 'desc').orderBy('w.created_at').limit(40);
-    return rows.map(listView);
+      .select(this.db.raw(`exists (
+        select 1 from jarvis_topic_sources m join jarvis_sources mapped on mapped.id = m.source_id
+        where m.topic_id = w.topic_id and m.status = 'active' and mapped.status = 'active'
+      ) as has_mapped_sources`))
+      .orderBy('w.enabled', 'desc').orderBy('w.priority', 'desc').orderBy('w.created_at').orderBy('w.id').limit(40);
+    return rows.map(row => ({ ...listView(row), hasMappedSources: row.has_mapped_sources === true }));
   }
 
   @Post('watchlists')
-  async addWatch(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown) {
-    return this.writeWatch(identity.userId, validate(watchCreate, body));
+  async addWatch(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    const watch = await this.writeWatch(identity.userId, validate(watchCreate, body));
+    if (watch.knownTopic && watch.enabled) {
+      await withinRequest(response, 2500, signal => this.collection.warm(identity.userId, signal, watch.id)).catch(() => {
+        // The subscription is already saved for the next scheduled pass.
+      });
+    }
+    return watch;
   }
 
   @Patch('watchlists/:id')
@@ -175,10 +188,7 @@ export class RadarController {
     const { limit, offset } = validate(page, raw);
     const row = await this.db<Watchlist>('jarvis_watchlists').where({ user_id: identity.userId, id: validate(uuid, id) }).first();
     if (!row) throw missing();
-    const signals = await subscriptionSignals(this.db, [row]);
-    const query = articleQuery(this.db, signals).orderByRaw('coalesce(published_at, fetched_at) desc').orderBy('id');
-    // Search a bounded lexical window. Apply exact matching to the normalized article and its topics.
-    const articles = (await query.limit(600)).filter(item => signals.some(signal => matching(signal, item) === 'exact'));
+    const articles = await subscriptionArticles(this.db, row);
     return { items: await presentArticles(this.db, articles.slice(offset, offset + limit)), hasMore: articles.length > offset + limit };
   }
 
@@ -193,6 +203,7 @@ export class RadarController {
     const data = validate(feedbackPatch, body);
     const scope = { user_id: identity.userId, article_id: articleId };
     return this.db.transaction(async tx => {
+      await tx.raw('select pg_advisory_xact_lock_shared(4849158, 81)');
       if (!await tx('jarvis_articles').where({ id: articleId }).first('id')) throw missing();
       await tx<Feedback>('jarvis_feedback').insert(scope).onConflict(['user_id', 'article_id']).ignore();
       const previous = await tx<Feedback>('jarvis_feedback').where(scope).forUpdate().first();

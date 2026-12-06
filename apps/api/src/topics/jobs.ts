@@ -10,21 +10,25 @@ export type Lease = Job & { token: string; actor: string };
 export class Deferred extends Error {}
 export class Fenced extends Error {}
 
+export function eligibleTopicJobs(db: Knex, now: Date, review = false) {
+  return db<Job>('jarvis_topic_jobs as j').select<Job[]>('j.*').where('j.next_at', '<=', now)
+    .where(builder => builder.whereIn('j.state', review ? ['review'] : ['pending', 'retry'])
+      .orWhere(inner => inner.where('j.state', 'running').where('j.lease_until', '<=', now)))
+    .whereExists(db('jarvis_watchlists as w').join('jarvis_preferences as p', 'p.user_id', 'w.user_id')
+      .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true)
+      .whereNotNull('w.discovery_key').whereRaw(consentSql).whereRaw(`(
+        (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key)
+        or (j.kind = 'coverage' and j.topic_id = w.topic_id)
+      )`).select(1));
+}
+
 export class TopicJobs {
   constructor(private readonly db: Knex, private readonly config: Config) {}
 
   async claim(key?: string, review = false): Promise<Lease | null> {
     return this.db.transaction(async tx => {
       const now = new Date();
-      const query = tx<Job>('jarvis_topic_jobs as j').select<Job[]>('j.*').where('j.next_at', '<=', now)
-        .where(builder => builder.whereIn('j.state', review ? ['review'] : ['pending', 'retry'])
-          .orWhere(inner => inner.where('j.state', 'running').where('j.lease_until', '<=', now)))
-        .whereExists(tx('jarvis_watchlists as w').join('jarvis_preferences as p', 'p.user_id', 'w.user_id')
-          .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true)
-          .whereNotNull('w.discovery_key').whereRaw(consentSql).whereRaw(`(
-            (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key)
-            or (j.kind = 'coverage' and j.topic_id = w.topic_id)
-          )`).select(1));
+      const query = eligibleTopicJobs(tx, now, review);
       if (key) query.where('j.key', key);
       const job = await query.orderBy('j.next_at').orderBy('j.key').forUpdate('j').skipLocked().first();
       if (!job) return null;
@@ -109,12 +113,22 @@ export class TopicJobs {
     });
   }
 
+  async releaseHost(lease: Lease, endpoint: string) {
+    await this.owned(this.db, lease).where({ outbound_host: endpointUrl(endpoint).hostname })
+      .update({ outbound_host: null, outbound_until: null });
+  }
+
   async housekeep() {
     const now = new Date();
     await this.db('jarvis_web_search_usage').where({ status: 'reserved' }).where('created_at', '<', new Date(+now - 240_000))
       .update({ status: 'unknown', finished_at: now });
     const old = this.db('jarvis_web_search_usage').select('request_id').where('created_at', '<', new Date(+now - 30 * 86_400_000)).limit(500);
     await this.db('jarvis_web_search_usage').whereIn('request_id', old).delete();
+  }
+
+  async pause(lease: Lease) {
+    return this.owned(this.db, lease).update({ state: 'pending', lease_token: null, lease_until: null,
+      next_at: new Date(), updated_at: new Date() });
   }
 
   async finish(lease: Lease, state: string, changes: Partial<Job> = {}) {

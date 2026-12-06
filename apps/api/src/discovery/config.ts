@@ -8,7 +8,7 @@ const schema = z.object({
   JARVIS_DISCOVERY_TIMEOUT_MS: z.coerce.number().int().min(100).max(20000).default(6500),
   JARVIS_DISCOVERY_MAX_BYTES: z.coerce.number().int().min(1024).max(2097152).default(786432),
   JARVIS_DISCOVERY_HOST_GAP_MS: z.coerce.number().int().min(1000).max(60000).default(3000),
-  JARVIS_DISCOVERY_LOG_DAYS: z.coerce.number().int().min(1).max(90).default(14),
+  JARVIS_DISCOVERY_LOG_DAYS: z.coerce.number().int().min(1).max(90).default(7),
 });
 
 export function readDiscoveryConfig(env: NodeJS.ProcessEnv) {

@@ -5,15 +5,18 @@ import { AiFailure } from '../ai/contracts';
 import { BrainService } from '../ai/service';
 import { ContextService } from '../assistant/context';
 import { CONFIG, DB, type Config } from '../config';
+import { calendarDate } from '../schemas';
 import { subscriptionSignals } from '../topics/signals';
 import { articleQuery, normalized, shortlist } from './candidates';
 import { radarResult, scoringRequest } from './scoring';
 import { evaluationMs, fingerprint, recentMs, utcDay, type Candidate, type Method, type RadarState,
   type Recommendation, type Signal, type Watchlist } from './types';
 
-type Claim = { state: RadarState; token: string };
+type RankMode = 'auto' | 'local' | 'advanced';
+type Claim = { state: RadarState; token: string; mode: RankMode };
 type Inputs = Awaited<ReturnType<RadarRanking['inputs']>>;
 type Scored = { result: Recommendation; method: Method; model?: { provider: string; id: string } };
+const hourMs = 60 * 60 * 1000;
 const cleared = { lease_id: null, lease_until: null };
 const unadmitted = new Set(['AI_CAPACITY', 'AI_RATE_LIMITED', 'AI_BUDGET_EXCEEDED', 'INPUT_LIMIT', 'MODEL_CAPABILITY', 'AI_CANCELLED', 'PROVIDER_UNAVAILABLE']);
 const languageCodes: Record<string, string> = { English: 'en', 'Bahasa Indonesia': 'id', Español: 'es', Français: 'fr', 日本語: 'ja' };
@@ -56,7 +59,7 @@ export class RadarRanking {
     return { settings, signals, hash: fingerprint([canonical, settings.language, settings.personalized, settings.consent, settings.explore]) };
   }
 
-  configured() { return this.brain.canRun('radar_scoring'); }
+  configured() { return this.config.radar.aiEnabled && this.brain.canRun('radar_scoring'); }
 
   async yieldToChat(userId: string) {
     const active = this.active;
@@ -65,7 +68,7 @@ export class RadarRanking {
     await Promise.race([active.done, new Promise<void>(resolve => setTimeout(resolve, 700))]);
   }
 
-  private async claim(userId?: string): Promise<Claim | undefined> {
+  private async claim(mode: RankMode, userId?: string): Promise<Claim | undefined> {
     return this.db.transaction(async tx => {
       const now = new Date();
       const day = utcDay();
@@ -78,10 +81,18 @@ export class RadarRanking {
       const due = tx<RadarState>('jarvis_radar_state as r').select<RadarState[]>('r.*')
         .join('jarvis_preferences as f', 'f.user_id', 'r.user_id').join('jarvis_profiles as p', 'p.user_id', 'r.user_id')
         .whereNotNull('p.onboarded_at').whereRaw("f.privacy->'personalization' is distinct from 'false'::jsonb")
-        .where('r.next_run_at', '<=', now).where(builder => builder.whereNull('r.lease_until').orWhere('r.lease_until', '<=', now))
-        .whereRaw('(r.run_day is distinct from ?::date or r.runs_today < ?)', [day, this.config.radar.runsPerDay]);
+        .join('jarvis_users as u', 'u.id', 'p.user_id').where('u.status', 'active')
+        .where(builder => builder.whereNull('r.lease_until').orWhere('r.lease_until', '<=', now));
+      const next = mode === 'advanced' ? 'r.next_ai_at' : 'r.next_run_at';
+      due.where(next, '<=', now);
+      if (mode === 'advanced') {
+        due.whereNotNull('r.last_ranked_at').whereRaw("f.privacy->'radarAiConsent' = 'true'::jsonb")
+          .whereRaw('(r.ai_run_day is distinct from ?::date or r.ai_runs_today < ?)', [day, this.config.radar.aiRunsPerDay]);
+      } else {
+        due.whereRaw('(r.run_day is distinct from ?::date or r.runs_today < ?)', [day, this.config.radar.runsPerDay]);
+      }
       if (userId) due.where('r.user_id', userId);
-      const state = await due.orderBy('r.next_run_at').orderBy('r.user_id').limit(1).forUpdate('r').skipLocked().first();
+      const state = await due.orderBy(next).orderBy('r.user_id').limit(1).forUpdate('r').skipLocked().first();
       if (!state) return undefined;
       const token = randomUUID();
       const previousDay = typeof state.run_day === 'string' ? state.run_day.slice(0, 10) : state.run_day
@@ -89,9 +100,9 @@ export class RadarRanking {
       const eaten = previousDay === day ? state.runs_today : 0;
       await tx<RadarState>('jarvis_radar_state').where({ user_id: state.user_id }).update({
         lease_id: token, lease_until: new Date(+now + 75_000), input_revision: state.revision,
-        run_day: day, runs_today: eaten + 1, evaluations: tx.raw('?::jsonb', [JSON.stringify(state.evaluations.filter(item => Date.now() - item.at < evaluationMs))]),
+        ...(mode !== 'advanced' && { run_day: day, runs_today: eaten + 1 }), evaluations: tx.raw('?::jsonb', [JSON.stringify(state.evaluations.filter(item => Date.now() - item.at < evaluationMs))]),
       });
-      return { state, token };
+      return { state, token, mode };
     });
   }
 
@@ -126,9 +137,9 @@ export class RadarRanking {
     });
   }
 
-  async runOne(signal: AbortSignal, userId?: string) {
-    if (signal.aborted) return { outcome: 'idle', calls: 0 };
-    const claim = await this.claim(userId);
+  async runOne(signal: AbortSignal, userId?: string, mode: RankMode = 'auto') {
+    if (signal.aborted || (mode === 'advanced' && !this.configured())) return { outcome: 'idle', calls: 0 };
+    const claim = await this.claim(mode, userId);
     if (!claim) return { outcome: 'idle', calls: 0 };
     try { return await this.rank(claim, signal); }
     catch {
@@ -149,14 +160,20 @@ export class RadarRanking {
     return true;
   }
 
-  private async mark(claim: Claim, candidates: Candidate[], input: Inputs) {
+  private async mark(claim: Claim, candidates: Candidate[], input: Inputs, firstBatch: boolean) {
     return this.db.transaction(async tx => {
       const state = await this.own(claim, tx).forUpdate().first();
       if (!state) return undefined;
+      const day = utcDay();
+      const dailyRuns = calendarDate(state.ai_run_day) === day ? state.ai_runs_today : 0;
+      if (firstBatch && dailyRuns >= this.config.radar.aiRunsPerDay) return undefined;
       const requestId = randomUUID();
       const entries = candidates.map(candidate => ({ key: this.evaluationKey(candidate, input), requestId, at: Date.now() }));
       const evaluations = [...state.evaluations.filter(row => Date.now() - row.at < evaluationMs), ...entries].slice(-6000);
-      await this.own(claim, tx).update({ evaluations: tx.raw('?::jsonb', [JSON.stringify(evaluations)]) });
+      await this.own(claim, tx).update({
+        evaluations: tx.raw('?::jsonb', [JSON.stringify(evaluations)]),
+        ...(firstBatch && { ai_run_day: day, ai_runs_today: dailyRuns + 1 }),
+      });
       return requestId;
     });
   }
@@ -186,17 +203,16 @@ export class RadarRanking {
     }
     const policy = this.policyVersion;
     const collection = (await this.db('jarvis_articles').orderBy('updated_at', 'desc').first('updated_at'))?.updated_at as Date | undefined;
-    if (!state.requested_at || !state.last_ranked_at || +state.requested_at <= +state.last_ranked_at) {
-      if (state.last_revision === state.revision && state.last_context_fingerprint === input.hash &&
-        state.last_policy_version === policy && +(collection ?? 0) === +(state.last_collection_at ?? 0) &&
-        ['empty', 'unchanged'].includes(state.last_outcome ?? '')) {
-        await this.release(claim, 'unchanged', collection, input.hash);
-        return { outcome: 'unchanged', calls: 0 };
-      }
-    }
     const candidates = await this.candidates(userId, input);
+    const candidateHash = fingerprint(candidates.map(item => [item.articleHash, item.type, item.kinds]));
+    const aiEnabled = claim.mode !== 'local' && input.settings.consent && this.configured();
+    if (!aiEnabled && state.last_revision === state.revision && state.last_context_fingerprint === input.hash &&
+      state.last_policy_version === policy && state.last_candidates_fingerprint === candidateHash &&
+      (!state.requested_at || (state.last_ranked_at && +state.requested_at <= +state.last_ranked_at))) {
+      await this.release(claim, 'unchanged', collection, input.hash, candidateHash);
+      return { outcome: 'unchanged', calls: 0 };
+    }
     const evaluated = new Map(state.evaluations.filter(entry => Date.now() - entry.at < evaluationMs).map(entry => [entry.key, entry]));
-    const aiEnabled = input.settings.consent && this.configured();
     const pending = candidates.filter(item => !evaluated.has(this.evaluationKey(item, input)));
     const scored = new Map<string, Scored>();
     const rejected = new Set(candidates.filter(item => evaluated.get(this.evaluationKey(item, input))?.rejected).map(item => item.article.id));
@@ -206,7 +222,7 @@ export class RadarRanking {
     for (let start = 0; aiEnabled && start < pending.length && start < size * this.config.radar.maxBatches && !signal.aborted; start += size) {
       const batch = pending.slice(start, start + size);
       if (!await this.current(claim, input, batch)) break;
-      const requestId = await this.mark(claim, batch, input);
+      const requestId = await this.mark(claim, batch, input, start === 0);
       if (!requestId) break;
       const controller = new AbortController();
       let done!: () => void;
@@ -254,7 +270,7 @@ export class RadarRanking {
     const outcome = !candidates.length ? 'empty' : !aiEnabled || blocker ? 'fallback'
       : !pending.length ? 'unchanged' : 'ranked';
     const saved = await this.persist(claim, input, candidates, scored, rejected, policy);
-    await this.release(claim, saved ? outcome : 'stale', collection, saved ? input.hash : undefined);
+    await this.release(claim, saved ? outcome : 'stale', collection, saved ? input.hash : undefined, saved ? candidateHash : undefined);
     return { outcome: saved ? outcome : 'stale', calls };
   }
 
@@ -287,14 +303,19 @@ export class RadarRanking {
     });
   }
 
-  private async release(claim: Claim, outcome: string, collection?: Date, contextHash?: string) {
+  private async release(claim: Claim, outcome: string, collection?: Date, contextHash?: string, candidateHash?: string) {
     const now = new Date();
+    // Keep the hourly hosted pass eligible for the next cron tick despite start-time drift.
+    const nextLocal = this.config.serverless && this.config.radar.intervalMs === hourMs
+      ? new Date((Math.floor(+now / hourMs) + 1) * hourMs) : new Date(+now + this.config.radar.intervalMs);
     await this.db<RadarState>('jarvis_radar_state').where({ user_id: claim.state.user_id, lease_id: claim.token }).update({
-      ...cleared, last_outcome: outcome, last_ranked_at: now,
+      ...cleared,
+      ...(claim.mode === 'advanced' ? { next_ai_at: new Date(+now + this.config.radar.intervalMs) } : { last_outcome: outcome, last_ranked_at: now,
       last_revision: claim.state.revision, last_collection_at: collection ?? null,
       last_context_fingerprint: contextHash ?? null, last_policy_version: this.policyVersion,
+      last_candidates_fingerprint: candidateHash ?? null,
       next_run_at: this.db.raw('case when revision = ? then ?::timestamptz else least(next_run_at, ?::timestamptz) end',
-        [claim.state.revision, new Date(+now + this.config.radar.intervalMs), now]),
+        [claim.state.revision, nextLocal, now]), }),
     });
   }
 }
