@@ -6,4 +6,5 @@ overrides:
   # Keep patched transitive versions until the parent packages adopt them.
   'cross-spawn@>=7.0.0 <7.1.1': 7.1.1
   '@nestjs/platform-express>multer': 2.5.0
-  '@expo/fingerprint>minimatch': 11.0.9
+  '@expo/fingerprint>minimatch': 11.0.10
+  'minimatch@>=11.0.0 <11.0.10': 11.0.10
