@@ -10,6 +10,16 @@ const migrations = {
   directory: path.join(__dirname, 'migrations'),
 };
 
+function verifyHostedSchema(connection, done) {
+  connection.query('select current_schema() as schema', (error, result) => {
+    if (error) return done(error, connection);
+    if (result.rows[0]?.schema !== 'jarvis') {
+      return done(new Error('The hosted database role must default to the jarvis schema.'), connection);
+    }
+    return done(null, connection);
+  });
+}
+
 function hostedDatabase() {
   try {
     const url = new URL(env.JARVIS_DATABASE_URL);
@@ -24,7 +34,7 @@ function hostedDatabase() {
           { ca: Buffer.from(env.JARVIS_DATABASE_CA_BASE64, 'base64').toString('utf8') } : {}) },
         connectionTimeoutMillis: 3000,
       },
-      pool: { min: 0, max: 3, idleTimeoutMillis: 10000 },
+      pool: { min: 0, max: 3, idleTimeoutMillis: 10000, afterCreate: verifyHostedSchema },
       acquireConnectionTimeout: 4000,
       migrations: { ...migrations, schemaName: 'jarvis' },
     };

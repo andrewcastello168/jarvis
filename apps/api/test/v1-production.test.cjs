@@ -267,6 +267,9 @@ test('only a verified source can update article metadata, and prune protects sav
     { user_id: user.userId, kind: 'insight', local_date: date, event_key: 'keep-insight', title: 'Test', body: 'Test',
       expires_at: new Date(+now + day), evidence: { kind: 'watchlist', id: randomUUID(), articleId: evidence.id } },
   ]);
+  const nullMode = await db.raw('select jarvis_cleanup(null, 100) as result');
+  assert.equal(nullMode.rows[0].result, null);
+  assert.ok(await db('jarvis_articles').where({ id: removed.id }).first());
   const dryRun = await db.raw('select jarvis_cleanup(true, 100) as result');
   assert.equal(dryRun.rows[0].result.jarvis_articles, 2);
   assert.ok(await db('jarvis_articles').where({ id: removed.id }).first());
