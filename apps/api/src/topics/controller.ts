@@ -1,14 +1,12 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
-import type { Knex } from 'knex';
 import { z } from 'zod';
 import { AccessGuard } from '../auth';
-import { CONFIG, DB, type Config } from '../config';
-import { DiscoveryPoller } from '../discovery/poller';
-import { RadarRanking } from '../radar/ranking';
+import { CONFIG, type Config } from '../config';
 import { validate, withinRequest, type AuthenticatedRequest } from '../http';
 import { uuid } from '../schemas';
-import { freshMappings, TopicCatalog } from './catalog';
+import { TopicCatalog } from './catalog';
+import { TopicCollection } from './collection';
 import { coverageKey } from './types';
 import { TopicWorker } from './worker';
 
@@ -16,17 +14,36 @@ import { TopicWorker } from './worker';
 @UseGuards(AccessGuard)
 export class TopicController {
   constructor(private readonly catalog: TopicCatalog, private readonly worker: TopicWorker,
-    private readonly poller: DiscoveryPoller, private readonly radar: RadarRanking, @Inject(DB) private readonly db: Knex,
-    @Inject(CONFIG) private readonly config: Config) {}
+    private readonly collection: TopicCollection, @Inject(CONFIG) private readonly config: Config) {}
 
   @Get()
   suggestions(@Query('q') q: unknown) {
     return this.catalog.suggest(validate(z.string().trim().max(80).default(''), q));
   }
 
+  @Post('suggestions')
+  @HttpCode(200)
+  suggestForProfile(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown) {
+    const fields = validate(z.strictObject({ occupation: z.string().max(120),
+      interests: z.array(z.string().max(80)).max(30), goals: z.array(z.string().max(120)).max(30) }), body);
+    return this.catalog.suggestForProfile(identity.userId, [...fields.interests, fields.occupation, ...fields.goals]);
+  }
+
   @Get('watchlists/:id')
   watch(@Req() { identity }: AuthenticatedRequest, @Param('id') id: string) {
     return this.catalog.details(identity.userId, validate(uuid, id));
+  }
+
+  @Post('watchlists/:id/collect')
+  @HttpCode(200)
+  async collect(@Req() { identity }: AuthenticatedRequest, @Param('id') id: string, @Res({ passthrough: true }) response: Response) {
+    const watchlist = validate(uuid, id);
+    const details = await this.catalog.details(identity.userId, watchlist);
+    if (!details.ready && details.sources.length) {
+      await withinRequest(response, 2500, signal => this.collection.warm(identity.userId, signal, watchlist));
+      return this.catalog.details(identity.userId, watchlist);
+    }
+    return details;
   }
 
   @Post('watchlists/:id/discover')
@@ -42,12 +59,7 @@ export class TopicController {
         const topicId = job.topicId ?? (result && 'topicId' in result ? result.topicId : undefined);
         if (topicId && !signal.aborted) {
           if (result?.state === 'resolved') await this.worker.runOne(signal, coverageKey(topicId));
-          if (!signal.aborted) {
-            const source = await freshMappings(this.db, topicId).whereNull('s.last_successful_poll_at')
-              .where('s.next_poll_at', '<=', new Date()).orderBy('s.next_poll_at').first('s.id');
-            if (source) await this.poller.runCycle(signal, source.id, { retainLogs: false, dueOnly: true });
-            if (!signal.aborted) await this.radar.runOne(signal, identity.userId, 'local');
-          }
+          await this.collection.warm(identity.userId, signal, watchlist);
         }
       }
       return this.catalog.details(identity.userId, watchlist);

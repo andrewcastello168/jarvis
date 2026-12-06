@@ -1,9 +1,10 @@
 import { useRouter } from 'expo-router';
 import { ArrowUp, ArrowUpRight, AudioLines, RotateCcwClock as HistoryIcon, Orbit, Plus, Square } from '../icons';
-import { type ComponentRef, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { type ComponentRef, useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { useConversation } from '../assistant-session';
-import { suggestions } from '../data';
+import { assistantPrompts } from '../personalization';
+import type { Watchlist } from './radar-personal';
 import { OrbitMark } from '../orb';
 import { useJarvis } from '../state';
 import { font, space } from '../theme';
@@ -14,8 +15,10 @@ import { Button, Copy, Display, IconButton, Label, LoadingView, Notice, PageHead
 
 export function Assistant() {
   const router = useRouter();
-  const { colors, reducedMotion, online, ai, account } = useJarvis();
+  const { colors, reducedMotion, online, ai, account, client } = useJarvis();
   const chat = useConversation();
+  const { width, fontScale } = useWindowDimensions();
+  const compactHeader = width < 375 || fontScale > 1.1;
   const conversations = chat.turns;
   const memory = chat.chat?.memory;
   const [prompt, setPrompt] = useState('');
@@ -23,6 +26,12 @@ export function Assistant() {
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const tactile = useTactile();
   const metadata = useAiResource(ai.config);
+  const personalization = account?.preferences.privacy.personalization === true;
+  const watchlist = useAiResource(useCallback(() => personalization
+    ? client.request<Watchlist[]>('/radar/watchlists') : Promise.resolve([]), [client, personalization]));
+  const followed = watchlist.data?.filter(item => item.enabled && item.topic) ?? [];
+  const suggestedTopic = followed.find(item => item.hasMappedSources) ?? followed.find(item => item.knownTopic) ?? followed[0];
+  const suggestions = assistantPrompts(account, suggestedTopic?.topic);
   const pending = chat.generating;
   const canSend = !!prompt.trim() && !pending && online && (metadata.data?.available === true || metadata.data?.localPlugins === true) && !chat.chat?.archivedAt && !chat.loading && (!chat.id || !!chat.chat);
 
@@ -44,14 +53,17 @@ export function Assistant() {
     <Copy tone="muted" style={styles.composerNote}>{chat.chat?.archivedAt ? 'Archived conversation' : 'Saved to your JARVIS account'}</Copy>
   </View>;
 
+  const headerActions = <View style={[styles.headerActions, compactHeader && styles.compactActions]}>
+    <IconButton icon={Plus} label="Start new conversation" disabled={!chat.id || chat.busy}
+      onPress={() => { router.replace('/assistant'); setPrompt(''); }} />
+    <IconButton icon={HistoryIcon} label="Conversation history" onPress={() => router.push('/history')} />
+    <IconButton icon={AudioLines} label="Open Voice Mode" onPress={() =>
+      router.push(chat.chat?.channel === 'voice' ? { pathname: '/voice', params: { conversationId: chat.chat.id } } : '/voice')} />
+  </View>;
   return <Screen footer={composer} followContent={conversations.length > 0}>
     <PageHeading title="Assistant" description={chat.chat?.title ?? "A space to think things through."}
-      action={<View style={styles.headerActions}>
-        <IconButton icon={Plus} label="Start new conversation" disabled={!chat.id || chat.busy}
-          onPress={() => { router.replace('/assistant'); setPrompt(''); }} />
-        <IconButton icon={HistoryIcon} label="Conversation history" onPress={() => router.push('/history')} />
-        <IconButton icon={AudioLines} label="Open Voice Mode" onPress={() => router.push(chat.chat?.channel === 'voice' ? { pathname: '/voice', params: { conversationId: chat.chat.id } } : '/voice')} />
-      </View>} />
+      action={compactHeader ? undefined : headerActions} />
+    {compactHeader && headerActions}
     <View style={styles.context}>
       <Tag>{metadata.data?.mode === 'mock' ? 'Local simulation' : 'Saved chat'}</Tag>
       <View style={styles.contextHint}>
@@ -60,7 +72,7 @@ export function Assistant() {
       </View>
     </View>
     {chat.sources.length > 0 && <Copy tone="muted" style={{ marginTop: 10, fontSize: 12 }}>
-      Used context from {chat.sources.map(source => source === 'memory' ? 'memory' : source).join(', ')}.
+      Used context from {chat.sources.map(source => source === 'radar' ? 'Radar' : source).join(', ')}.
     </Copy>}
     {!!(memory?.active || memory?.suggested) && <View style={styles.serviceNote}>
       <Copy tone="muted" style={{ fontSize: 12 }}>{memory?.suggested
@@ -80,7 +92,7 @@ export function Assistant() {
       <Button kind="outline" label="Check provider again" onPress={metadata.retry} />
     </View>}
     {metadata.data?.mode === 'inferhub' && <View style={styles.serviceNote}>
-      <Copy tone="muted" style={{ fontSize: 12 }}>InferHub and its upstream services process messages sent to Assistant.</Copy>
+      <Copy tone="muted" style={{ fontSize: 12 }}>InferHub and its upstream services process messages and any permitted context used by Assistant.</Copy>
     </View>}
     {!chat.loading && !chat.error && conversations.length === 0 ? <View style={styles.empty}>
       <View style={[styles.emptyMark, { backgroundColor: colors.accentWash, borderColor: colors.border }]}><OrbitMark size={43} /></View>
@@ -128,6 +140,7 @@ export function Assistant() {
 
 const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', gap: 7 },
+  compactActions: { marginTop: -8, marginBottom: 8 },
   context: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
   contextHint: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   empty: { alignItems: 'flex-start', gap: 12, marginTop: 36 },

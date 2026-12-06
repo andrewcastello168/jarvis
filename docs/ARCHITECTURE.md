@@ -18,7 +18,7 @@ Zod validates requests and environment variables. Error responses use `{ error: 
 | `POST /auth/logout-all` | Bearer authentication. Revokes all families for the caller and returns 204. |
 | `GET /auth/me` | Bearer authentication. Returns user ID, email, and creation time. |
 | `GET /profile`, `PATCH /profile` | Read or update displayName, optional occupation and description, language, and IANA timezone. |
-| `POST /profile/onboarding` | Transactionally completes displayName, language, timezone, interest topics, and goal titles. A completed profile is returned on repeat submission. |
+| `POST /profile/onboarding` | Transactionally saves the profile, optional occupation, interests, goals, and up to eight initial watchlist topics. A completed profile is returned on repeat submission. |
 | `GET /interests`, `POST /interests` | List interests or create one with topic and optional priority. |
 | `PATCH /interests/:id`, `DELETE /interests/:id` | Update topic, priority, or active status, or remove an owned interest. |
 | `GET /goals`, `POST /goals` | List goals or create one with title, optional description, priority, status, and targetDate. |
@@ -88,3 +88,11 @@ Voice Mode uses device recognition and submits only the final text to the existi
 ## Production V1
 
 V1 adds a TLS-enabled hosted connection, signed bounded job endpoints and database-owned Cron scheduling. Hosted instances suppress the local timer loops. [Production operation](PRODUCTION_V1.md)
+
+## V1 personalized experience
+
+Onboarding saves four lightweight steps in the existing account tables. Profile-informed topic suggestions use `POST /topics/suggestions` and match the local public catalog. Profile fields stay inside JARVIS during catalog matching. Known canonical names and aliases link immediately. Unknown labels remain private until the user requests discovery and confirms that each label is public.
+
+Onboarding and known-topic follow can warm one due registered source and attempt local Radar ranking within the request budget. `POST /topics/watchlists/:id/collect` lets an owner check a known topic again using the same bounded path. The ordinary poller still owns host safeguards, polling claims and backoff. New public coverage uses the existing durable discovery job and Supabase Cron.
+
+Home uses ranked items, briefings, important alerts, topic status and active goals from the account APIs. Assistant opens with local suggestions drawn from the account’s profile, interests, goals and watchlist. Personal links to the existing editing and consent controls. The experience reuses the existing schema.

@@ -19,9 +19,9 @@ type BriefingItem = { id: string; kind: 'daily' | 'manual'; localDate: string; t
 type BriefingData = BriefingItem & { articles: Article[]; insight: Insight | null; pluginActivity?: PluginActivity | null };
 type Latest = {
   state: BriefingStatus | 'disabled' | 'waiting'; briefing: BriefingData | null; insight?: Insight | null; nextAt: string | null;
-  schedulerEnabled: boolean;
+  schedulerEnabled: boolean; previous?: BriefingItem | null;
 };
-type Notification = { id: string; title: string; body: string; kind: 'briefing' | 'radar' | 'insight'; readAt: string | null;
+export type Notification = { id: string; title: string; body: string; kind: 'briefing' | 'radar' | 'insight'; readAt: string | null;
   createdAt: string; target: Target | null; related: { id: string; title: string }[] };
 const notificationIcon = { briefing: BookOpen, radar: Radio, insight: Sparkles };
 const progress = (status?: string) => status === 'queued' || status === 'generating';

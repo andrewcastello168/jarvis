@@ -19,6 +19,7 @@ import { RadarController } from './radar/controller';
 import { RadarRanking } from './radar/ranking';
 import { RadarScheduler } from './radar/scheduler';
 import { TopicCatalog } from './topics/catalog';
+import { TopicCollection } from './topics/collection';
 import { TopicController } from './topics/controller';
 import { TOPIC_TRANSPORT, TopicWorker } from './topics/worker';
 import { ProactiveController } from './proactive/controller';
@@ -43,7 +44,7 @@ export class AppModule {
     return {
       module: AppModule,
       controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ProactiveController, PluginController, InternalJobs],
-      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicWorker,
+      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicCollection, TopicWorker,
         PluginService, PluginRouting, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
         ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },
         { provide: DiscoveryPoller, inject: [DB, CONFIG],

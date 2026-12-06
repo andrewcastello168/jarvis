@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { CircleUserRound, Settings2, Target } from '../icons';
+import { Bell, CircleUserRound, ListFilter, LockKeyhole, Settings2, Target } from '../icons';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useJarvis } from '../state';
@@ -44,6 +44,15 @@ export function Personal() {
         <SectionHeading title="Goals" action="Manage" onPress={() => router.push('/goals')} />
         {goals.length ? goals.map(goal => <Row key={goal.id} icon={Target} title={goal.title} subtitle={goal.status} />) :
           <Copy tone="muted">Add a goal in your profile when you’re ready.</Copy>}
+      </View>
+      <View style={styles.section}>
+        <SectionHeading title="What JARVIS uses" />
+        <Row icon={ListFilter} title="Watchlist" subtitle="Manage topics and publishers you follow."
+          onPress={() => router.push({ pathname: '/radar', params: { view: 'Watchlist' } })} />
+        <Row icon={LockKeyhole} title="Personalization and privacy" subtitle="Control context, memory and public discovery."
+          onPress={() => router.push({ pathname: '/preference/[id]', params: { id: 'privacy' } })} />
+        <Row icon={Bell} title="Notifications" subtitle="Manage briefings, important alerts and delivery."
+          onPress={() => router.push({ pathname: '/preference/[id]', params: { id: 'notifications' } })} />
       </View>
     </>}
     {current === 'Memory' && <Memories />}

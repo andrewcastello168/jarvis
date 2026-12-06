@@ -17,3 +17,7 @@ Radar locally projects active interest topics, active goal and project titles, a
 ## Local plugin context
 
 The Phase 6A adapter contributes at most three verified upcoming expirations to an ordinary briefing when the owner grants both read and briefing scope and enables personalization. A direct plugin turn and its result are stored as local tool activity and omitted from conversation history sent to models. Disabling access prevents future use and hides stored sealed results. [Plugin Engine](PLUGIN_ENGINE.md)
+
+## V1 Assistant personalization
+
+Assistant also matches active watchlist topics and canonical names. A question about the user’s role, career or skills can retrieve the occupation field. When the user explicitly asks for their Radar or its highlights, the server can include up to two matching titles, publisher names, short public excerpts and links from their own qualified, unexpired feed. Dismissed or disliked stories and recommendations whose AI consent was withdrawn are excluded. The same context budget and personalization opt-out apply. Provider dispatch reuses the normal Assistant turn. Opening Assistant or displaying suggested prompts does not call a model.

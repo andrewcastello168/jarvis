@@ -12,6 +12,7 @@ const { storeArticles } = require('../dist/discovery/store');
 const { ProactiveEngine } = require('../dist/proactive/engine');
 const { RadarRanking } = require('../dist/radar/ranking');
 const { TopicCatalog } = require('../dist/topics/catalog');
+const { TopicCollection } = require('../dist/topics/collection');
 const { TopicController } = require('../dist/topics/controller');
 const { TopicWorker } = require('../dist/topics/worker');
 const { resolutionKey } = require('../dist/topics/types');
@@ -199,7 +200,7 @@ test('an approved new feed is collected inline and later polls follow the hourly
   const catalog = app.get(TopicCatalog);
   const worker = new TopicWorker(db, scoped, transport, app.get(BrainService), catalog);
   const poller = new DiscoveryPoller(db, scoped.discovery, transport.feed);
-  const controller = new TopicController(catalog, worker, poller, ranking, db, scoped);
+  const controller = new TopicController(catalog, worker, new TopicCollection(db, scoped, poller, ranking), scoped);
   const discover = () => controller.discover({ identity: { userId: user.userId } }, watch.id,
     { publicLabel: 'Floriculture', confirmedPublic: true }, new EventEmitter());
   const inline = await discover();
@@ -304,4 +305,118 @@ test('global time follows the current IANA timezone and transient briefing failu
   assert.equal(rows[0].request_id, first.request_id);
   assert.equal(rows[0].generation_attempts, 2);
   assert.equal((await db('jarvis_notifications').where({ user_id: user.userId, kind: 'briefing' })).length, 1);
+});
+
+test('personalized onboarding keeps public coverage shared and resolves each account’s Radar, context and briefing', async () => {
+  const { createTopic } = require('../dist/topics/catalog');
+  const { ContextService } = require('../dist/assistant/context');
+  const now = new Date();
+  const examples = [
+    { tag: 'reliability', occupation: 'Platform Engineer', topics: ['Database Reliability'], alias: 'Database Ops',
+      interest: 'Database', goal: 'Learn database reliability', title: 'Database Reliability after a failover', memory: 'I prefer short database troubleshooting examples.' },
+    { tag: 'wildlife', occupation: 'Field Photographer', topics: ['Wildlife Photography'], alias: 'Wildlife Photos',
+      interest: 'Photography', goal: 'Build a wildlife photography portfolio', title: 'Wildlife Photography in early spring', memory: 'I prefer quiet wildlife hides for photography.' },
+  ];
+  for (const fixture of examples) {
+    const { topics: [name], tag, title, alias } = fixture;
+    fixture.topicId = await db.transaction(tx => createTopic(tx, name));
+    await db('jarvis_topic_aliases').insert({ normalized_alias: alias.toLowerCase(), label: alias, topic_id: fixture.topicId, origin: 'operator' });
+    const [provider] = await db('jarvis_sources').insert({
+      name: title + ' Journal', endpoint_host: `${tag}.example.com`, endpoint_url: `https://${tag}.example.com/rss.xml`,
+      connector: 'rss', topics: [name.toLowerCase()], poll_interval_seconds: 3600, next_poll_at: new Date(+now + day),
+    }).returning('id');
+    await db('jarvis_topic_sources').insert({
+      topic_id: fixture.topicId, source_id: provider.id, origin: 'operator', status: 'active', facets: [name], score: 95, evidence: [name], validated_at: now,
+    });
+    [fixture.article] = await db('jarvis_articles').insert({
+      source_id: provider.id, canonical_url: `https://${tag}.example.com/first`, title, excerpt: title + ' with examples.',
+      topics: [name.toLowerCase()], published_at: now, fetched_at: now, attribution_ids: [provider.id],
+      identity_keys: [randomBytes(32).toString('hex')],
+    }).returning('*');
+    const registered = await call('/auth/register', 'POST', {
+      email: `${tag}-journey@example.test`, password: 'isolated-test-password', displayName: tag,
+    });
+    assert.equal(registered.status, 201);
+    fixture.user = await registered.json();
+    fixture.http = (path, method, data) => call(path, method, data, { Authorization: 'Bearer ' + fixture.user.accessToken });
+  }
+  const context = app.get(ContextService);
+  const ledgerBefore = (await db('jarvis_token_usage')).length;
+  const searchesBefore = (await db('jarvis_web_search_usage')).length;
+  for (const fixture of examples) {
+    const [name] = fixture.topics;
+    const profileDraft = { occupation: fixture.occupation, interests: [fixture.interest], goals: [fixture.goal] };
+    const suggested = await fixture.http('/topics/suggestions', 'POST', profileDraft);
+    assert.equal(suggested.status, 200);
+    assert.ok((await suggested.json()).some(topic => topic.name === name));
+    const onboarding = { ...profileDraft, displayName: fixture.tag, language: 'English', timezone: 'UTC',
+      watchlist: [fixture.alias, name, 'Private field notes'] };
+    const created = await fixture.http('/profile/onboarding', 'POST', onboarding);
+    assert.equal(created.status, 200);
+    assert.equal((await created.json()).occupation, fixture.occupation);
+    assert.equal((await fixture.http('/profile/onboarding', 'POST', { ...onboarding, watchlist: ['Retried payload'] })).status, 200);
+    const watches = await db('jarvis_watchlists').where({ user_id: fixture.user.userId }).orderBy('topic');
+    assert.equal(watches.length, 2);
+    fixture.watches = watches;
+    const canonical = watches.find(watch => watch.topic_id);
+    assert.equal(canonical.topic_id, fixture.topicId);
+    const watchlist = await (await fixture.http('/radar/watchlists')).json();
+    assert.equal(watchlist.find(watch => watch.id === canonical.id).hasMappedSources, true);
+    assert.equal(watchlist.find(watch => watch.id !== canonical.id).hasMappedSources, false);
+    const privateTopic = watches.find(watch => !watch.topic_id);
+    assert.equal(privateTopic.topic, 'Private field notes');
+    assert.equal(privateTopic.discovery_key, null);
+    const coverage = await (await fixture.http('/topics/watchlists/' + canonical.id)).json();
+    assert.equal(coverage.ready, true);
+    assert.equal((await (await fixture.http('/radar/watchlists/' + canonical.id + '/articles')).json()).items[0].id, fixture.article.id);
+    assert.deepEqual((await (await fixture.http('/radar/feed')).json()).items.map(item => item.id), [fixture.article.id]);
+    assert.equal((await fixture.http('/topics/watchlists/' + privateTopic.id + '/discover', 'POST', {
+      publicLabel: privateTopic.topic, confirmedPublic: true,
+    })).status, 409);
+    const saved = await fixture.http('/memories', 'POST', { content: fixture.memory, kind: 'preference' });
+    assert.equal(saved.status, 201);
+    const relevant = await context.retrieve(fixture.user.userId, `${name} and my role`);
+    assert.ok(relevant.some(item => item.source === 'profile' && item.text === fixture.occupation));
+    assert.ok(relevant.some(item => item.source === 'watchlist' && item.text === name));
+    assert.ok(relevant.some(item => item.source === 'memory' && item.text === fixture.memory));
+  }
+  assert.equal((await db('jarvis_token_usage')).length, ledgerBefore);
+  assert.equal((await db('jarvis_web_search_usage')).length, searchesBefore);
+  const [reliability, wildlife] = examples;
+  const other = wildlife.watches.find(watch => watch.topic_id);
+  assert.equal((await reliability.http('/topics/watchlists/' + other.id + '/collect', 'POST')).status, 404);
+
+  for (const fixture of examples) {
+    const chat = await (await fixture.http('/conversations', 'POST', {})).json();
+    const query = 'What’s new on Radar about ' + fixture.topics[0] + '?';
+    const assembled = await context.forChat(fixture.user.userId, chat.id, { body: query, sequence: 1 }, 8000);
+    assert.ok(assembled.sources.includes('radar'));
+    assert.ok(JSON.stringify(assembled.messages).includes(fixture.article.canonical_url));
+    const stranger = examples.find(item => item.tag !== fixture.tag);
+    assert.ok(!JSON.stringify(assembled.messages).includes(stranger.article.canonical_url));
+    const chatReply = await fixture.http('/ai/chat', 'POST', { conversationId: chat.id, requestId: randomUUID(), message: query });
+    assert.equal(chatReply.status, 200);
+    const streamed = await chatReply.text();
+    assert.match(streamed, /"radar"/);
+    assert.match(streamed, /"done"/);
+    assert.ok((await (await fixture.http('/conversations/' + chat.id)).json()).turns[0].response);
+
+    await fixture.http('/preferences', 'PATCH', { notifications: { briefing: true }, privacy: { automaticMemory: false } });
+    const morning = new Date(now.getTime() + day);
+    morning.setUTCHours(8, 0, 0, 0);
+    assert.equal(await app.get(ProactiveEngine).runOne('briefings', active(), morning, fixture.user.userId), 'ready');
+    const [brief] = await db('jarvis_briefings').where({ user_id: fixture.user.userId, kind: 'daily' });
+    assert.equal(brief.method, 'local');
+    const detail = await (await fixture.http('/briefings/' + brief.id)).json();
+    assert.deepEqual(detail.articles.map(item => item.id), [fixture.article.id]);
+    await fixture.http('/profile', 'PATCH', { occupation: 'Independent Consultant' });
+    const updated = await context.retrieve(fixture.user.userId, 'Help me improve skills for my role.');
+    assert.ok(updated.some(item => item.source === 'profile' && item.text === 'Independent Consultant'));
+    await fixture.http('/preferences', 'PATCH', { privacy: { personalization: false } });
+    assert.deepEqual((await context.forChat(fixture.user.userId, chat.id, { body: query, sequence: 3 }, 8000)).sources, []);
+    assert.deepEqual((await (await fixture.http('/radar/feed')).json()).items, []);
+    assert.deepEqual((await (await fixture.http('/topics/suggestions', 'POST', {
+      occupation: fixture.occupation, interests: [fixture.interest], goals: [fixture.goal],
+    })).json()), []);
+  }
 });

@@ -3,7 +3,7 @@ import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
 import { ApiError } from '../http';
 import { normalized, words } from '../radar/candidates';
-import { subscriptionArticles } from './signals';
+import { hasSubscriptionArticles } from './signals';
 import { cooldownMs, coverageKey, publicPhrase, resolutionKey, type Job, type Subscription, type Topic } from './types';
 
 const missing = () => new ApiError(404, 'NOT_FOUND', 'This watchlist item is unavailable.');
@@ -76,6 +76,20 @@ export class TopicCatalog {
     return [...new Map(hits.map(topic => [topic.id, topic])).values()].slice(0, 6) as Pick<Topic, 'id' | 'name' | 'description'>[];
   }
 
+  async suggestForProfile(owner: string, fields: string[]) {
+    const prefs = await this.db('jarvis_preferences').where({ user_id: owner }).first('privacy');
+    const terms = [...new Set(fields.flatMap(value => words(value, 6)))]
+      .filter(term => !['improve', 'skills', 'build', 'stay', 'informed', 'personal', 'work', 'learn', 'career',
+        'advance', 'make', 'more', 'help', 'something', 'productive'].includes(term)).slice(0, 24);
+    if (prefs?.privacy?.personalization === false || !terms.length) return [];
+    const query = terms.join(' | ');
+    return this.db('jarvis_topics as t').leftJoin('jarvis_topic_aliases as a', 'a.topic_id', 't.id')
+      .whereRaw("to_tsvector('simple', a.normalized_alias) @@ to_tsquery('simple', ?)", [query])
+      .select('t.id', 't.name', 't.description').groupBy('t.id')
+      .orderByRaw("max(ts_rank(to_tsvector('simple', a.normalized_alias), to_tsquery('simple', ?))) desc", [query])
+      .orderBy('t.name').limit(6);
+  }
+
   private async permittedLabel(db: Knex, userId: string, raw: string) {
     const label = publicPhrase(raw);
     if (!label) return null;
@@ -140,7 +154,7 @@ export class TopicCatalog {
     const options = job?.choices?.length ? await this.db<Topic>('jarvis_topics').whereIn('id', job.choices).select('id', 'name') : [];
     const sources = topic ? await freshMappings(this.db, topic.id).orderBy('s.name')
       .select('s.name', 'm.facets', 'm.origin').limit(12) : [];
-    const ready = !!topic && (await subscriptionArticles(this.db, watch)).length > 0;
+    const ready = !!topic && await hasSubscriptionArticles(this.db, watch);
     const consent = await this.db('jarvis_preferences as p').where('p.user_id', owner).whereRaw(consentSql).first('p.user_id');
     const coverageMeasured = sources.length > 0 || !!job && job.coverage !== 'unknown';
     return {

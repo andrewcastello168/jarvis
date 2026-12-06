@@ -1,15 +1,19 @@
 import { useRouter } from 'expo-router';
-import { ArrowRight, ArrowUpRight, AudioLines, Bell, Orbit, Puzzle, Settings2, Sparkles } from '../icons';
+import { ArrowRight, ArrowUpRight, AudioLines, Bell, CalendarClock, ListFilter, Orbit, Puzzle, Radio, Settings2, Sparkles, Target } from '../icons';
+import { useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { formatDay } from '../data';
 import { Orb } from '../orb';
 import { useJarvis } from '../state';
 import { font, space } from '../theme';
-import { Copy, Display, IconButton, Label, Row, Rule, Screen, SectionHeading, useTactile } from '../ui';
+import { Copy, Display, IconButton, Label, LoadingView, Row, Rule, Screen, SectionHeading, useTactile } from '../ui';
 import { Brand } from './entry';
-import { InsightNote, useLatestBriefing, useUnread } from './proactive';
+import { InsightNote, type Notification, useLatestBriefing, useUnread } from './proactive';
 import { usePluginCatalog } from './plugins';
-import { LatestArticles } from './discovery';
+import { ArticleRow, DataError, type Page } from './discovery';
+import { useAiResource } from './ai';
+import type { FeedArticle, Watchlist } from './radar-personal';
+import type { TopicStatus } from './topic-discovery';
 
 function BriefingFeature({ title, onPress }: { title: string; onPress: () => void }) {
   const tactile = useTactile();
@@ -40,17 +44,36 @@ function BriefingFeature({ title, onPress }: { title: string; onPress: () => voi
 
 export function Home() {
   const router = useRouter();
-  const { colors, prefs } = useJarvis();
+  const { colors, prefs, client, account } = useJarvis();
+  const personalization = account?.preferences.privacy.personalization === true;
+  const radarAlerts = account?.preferences.notifications.radarAlerts === true;
+  const personalInsights = account?.preferences.notifications.personalInsights === true;
   const latest = useLatestBriefing();
   const unread = useUnread();
   const count = unread.data?.count ?? 0;
   const briefing = latest.data?.briefing;
-  const insight = briefing?.insight ?? latest.data?.insight;
+  const previous = latest.data?.previous;
+  const insight = personalInsights && personalization ? briefing?.insight ?? latest.data?.insight : null;
   const headline = latest.error ? 'Briefing unavailable.' :
     latest.data?.state === 'ready' ? briefing?.articles.length || briefing?.pluginActivity || insight ? 'Your briefing is ready.' : 'A quiet briefing.' :
-      latest.data?.state === 'disabled' ? 'Set your briefing schedule.' :
-        latest.data?.state === 'generating' || latest.data?.state === 'queued' ? 'Briefing in progress.' :
-          latest.data?.state === 'failed' ? 'Briefing interrupted.' : 'Today’s briefing.';
+      latest.data?.state === 'generating' || latest.data?.state === 'queued' ? 'Briefing in progress.' :
+        latest.data?.state === 'failed' ? 'Briefing interrupted.' : 'Today’s briefing.';
+  const feed = useAiResource(useCallback(() => personalization
+    ? client.request<Page<FeedArticle>>('/radar/feed?limit=3') : Promise.resolve({ items: [], hasMore: false }), [client, personalization]));
+  const alerts = useAiResource(useCallback(() => personalization && radarAlerts
+    ? client.request<Page<Notification>>('/notifications?kind=radar&unread=true&limit=2')
+    : Promise.resolve({ items: [], hasMore: false }), [client, personalization, radarAlerts]));
+  const watchlist = useAiResource(useCallback(() => client.request<Watchlist[]>('/radar/watchlists'), [client]));
+  const coverage = useAiResource(useCallback(async () => {
+    const watches = watchlist.data?.filter(item => item.enabled && item.topic).slice(0, 3) ?? [];
+    return Promise.all(watches.map(async item => ({
+      item, status: await client.request<TopicStatus>(`/topics/watchlists/${item.id}`),
+    })));
+  }, [client, watchlist.data]));
+  const activeGoal = personalization ? [...(account?.goals ?? [])].filter(goal => goal.status === 'active')
+    .sort((a, b) => b.priority - a.priority)[0] : undefined;
+  const showBriefing = account?.preferences.notifications.briefing || briefing || latest.error;
+  const radarRoute = { pathname: '/radar' as const, params: { view: 'Watchlist' } };
   const tactile = useTactile();
   const { width } = useWindowDimensions();
   const now = new Date();
@@ -85,7 +108,9 @@ export function Home() {
         <Display size={greetingSize} italic accent>{prefs.profile.name}.</Display>
       </View>
     </View>
-    <BriefingFeature title={headline} onPress={() => router.push('/briefing')} />
+    {showBriefing && <BriefingFeature title={headline} onPress={() => router.push('/briefing')} />}
+    {previous && <Row icon={CalendarClock} title="Read the last daily briefing" subtitle={previous.localDate}
+      onPress={() => router.push({ pathname: '/briefing-detail/[id]', params: { id: previous.id } })} />}
     <View style={styles.shortcuts}>
       {links.map(({ title, icon: Icon, path }) => (
         <Pressable key={path} accessibilityRole="button" accessibilityLabel={title} onPress={() => { tactile(); router.push(path); }}
@@ -98,18 +123,60 @@ export function Home() {
         </Pressable>
       ))}
     </View>
-    {insight && <View style={styles.section}><InsightNote insight={insight} /></View>}
+    {personalization && radarAlerts && !!alerts.data?.items.length && <View style={styles.section}>
+      <SectionHeading title="Important alerts" action="Inbox" onPress={() => router.push('/notifications')} />
+      {alerts.data.items.map(item => <Row key={item.id} icon={Bell} title={item.title} subtitle={item.body}
+        onPress={() => router.push({ pathname: '/notifications/[id]', params: { id: item.id } })} />)}
+    </View>}
+    {personalization && radarAlerts && alerts.error && <View style={styles.section}>
+      <DataError message={alerts.error} retry={alerts.retry} />
+    </View>}
     <View style={styles.section}>
-      <SectionHeading title="Latest articles" action="Radar" onPress={() => router.push('/radar')} />
+      <SectionHeading title="Radar highlights" action="Radar" onPress={() => router.push('/radar')} />
       <Rule />
-      <LatestArticles compact />
+      {!personalization ? <Copy tone="muted">Personalized highlights are off. You can still browse your watchlist and the public collection.</Copy> :
+        feed.error ? <DataError message={feed.error} retry={feed.retry} /> :
+          !feed.data ? <LoadingView /> : feed.data.items.length ? feed.data.items.map(article => <View key={article.id}>
+            <ArticleRow article={article} />
+            <Copy tone="muted" style={styles.relevance}>{article.relevance.explanation}</Copy>
+          </View>) : <Copy tone="muted" style={styles.relevance}>Highlights appear when collected articles match your interests or followed topics.</Copy>}
     </View>
-    <View style={styles.section}>
+    {watchlist.error && <View style={styles.section}><DataError message={watchlist.error} retry={watchlist.retry} /></View>}
+    {watchlist.data?.length === 0 && !feed.data?.items.length && <View style={styles.section}>
+      <SectionHeading title="Follow a topic" />
+      <Row icon={ListFilter} title="Start your watchlist" subtitle="Choose a topic to see what’s already available."
+        onPress={() => router.push(radarRoute)} />
+    </View>}
+    {!watchlist.error && !!watchlist.data?.some(item => item.enabled && item.topic) && !coverage.data && !coverage.error &&
+      <View style={styles.section}><LoadingView /></View>}
+    {!!coverage.error && <View style={styles.section}><DataError message={coverage.error} retry={coverage.retry} /></View>}
+    {!!coverage.data?.length && coverage.data.some(({ status }) => !status.ready || !feed.data?.items.length) && <View style={styles.section}>
+      <SectionHeading title="Followed topics" action="Watchlist" onPress={() => router.push(radarRoute)} />
+      {coverage.data.filter(({ status }) => !status.ready || !feed.data?.items.length).map(({ item, status }) =>
+        <Row key={item.id} icon={Radio} title={item.topic!} subtitle={coverageLabel(status)} onPress={() =>
+          router.push({ ...radarRoute, params: { ...radarRoute.params, watchlistId: item.id } })} />)}
+    </View>}
+    {insight ? <View style={styles.section}><InsightNote insight={insight} /></View> : activeGoal ? <View style={styles.section}>
+      <SectionHeading title="An active goal" action="Goals" onPress={() => router.push('/goals')} />
+      <Row icon={Target} title={activeGoal.title} onPress={() => router.push('/goals')} />
+    </View> : null}
+    {connected.length > 0 && <View style={styles.section}>
       <SectionHeading title="Connected apps" action="Plugins" onPress={() => router.push('/plugins')} />
-      {connected.length === 0 ? <Row icon={Puzzle} title="No connected apps" subtitle="Manage integrations in Plugins." onPress={() => router.push('/plugins')} /> :
-        connected.map(item => <Row key={item.slug} icon={Puzzle} title={item.name} subtitle="Mock connected" onPress={() => router.push({ pathname: '/integration/[id]', params: { id: item.slug } })} />)}
-    </View>
+      {connected.map(item => <Row key={item.slug} icon={Puzzle} title={item.name} subtitle="Mock connected"
+        onPress={() => router.push({ pathname: '/integration/[id]', params: { id: item.slug } })} />)}
+    </View>}
   </Screen>;
+}
+
+function coverageLabel(status: TopicStatus) {
+  if (status.ready) return 'Articles available';
+  if (status.state === 'review') return 'Sources awaiting review';
+  if (status.state === 'ambiguous') return 'Topic confirmation needed';
+  if (status.state === 'running') return 'Discovering sources';
+  if (status.state === 'pending' || status.state === 'retry') return 'Source discovery queued';
+  if (status.state === 'failed' || status.state === 'unavailable') return 'Source discovery unavailable';
+  if (status.sources.length) return 'Waiting for articles';
+  return status.state === 'complete' ? 'No eligible sources yet' : 'Private topic · Find public sources';
 }
 
 const styles = StyleSheet.create({
@@ -131,4 +198,5 @@ const styles = StyleSheet.create({
   shortcuts: { flexDirection: 'row', gap: 9, marginTop: 12 },
   shortcut: { flex: 1, minHeight: 52, borderWidth: 1, borderRadius: 13, paddingHorizontal: 11, paddingVertical: 8, gap: 8, flexDirection: 'row', alignItems: 'center' },
   section: { marginTop: 24 },
+  relevance: { marginTop: 6, fontSize: 12 },
 });

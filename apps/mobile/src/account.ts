@@ -18,7 +18,7 @@ export type AccountPreferences = {
     voiceId: string | null; rate: number; autoPlayback: boolean; autoSubmit: boolean; continuous: boolean };
 };
 export type Account = { user: User; profile: Profile; interests: Interest[]; goals: Goal[]; preferences: AccountPreferences };
-export type OnboardingInput = Pick<Profile, 'displayName' | 'language' | 'timezone'> & { interests: string[]; goals: string[] };
+export type OnboardingInput = Pick<Profile, 'displayName' | 'language' | 'timezone'> & { occupation?: string | null; interests: string[]; goals: string[]; watchlist?: string[] };
 export type PreferenceInput = { [Key in keyof AccountPreferences]?: AccountPreferences[Key] extends object ?
   Partial<AccountPreferences[Key]> : AccountPreferences[Key] };
 
