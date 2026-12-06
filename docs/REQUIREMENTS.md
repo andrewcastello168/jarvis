@@ -73,13 +73,13 @@ Accounts, live AI, feed collection, audio capture, notifications, backup export,
 - Provide a trusted plugin registry, explicit mock connection, scoped reads, and immutable confirmation for every simulated mutation.
 - Keep tool provenance attached to the conversation while isolating plugin text and records from provider prompts.
 - Expire, revoke and fence pending execution and preserve sanitized audit history.
-- Keep live Lapse integration unavailable pending an independently verified delegated Phase 6B API.
+- Support operator-configured delegated read-only Lapse connections. Lapse owns expirations, meetings, events and reminder delivery.
 
 ## Phase 7
 
 - Foreground device recognition in English and Bahasa Indonesia, with review or optional automatic submission.
 - The normal Assistant text stream, persistent voice conversations and existing context and memory controls.
 - Automatic device speech playback with mute, interruption, selectable voices and optional sequential foreground listening.
-- Typed and keyboard dictation fallback. No JARVIS audio ingestion or separate speech billing. Live Lapse remains postponed.
+- Typed and keyboard dictation fallback. No JARVIS audio ingestion or separate speech billing.
 
 [Voice Mode](VOICE_ENGINE.md)
