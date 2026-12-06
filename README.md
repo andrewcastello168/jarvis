@@ -119,11 +119,11 @@ Apply local migrations and enable the daily briefing in notification settings. R
 
 ## Phase 6A plugins
 
-Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in Plugins. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Live linking requires the future delegated Lapse API. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)
+Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in Plugins. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Read-only live linking uses a registered OAuth client, server-only credentials, and the exact HTTPS callback. See the integration setup for staging. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)
 
 ## Voice Mode
 
-Open Voice Mode from Assistant or Home. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. Live Lapse Phase 6B is postponed. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)
+Open Voice Mode from Assistant or Home. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)
 
 ## Production V1
 

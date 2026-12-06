@@ -3,18 +3,20 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
 import { abortable } from '../discovery/http';
-import { ApiError } from '../http';
+import { ApiError, type AuthenticatedRequest } from '../http';
 import { localTime } from '../proactive/time';
 import { action, mockCategories, mockMaster, resultView, scopes, tools, type Call, type Connection,
   type Execution, type Origin, type Outcome, type PluginAdapter, type Result, type Scope } from './contracts';
 import { fingerprint, open, seal } from './crypto';
 import { MockLapse } from './lapse';
+import { LapseFailure } from './lapse-live';
+import { LapseLink } from './lapse-link';
 
 export const PLUGIN_ADAPTER_OVERRIDE = Symbol('PLUGIN_ADAPTER_OVERRIDE');
 const day = 86_400_000;
 const policy = 'lapse-mock-v1';
 const missing = () => new ApiError(404, 'NOT_FOUND', 'This plugin connection or action is unavailable.');
-const unavailable = () => new ApiError(503, 'PLUGIN_UNAVAILABLE', 'A mock Lapse connection is unavailable in this environment.');
+const unavailable = () => new ApiError(503, 'PLUGIN_UNAVAILABLE', 'Lapse is unavailable in this environment.');
 const denied = () => new ApiError(403, 'PLUGIN_SCOPE', 'Grant the required permission in Plugins first.');
 const isWrite = (scope: Scope) => scope.startsWith('items:') && scope !== 'items:read';
 const binding = (row: Pick<Execution, 'id' | 'user_id' | 'connection_id' | 'tool'>, kind: 'args' | 'result') =>
@@ -51,11 +53,15 @@ export class PluginService {
   private readonly adapter: PluginAdapter;
 
   constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    @Inject(PLUGIN_ADAPTER_OVERRIDE) adapter: PluginAdapter | null) {
+    @Inject(PLUGIN_ADAPTER_OVERRIDE) adapter: PluginAdapter | null, private readonly link: LapseLink) {
     this.adapter = adapter ?? mock;
   }
 
-  get enabled() { return this.config.plugins.mode === 'mock' && !!this.config.plugins.key && this.adapter.mode === 'mock' && this.adapter.slug === 'lapse'; }
+  get live() { return !!this.config.plugins.live; }
+  get enabled() { return this.live || this.mockEnabled; }
+  private get mockEnabled() {
+    return this.config.plugins.mode === 'mock' && !!this.config.plugins.key && this.adapter.mode === 'mock' && this.adapter.slug === 'lapse';
+  }
   private get key() { return this.config.plugins.key!; }
 
   private async owner(tx: Knex.Transaction, user: string) {
@@ -71,12 +77,12 @@ export class PluginService {
     if (!this.enabled) return;
     const plugin = await this.approved(db);
     if (plugin) return db<Connection>('jarvis_plugin_connections').where({
-      user_id: user, plugin_id: plugin.id, state: 'active', mode: 'mock',
-    }).where('expires_at', '>', now).first();
+      user_id: user, plugin_id: plugin.id, state: 'active', mode: this.live ? 'live' : 'mock',
+    }).whereNull('relink_at').where('expires_at', '>', now).first();
   }
 
   private async granted(db: Knex, connection: Connection, scope: Scope) {
-    if (isWrite(scope) && !this.config.plugins.mockWrites) return false;
+    if (isWrite(scope) && (connection.mode !== 'mock' || !this.config.plugins.mockWrites)) return false;
     const required = scope === 'briefing:read' ? ['briefing:read', 'items:read'] : [scope];
     const grants = await db('jarvis_plugin_permissions').where({ user_id: connection.user_id, connection_id: connection.id })
       .whereIn('scope', required).whereNull('revoked_at').pluck('scope');
@@ -98,6 +104,7 @@ export class PluginService {
   private async clear(tx: Knex.Transaction, connection: Connection, now: Date) {
     await tx('jarvis_plugin_connections').where({ id: connection.id }).update({
       state: 'revoked', revoked_at: now, credential_ciphertext: null, vault_reference: null, updated_at: now,
+      refresh_fence: null, refresh_until: null,
     });
     await tx('jarvis_plugin_permissions').where({ connection_id: connection.id }).whereNull('revoked_at').update({ revoked_at: now });
     const prior = tx('jarvis_plugin_executions').where({ connection_id: connection.id });
@@ -107,14 +114,15 @@ export class PluginService {
   }
 
   async connect(user: string, slug: string, now = new Date()) {
-    if (!this.enabled) throw unavailable();
+    if (!this.mockEnabled) throw unavailable();
     return this.db.transaction(async tx => {
       await this.owner(tx, user);
       const plugin = await this.approved(tx, slug);
       if (!plugin) throw missing();
       const scope = { user_id: user, plugin_id: plugin.id };
       const prior = await tx<Connection>('jarvis_plugin_connections').where({ ...scope, state: 'active' }).first();
-      if (prior && +prior.expires_at > +now) return { state: 'connected', mode: 'mock' };
+      if (prior?.mode === 'mock' && +prior.expires_at > +now) return { state: 'connected', mode: 'mock' };
+      if (prior?.mode === 'live') throw new ApiError(409, 'PLUGIN_CONNECTION', 'Disconnect the live Lapse account first.');
       if (prior) await this.clear(tx, prior, now);
       const [row] = await tx<Connection>('jarvis_plugin_connections').insert({
         ...scope, external_identity: 'mock:' + randomUUID(), mode: 'mock', verified_at: now, expires_at: new Date(+now + 30 * day),
@@ -126,16 +134,51 @@ export class PluginService {
     });
   }
 
+  async finishLink(identity: AuthenticatedRequest['identity'], handoff: string, now = new Date()) {
+    if (!this.live) throw unavailable();
+    return this.db.transaction(async tx => {
+      await this.owner(tx, identity.userId);
+      const plugin = await this.approved(tx);
+      if (!plugin) throw missing();
+      const credential = await this.link.consume(tx, identity, handoff, now);
+      const scope = { user_id: identity.userId, plugin_id: plugin.id, state: 'active' as const };
+      const prior = await tx<Connection>('jarvis_plugin_connections').where(scope).first();
+      if (prior && !prior.relink_at && +prior.expires_at > +now) {
+        throw new ApiError(409, 'PLUGIN_CONNECTION', 'Disconnect the current Lapse account before linking another one.');
+      }
+      if (prior) await this.clear(tx, prior, now);
+      const row = { id: randomUUID(), ...scope };
+      const inserted = await tx('jarvis_plugin_connections').insert({
+        ...row, external_identity: this.link.subject(credential), mode: 'live', verified_at: now,
+        expires_at: new Date(credential.absolute), credential_ciphertext: this.link.encoded(row, credential),
+      }).onConflict().ignore().returning('id');
+      if (!inserted.length) throw new ApiError(409, 'PLUGIN_CONNECTION', 'This Lapse account cannot be linked to this JARVIS account.');
+      await tx('jarvis_plugin_permissions').insert({
+        user_id: identity.userId, connection_id: row.id, scope: 'items:read', granted_at: now, policy: 'lapse-live-v1-read',
+      });
+      await this.log(tx, row, 'connection', 'connected', now);
+      return { state: 'connected', mode: 'live' };
+    });
+  }
+
   async disconnect(user: string, slug: string, now = new Date()) {
-    await this.db.transaction(async tx => {
+    const row = await this.db.transaction(async tx => {
       await this.owner(tx, user);
       const plugin = await this.approved(tx, slug);
       if (!plugin) throw missing();
-      const row = await tx<Connection>('jarvis_plugin_connections').where({ user_id: user, plugin_id: plugin.id, state: 'active' }).first();
-      if (!row) return;
-      await this.clear(tx, row, now);
-      await this.log(tx, row, 'connection', 'disconnected', now);
+      await tx('jarvis_lapse_link_attempts').where({ user_id: user }).update({
+        verifier: null, credential: null, handoff_digest: null, expires_at: now,
+      });
+      const active = await tx<Connection>('jarvis_plugin_connections').where({ user_id: user, plugin_id: plugin.id, state: 'active' }).forUpdate().first();
+      if (!active) return;
+      await this.clear(tx, active, now);
+      await this.log(tx, active, 'connection', 'disconnected', now);
+      return active;
     });
+    if (row?.mode !== 'live') return;
+    const credential = this.live && this.link.saved(row);
+    const confirmed = !!credential && await this.link.upstream.revoke(credential);
+    return { state: 'disconnected', remoteRevocation: confirmed ? 'confirmed' : 'unconfirmed' };
   }
 
   async changeScope(user: string, slug: string, scope: Scope, grant: boolean, now = new Date()) {
@@ -144,12 +187,12 @@ export class PluginService {
       if (slug !== 'lapse') throw missing();
       const row = await this.active(tx, user, now);
       if (!row) throw unavailable();
-      if (grant && (isWrite(scope) && !this.config.plugins.mockWrites || scope === 'briefing:read' && !await this.granted(tx, row, 'items:read'))) throw denied();
+      if (grant && (isWrite(scope) && (row.mode !== 'mock' || !this.config.plugins.mockWrites) || scope === 'briefing:read' && !await this.granted(tx, row, 'items:read'))) throw denied();
       const selector = { user_id: user, connection_id: row.id, scope };
       const permissions = tx('jarvis_plugin_permissions').where(selector);
       const prior = await permissions.clone().first('revoked_at');
       if (grant && (!prior || prior.revoked_at)) {
-        await tx('jarvis_plugin_permissions').insert({ ...selector, granted_at: now, revoked_at: null, policy })
+        await tx('jarvis_plugin_permissions').insert({ ...selector, granted_at: now, revoked_at: null, policy: row.mode === 'live' ? 'lapse-live-v1-read' : policy })
           .onConflict(['connection_id', 'scope']).merge();
         await this.log(tx, row, 'permission', 'granted', now, scope);
       }
@@ -177,9 +220,16 @@ export class PluginService {
 
   private async describe(user: string, plugin: Plugin, time = new Date()) {
     const row = await this.active(this.db, user, time);
+    const existing = await this.db<Connection>('jarvis_plugin_connections')
+      .where({ user_id: user, plugin_id: plugin.id, state: 'active' }).first();
+    const pending = this.live && !existing && !!await this.db('jarvis_lapse_link_attempts')
+      .where({ user_id: user }).where('expires_at', '>', time)
+      .where(builder => builder.whereNotNull('verifier').orWhereNotNull('credential')).first('state_digest');
     return {
       slug: plugin.slug, name: plugin.name, description: plugin.description, version: plugin.version,
-      mode: this.enabled ? 'mock' : 'unavailable', connected: !!row, liveAvailable: false, expiresAt: row?.expires_at ?? null,
+      mode: this.live ? 'live' : this.mockEnabled ? 'mock' : 'unavailable', connected: !!row, liveAvailable: this.live,
+      connectionState: row ? 'connected' : existing?.mode === this.config.plugins.mode ? 'expired' : pending ? 'pending' : 'disconnected',
+      needsDisconnect: !!existing && existing.mode !== this.config.plugins.mode, expiresAt: row?.expires_at ?? null,
     };
   }
 
@@ -190,14 +240,14 @@ export class PluginService {
     const connected = await this.describe(user, plugin, now);
     const permissions = await Promise.all(scopes.map(async scope => ({
       scope, granted: connection ? await this.granted(this.db, connection, scope) : false,
-      available: this.enabled && (!isWrite(scope) || this.config.plugins.mockWrites),
+      available: this.enabled && (!isWrite(scope) || this.mockEnabled && this.config.plugins.mockWrites),
     })));
     const pending = connection ? await this.db<Execution>('jarvis_plugin_executions').where({ connection_id: connection.id, state: 'pending' })
       .where('confirm_until', '>', now).orderBy('created_at', 'desc').limit(8).select('id', 'tool', 'created_at') : [];
     return { ...connected, permissions, tools: Object.entries(tools).map(([tool, spec]) => ({
       tool, scope: spec.scope, label: spec.label, write: spec.write,
       available: permissions.some(permission => permission.scope === spec.scope && permission.available && permission.granted),
-    })), categories: this.enabled ? mockCategories : [], masterItems: this.enabled ? mockMaster : [],
+    })), categories: this.mockEnabled ? mockCategories : [], masterItems: this.mockEnabled ? mockMaster : [],
     pending: pending.map(row => ({ id: row.id, tool: row.tool, createdAt: row.created_at })) };
   }
 
@@ -215,6 +265,10 @@ export class PluginService {
   }
 
   async pruneExpired(now = new Date(), user?: string, db = this.db) {
+    const oldLinks = db('jarvis_lapse_link_attempts').where('created_at', '<=', new Date(+now - 300_000))
+      .orderBy('created_at').select('state_digest').limit(40);
+    if (user) oldLinks.where({ user_id: user });
+    await db('jarvis_lapse_link_attempts').whereIn('state_digest', oldLinks).delete();
     for (const [table, column, cutoff] of [
       ['jarvis_plugin_executions', 'expires_at', now], ['jarvis_plugin_audit', 'created_at', new Date(+now - 90 * day)],
     ] as const) {
@@ -230,7 +284,7 @@ export class PluginService {
       await this.owner(tx, user);
       await this.pruneExpired(now, user, tx);
       const connection = await this.active(tx, user, now);
-      if (!connection) throw new ApiError(409, 'PLUGIN_CONNECTION', 'Connect a mock Lapse account in Plugins first.');
+      if (!connection) throw new ApiError(409, 'PLUGIN_CONNECTION', 'Connect or reauthorize Lapse in Plugins first.');
       const spec = tools[call.tool];
       const scope = source.origin === 'briefing' ? 'briefing:read' : spec.scope;
       const hash = fingerprint(this.key, [call, source, connection.id]);
@@ -241,7 +295,7 @@ export class PluginService {
       }
       const recent = await tx('jarvis_plugin_executions').where({ user_id: user }).where('created_at', '>=', new Date(+now - 60_000)).count('* as total').first();
       if (Number(recent?.total) >= this.config.plugins.attempts) throw new ApiError(429, 'PLUGIN_RATE', 'Try again in a minute.');
-      if (spec.write && source.origin === 'briefing') throw denied();
+      if (spec.write && (source.origin === 'briefing' || connection.mode === 'live')) throw denied();
       const allowed = await this.granted(tx, connection, scope);
       const row = { id: randomUUID(), user_id: user, connection_id: connection.id, tool: call.tool };
       const state = !allowed ? 'denied' : spec.write ? 'pending' : 'running';
@@ -260,7 +314,7 @@ export class PluginService {
 
   async run(user: string, requestId: string, call: Call, source: Source, signal: AbortSignal, now = new Date()) {
     signal.throwIfAborted();
-    const { row, token } = await this.reserve(user, requestId, call, source, now);
+    const { row, token } = await this.reserve(user, requestId, action(call.tool, call.args), source, now);
     if (token) await this.dispatch(user, row.id, token, signal, now);
     return this.status(user, row.id, now);
   }
@@ -274,6 +328,7 @@ export class PluginService {
   }
 
   private async dispatch(user: string, id: string, token: string, parent: AbortSignal, now: Date) {
+    if (this.live) return this.dispatchLive(user, id, token, parent, now);
     await this.db.transaction(async tx => {
       await this.owner(tx, user);
       const row = await tx<Execution>('jarvis_plugin_executions').where({ id, user_id: user, state: 'running', lease_token: token })
@@ -319,6 +374,73 @@ export class PluginService {
     });
   }
 
+  private async livePermission(tx: Knex.Transaction, row: Execution, now: Date) {
+    const connection = await this.active(tx, row.user_id, now);
+    if (!connection || connection.mode !== 'live' || connection.id !== row.connection_id || row.mutation ||
+      !await this.granted(tx, connection, row.scope)) return;
+    if (row.origin === 'briefing') {
+      const pref = await tx('jarvis_preferences').where({ user_id: row.user_id }).forShare().first('privacy', 'notifications');
+      if (pref?.privacy?.personalization === false || pref?.notifications?.briefing !== true) return;
+    }
+    return connection;
+  }
+
+  private async dispatchLive(user: string, id: string, token: string, parent: AbortSignal, now: Date) {
+    const ownedExecution = { id, user_id: user, state: 'running' as const, lease_token: token };
+    const admission = await this.db.transaction(async tx => {
+      await this.owner(tx, user);
+      const row = await tx<Execution>('jarvis_plugin_executions').where(ownedExecution).where('lease_until', '>', now).forUpdate().first();
+      if (!row) return;
+      const connection = await this.livePermission(tx, row, now);
+      if (!connection) { await this.settle(tx, row, 'denied', now, 'PLUGIN_SCOPE'); return; }
+      try {
+        const call = action(row.tool, open(this.key, binding(row, 'args'), row.sealed_arguments!));
+        const source: Source = { origin: row.origin, ...(row.conversation_id ? { conversationId: row.conversation_id, replyId: row.reply_id! } : {}) };
+        if (fingerprint(this.key, [call, source, connection.id]) !== row.fingerprint || tools[call.tool].write) throw new Error();
+        const profile = await tx('jarvis_profiles').where({ user_id: user }).first('timezone');
+        return { row, connection, call, timezone: profile?.timezone ?? 'UTC' };
+      } catch {
+        await this.settle(tx, row, 'failed', now, 'PLUGIN_PAYLOAD');
+      }
+    });
+    if (!admission) return;
+    const { row, connection, call, timezone } = admission;
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(9000)]);
+    let result: Result | undefined;
+    let code: string | undefined;
+    try {
+      signal.throwIfAborted();
+      const credential = await this.link.token(connection, signal);
+      signal.throwIfAborted();
+      const permitted = await this.db.transaction(async tx => {
+        await this.owner(tx, user);
+        return this.livePermission(tx, row, new Date());
+      });
+      if (!permitted) throw new LapseFailure('PLUGIN_SCOPE');
+      result = await this.link.upstream.read(credential, call, timezone, signal);
+      signal.throwIfAborted();
+      if (row.origin === 'briefing') result.items = result.items.slice(0, 3);
+    } catch (error) {
+      result = undefined;
+      code = error instanceof LapseFailure ? error.code : signal.aborted ? 'PLUGIN_TIMEOUT' : 'PLUGIN_RESPONSE';
+      if (code === 'PLUGIN_RELINK' && !parent.aborted) await this.link.invalidate(user, connection.id);
+    }
+    await this.db.transaction(async tx => {
+      await this.owner(tx, user);
+      const settledAt = new Date();
+      const current = await tx<Execution>('jarvis_plugin_executions').where(ownedExecution).where('lease_until', '>', settledAt).forUpdate().first();
+      if (!current) return;
+      if (result && !parent.aborted && await this.livePermission(tx, current, settledAt)) {
+        await tx('jarvis_plugin_connections').where({ id: connection.id, state: 'active' }).whereNull('relink_at')
+          .update({ verified_at: settledAt, updated_at: settledAt });
+        await this.settle(tx, current, 'succeeded', settledAt, undefined, result);
+      } else {
+        await this.settle(tx, current, parent.aborted ? 'cancelled' : code === 'PLUGIN_SCOPE' || result ? 'denied' : 'failed',
+          settledAt, code ?? 'PLUGIN_SCOPE');
+      }
+    });
+  }
+
   async decide(user: string, id: string, decision: 'confirm' | 'cancel', signal: AbortSignal, now = new Date()) {
     const token = await this.db.transaction(async tx => {
       await this.owner(tx, user);
@@ -348,9 +470,12 @@ export class PluginService {
     const abandoned = row.state === 'running' && row.lease_until && +row.lease_until <= +now;
     const state = expired ? 'expired' : abandoned ? row.mutation ? 'ambiguous' : 'failed' : row.state;
     let permitted = !!connection && connection.id === row.connection_id && await this.granted(db, connection, row.scope);
+    const mode = connection?.id === row.connection_id ? connection.mode :
+      (await db<Connection>('jarvis_plugin_connections').where({ id: row.connection_id, user_id: row.user_id }).first('mode'))?.mode ?? 'mock';
+    if (permitted && connection?.mode === 'live' && +connection.verified_at <= +now - 60 * 60_000) permitted = false;
     if (permitted && row.origin === 'briefing') {
-      const preference = await db('jarvis_preferences').where({ user_id: row.user_id }).first('privacy');
-      permitted = preference?.privacy?.personalization !== false;
+      const preference = await db('jarvis_preferences').where({ user_id: row.user_id }).first('privacy', 'notifications');
+      permitted = preference?.privacy?.personalization !== false && preference?.notifications?.briefing === true;
     }
     let result: Result | undefined;
     let change: unknown;
@@ -360,7 +485,7 @@ export class PluginService {
         if (state === 'pending' && row.sealed_arguments) change = action(row.tool, open(this.key, binding(row, 'args'), row.sealed_arguments)).args;
       } catch { /* Damaged or inaccessible sealed fields remain private. */ }
     }
-    return { id: row.id, plugin: 'Lapse', mode: 'mock' as const, tool: row.tool, label: tools[row.tool]?.label ?? 'Lapse action',
+    return { id: row.id, plugin: 'Lapse', mode, tool: row.tool, label: tools[row.tool]?.label ?? 'Lapse action',
       scope: row.scope, state, mutation: row.mutation, result, change, canConfirm: !!change && state === 'pending', confirmUntil: row.confirm_until,
       code: row.code, createdAt: row.created_at, dataAvailable: !!result };
   }
@@ -394,7 +519,7 @@ export class PluginService {
     const connection = await this.active(this.db, user, now);
     if (!connection || !await this.granted(this.db, connection, 'briefing:read')) return;
     try {
-      const report = await this.run(user, requestId, { tool: 'lapse.items.upcoming', args: { from, to } }, { origin: 'briefing' }, signal, now);
+      const report = await this.run(user, requestId, { tool: 'lapse.items.upcoming', args: { from, to, ...(connection.mode === 'live' ? { kind: 'ALL' as const } : {}) } }, { origin: 'briefing' }, signal, now);
       if (report.result?.items.length) return report.id;
     } catch { /* Briefing generation is independent from plugin availability. */ }
   }

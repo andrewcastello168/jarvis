@@ -1,8 +1,8 @@
 import { randomUUID } from 'expo-crypto';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CalendarDays, CircleAlert, Clock3, CodeXml, LibraryBig, LockKeyhole, Puzzle } from '../icons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { integrations } from '../data';
 import { type CatalogPlugin, type PluginActivity, type PluginDetails, type PluginScope, pluginScopeTitle } from '../plugin';
 import { useAction, useJarvis } from '../state';
@@ -13,7 +13,14 @@ import { DataError, type Page } from './discovery';
 
 const icons = { lapse: Clock3, github: CodeXml, calendar: CalendarDays, reading: LibraryBig } as const;
 type Audit = { id: string; tool: string; outcome: string; scope: PluginScope | null; at: string; mode: string; actionId: string | null };
-const status = (item: CatalogPlugin) => item.connected ? 'Mock connected' : item.mode === 'mock' ? 'Mock available' : 'Connection unavailable';
+function status(item: CatalogPlugin) {
+  if (item.mode === 'unavailable') return 'Connection unavailable';
+  if (item.needsDisconnect) return 'Previous connection';
+  if (item.connectionState === 'expired') return 'Reauthorization required';
+  if (item.connectionState === 'pending') return 'Awaiting authorization';
+  if (item.mode === 'mock') return item.connected ? 'Mock connected' : 'Mock available';
+  return item.connected ? 'Connected · Read-only' : 'Disconnected';
+}
 
 export function usePluginCatalog() {
   const { client } = useJarvis();
@@ -63,6 +70,10 @@ export function Integration() {
 function LapseDetail() {
   const router = useRouter();
   const { client, online, prefs } = useJarvis();
+  const params = useLocalSearchParams<{ link?: string; status?: string }>();
+  const processed = useRef<string | undefined>(undefined);
+  const [linking, setLinking] = useState(false);
+  const [message, setMessage] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [offset, setOffset] = useState(0);
   const [writing, setWriting] = useState(false);
@@ -77,10 +88,46 @@ function LapseDetail() {
     detail.retry();
     history.retry();
   });
+  useEffect(() => {
+    const link = typeof params.link === 'string' ? params.link : undefined;
+    const callback = typeof params.status === 'string' ? params.status : undefined;
+    const key = link ?? callback;
+    if (!key || processed.current === key || !online) return;
+    processed.current = key;
+    setLinking(false);
+    router.setParams({ link: undefined, status: undefined });
+    if (link) {
+      flow.run(async () => {
+        await client.request('/plugins/lapse/link/finish', { method: 'POST', body: { link } });
+        setMessage('Lapse is connected. You can now ask Assistant about your items.');
+        detail.retry();
+        history.retry();
+      });
+    } else {
+      setMessage(callback === 'denied' ? 'Lapse authorization was declined.' : 'Lapse could not complete authorization. Start again to reconnect.');
+      detail.retry();
+    }
+  }, [params.link, params.status, client, detail.retry, history.retry, flow, online, router]);
+
+  const authorize = () => perform(async () => {
+    setMessage('');
+    const attempt = await client.request<{ authorizationUrl: string }>('/plugins/lapse/link', {
+      method: 'POST', body: { surface: Platform.OS === 'web' ? 'web' : 'native' },
+    });
+    if (Platform.OS === 'web') window.location.assign(attempt.authorizationUrl);
+    else await Linking.openURL(attempt.authorizationUrl);
+    setLinking(true);
+  });
+  const disconnect = () => perform(async () => {
+    const result = await client.request<{ remoteRevocation: 'confirmed' | 'unconfirmed' } | undefined>('/plugins/lapse/connection', { method: 'DELETE' });
+    setLinking(false);
+    setMessage(result?.remoteRevocation === 'unconfirmed' ?
+      'Disconnected in JARVIS. Open Connected apps in Lapse to check revocation.' : 'Lapse disconnected.');
+  });
   const canRead = item?.permissions.some(permission => permission.scope === 'items:read' && permission.granted);
 
   return <Screen full>
-    <PageHeading title="Lapse" description="Expiration dates and renewal status." back={<BackButton fallback="/plugins" />} />
+    <PageHeading title="Lapse" description="Expiration dates, meetings and events." back={<BackButton fallback="/plugins" />} />
     <View style={styles.details}>
       {detail.error && <DataError message={detail.error} retry={detail.retry} />}
       {!item && !detail.error && <LoadingView />}
@@ -88,20 +135,32 @@ function LapseDetail() {
       {!online && <Notice text="You’re offline. Connect to manage this integration." />}
       {item && <>
         <Tag>{status(item)}</Tag>
-        {item.mode === 'unavailable' ? <Notice text="Lapse account linking is unavailable. This server has no configured mock connection." /> :
-          <Notice icon={Puzzle} text="Mock Lapse uses sample items. Real account linking is unavailable." />}
-        {item.mode === 'mock' && !item.connected && <Button label="Connect mock Lapse" disabled={flow.busy || !online}
+        {!!message && <Notice text={message} />}
+        {item.mode === 'unavailable' && <Notice text="Lapse account linking is unavailable in this environment." />}
+        {item.mode === 'mock' && <Notice icon={Puzzle} text="Mock Lapse uses sample items and simulated changes." />}
+        {item.mode === 'live' && <>
+          <Notice icon={LockKeyhole} text="Authorize read access in Lapse. Your account password stays with Lapse." />
+          {item.expiresAt && <Copy tone="muted">Access expires {new Intl.DateTimeFormat(undefined, {
+            dateStyle: 'medium', timeZone: prefs.profile.timezone,
+          }).format(new Date(item.expiresAt))}.</Copy>}
+          {(linking || item.connectionState === 'pending') && <Notice text="Finish authorization in Lapse, then return to JARVIS." />}
+          {item.connectionState === 'expired' && <Notice text="JARVIS needs fresh permission to read your Lapse items." />}
+          {!item.connected && !item.needsDisconnect && <Button label={item.connectionState === 'expired' ? 'Reauthorize Lapse' : linking ? 'Restart authorization' : 'Connect Lapse'}
+            disabled={flow.busy || !online} onPress={authorize} />}
+        </>}
+        {item.mode === 'mock' && !item.connected && !item.needsDisconnect && <Button label="Connect mock Lapse" disabled={flow.busy || !online}
           onPress={() => perform(() => client.request('/plugins/lapse/connect', { method: 'POST', body: { mode: 'mock' } }))} />}
         {item.connected && <>
           <SectionHeading title="Permissions" />
-          {item.permissions.map(permission => permission.available ?
+          {item.permissions.filter(permission => item.mode !== 'live' || permission.available).map(permission => permission.available ?
             (permission.scope === 'briefing:read' && !canRead && !permission.granted ?
               <Row key={permission.scope} icon={LockKeyhole} title={pluginScopeTitle[permission.scope]} subtitle="Requires read permission" /> :
               <Option key={permission.scope} label={pluginScopeTitle[permission.scope]} selected={permission.granted}
                 onPress={() => { if (online) perform(() => client.request(`/plugins/lapse/permissions/${encodeURIComponent(permission.scope)}`,
                   { method: 'PATCH', body: { granted: !permission.granted } })); }} />) :
             <Row key={permission.scope} icon={LockKeyhole} title={pluginScopeTitle[permission.scope]} subtitle="Unavailable on this server" />)}
-          <Copy tone="muted">Each mock change needs a separate confirmation.</Copy>
+          {item.mode === 'mock' ? <Copy tone="muted">Each mock change needs a separate confirmation.</Copy> :
+            <Copy tone="muted">Briefing access is optional. Lapse manages your reminders and notifications.</Copy>}
           {canRead && <>
             <Copy tone="muted">Try asking “What subscriptions expire next month?”</Copy>
             <Button label="Ask Assistant" kind="outline" onPress={() => router.push('/assistant')} />
@@ -119,16 +178,18 @@ function LapseDetail() {
             {item.pending.map(row => <Row key={row.id} icon={Clock3} title={item.tools.find(tool => tool.tool === row.tool)?.label ?? 'Lapse action'}
               subtitle="Needs confirmation" onPress={() => router.push({ pathname: '/plugin-action/[id]', params: { id: row.id } })} />)}
           </>}
-          {confirm && <Notice text="Disconnecting removes access and discards pending actions and mock items." />}
+        </>}
+        {(item.connected || item.needsDisconnect || item.connectionState === 'expired') && <>
+          {confirm && <Notice text="Disconnecting removes JARVIS access and hides earlier Lapse results." />}
           <Button label={confirm ? 'Confirm disconnect' : 'Disconnect'} kind="quiet" disabled={!online || flow.busy}
-            onPress={() => !confirm ? setConfirm(true) : perform(() => client.request('/plugins/lapse/connection', { method: 'DELETE' }))} />
+            onPress={() => !confirm ? setConfirm(true) : disconnect()} />
           {confirm && <Button label="Keep connection" kind="outline" onPress={() => setConfirm(false)} />}
         </>}
         <SectionHeading title="Activity" />
         {history.error ? <DataError message={history.error} retry={history.retry} /> : !history.data ? <LoadingView /> :
           history.data.items.length ? <>
             {history.data.items.map(row => <Row key={row.id} title={item.tools.find(tool => tool.tool === row.tool)?.label ??
-              (row.scope ? pluginScopeTitle[row.scope] : 'Connection')} subtitle={`Mock · ${row.outcome.replaceAll('_', ' ')} · ${new Intl.DateTimeFormat(undefined, {
+              (row.scope ? pluginScopeTitle[row.scope] : 'Connection')} subtitle={`${row.mode === 'mock' ? 'Mock' : 'Lapse'} · ${row.outcome.replaceAll('_', ' ')} · ${new Intl.DateTimeFormat(undefined, {
                 month: 'short', day: 'numeric', timeZone: prefs.profile.timezone,
               }).format(new Date(row.at))}`}
               onPress={row.actionId ? () => router.push({ pathname: '/plugin-action/[id]', params: { id: row.actionId! } }) : undefined} />)}

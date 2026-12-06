@@ -12,7 +12,7 @@ import { MemoryService } from './assistant/memories';
 import { MemoryWorker } from './assistant/memory-worker';
 import { DiscoveryController } from './discovery/controller';
 import { DiscoveryPoller } from './discovery/poller';
-import { SecureFeedHttp } from './discovery/http';
+import { restrictedHttps, SecureFeedHttp } from './discovery/http';
 import { InternalJobs } from './internal/jobs';
 import { DiscoveryScheduler } from './discovery/scheduler';
 import { RadarController } from './radar/controller';
@@ -28,6 +28,8 @@ import { DeviceService } from './proactive/devices';
 import { DELIVERY_PROVIDER_OVERRIDE, PushDelivery } from './proactive/delivery';
 import { ProactiveScheduler } from './proactive/scheduler';
 import { PluginController } from './plugins/controller';
+import { LAPSE_HTTP, LiveLapse } from './plugins/lapse-live';
+import { LapseCallbackController, LapseLink } from './plugins/lapse-link';
 import { PluginRouting } from './plugins/routing';
 import { PLUGIN_ADAPTER_OVERRIDE, PluginService } from './plugins/service';
 import type { AiProvider } from './ai/contracts';
@@ -43,9 +45,9 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ProactiveController, PluginController, InternalJobs],
+      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ProactiveController, PluginController, LapseCallbackController, InternalJobs],
       providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicCollection, TopicWorker,
-        PluginService, PluginRouting, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
+        PluginService, PluginRouting, LiveLapse, LapseLink, { provide: LAPSE_HTTP, useValue: restrictedHttps }, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
         ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },
         { provide: DiscoveryPoller, inject: [DB, CONFIG],
           useFactory: (database: Knex, runtime: Config) => new DiscoveryPoller(database, runtime.discovery, new SecureFeedHttp(runtime.discovery.maxBytes)) },
