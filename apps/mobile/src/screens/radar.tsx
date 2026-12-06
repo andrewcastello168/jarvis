@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Bookmark, Radio, Sparkles, ThumbsDown, ThumbsUp } from '../icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { discoveries, type Discovery, sources } from '../data';
 import { toggleItem, useJarvis } from '../state';
@@ -42,7 +42,10 @@ function StoryCover({ image, article = false }: { image: number; article?: boole
 }
 
 export function RadarScreen() {
-  const [current, setCurrent] = useState<(typeof views)[number]>('For You');
+  const { view, watchlistId } = useLocalSearchParams<{ view?: string; watchlistId?: string }>();
+  const initial = views.find(item => item === view) ?? 'For You';
+  const [current, setCurrent] = useState<(typeof views)[number]>(initial);
+  useEffect(() => { setCurrent(initial); }, [initial, watchlistId]);
   return <Screen>
     <PageHeading title="Radar" description="Browse recent articles from public sources." />
     <Segments compact values={views} current={current} onChange={setCurrent} />
@@ -53,7 +56,7 @@ export function RadarScreen() {
     </>}
     {current === 'Sources' && <DiscoverySources />}
     {current === 'For You' && <ForYou latest={() => setCurrent('Latest')} watchlist={() => setCurrent('Watchlist')} />}
-    {current === 'Watchlist' && <RadarWatchlist sources={() => setCurrent('Sources')} />}
+    {current === 'Watchlist' && <RadarWatchlist key={watchlistId} watchId={watchlistId} sources={() => setCurrent('Sources')} />}
     {current === 'Saved' && <SavedArticles latest={() => setCurrent('Latest')} />}
   </Screen>;
 }

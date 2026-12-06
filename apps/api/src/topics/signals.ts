@@ -24,9 +24,20 @@ export async function subscriptionSignals(db: Knex, rows: Pick<Watchlist, 'topic
   });
 }
 
-export async function subscriptionArticles(db: Knex, row: Pick<Watchlist, 'topic_id' | 'source_id' | 'topic' | 'priority'>) {
+type ArticleSubscription = Pick<Watchlist, 'topic_id' | 'source_id' | 'topic' | 'priority'>;
+
+function recentSubscriptionArticles(db: Knex, signals: Signal[]) {
+  return articleQuery(db, signals).orderByRaw('coalesce(published_at, fetched_at) desc').orderBy('id').limit(600);
+}
+
+export async function subscriptionArticles(db: Knex, row: ArticleSubscription) {
   const signals = await subscriptionSignals(db, [row]);
-  // Apply the same bounded lexical check to browsing and discovery readiness.
-  const recent = await articleQuery(db, signals).orderByRaw('coalesce(published_at, fetched_at) desc').orderBy('id').limit(600);
+  const recent = await recentSubscriptionArticles(db, signals);
   return recent.filter(item => signals.some(signal => matching(signal, item) === 'exact'));
+}
+
+export async function hasSubscriptionArticles(db: Knex, row: ArticleSubscription) {
+  const signals = await subscriptionSignals(db, [row]);
+  const recent = await recentSubscriptionArticles(db, signals).select('title', 'excerpt', 'topics', 'attribution_ids');
+  return recent.some(item => signals.some(signal => matching(signal, item) === 'exact'));
 }

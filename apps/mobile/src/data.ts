@@ -1,5 +1,5 @@
-export const interests = ['Art & culture', 'Science', 'Design', 'Wellbeing', 'Music', 'Business', 'Travel', 'Technology', 'Food', 'Books', 'Nature', 'Personal finance'];
-export const goals = ['Stay informed', 'Find inspiration', 'Learn something new', 'Make time for deep work', 'Build healthier routines', 'Organize my ideas'];
+export const interests = ['Technology', 'AI', 'Photography', 'Business', 'Finance', 'Science', 'Music', 'Sports', 'Design'];
+export const goals = ['Improve my skills', 'Advance my career', 'Build personal projects', 'Stay informed', 'Be more productive'];
 export const languages = ['English', 'Bahasa Indonesia', 'Español', 'Français', '日本語'];
 
 export const sources = [

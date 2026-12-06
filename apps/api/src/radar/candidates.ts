@@ -22,7 +22,7 @@ export function articleQuery(db: Knex, signals: Signal[]) {
   });
 }
 
-export function matching(signal: Signal, article: ArticleRow) {
+export function matching(signal: Signal, article: Pick<ArticleRow, 'attribution_ids' | 'topics' | 'title' | 'excerpt'>) {
   if (signal.sourceId) return article.attribution_ids.includes(signal.sourceId) ? 'exact' : null;
   const target = words(signal.text, 8);
   if (!target.length) return null;

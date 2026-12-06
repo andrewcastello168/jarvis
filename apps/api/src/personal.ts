@@ -1,9 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { exactTopic } from './topics/catalog';
+import { TopicCollection } from './topics/collection';
+import type { Response } from 'express';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import type { z } from 'zod';
 import { AccessGuard } from './auth';
 import { DB } from './config';
-import { ApiError, type AuthenticatedRequest, validate } from './http';
+import { ApiError, withinRequest, type AuthenticatedRequest, validate } from './http';
 import { calendarDate, goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, uuid } from './schemas';
 
 type ProfilePatch = z.output<typeof profilePatch>;
@@ -117,9 +120,10 @@ export class PersonalService {
 
   async onboard(userId: string, input: z.output<typeof onboarding>) {
     return this.db.transaction(async trx => {
+      await trx('jarvis_users').where({ id: userId }).forUpdate().first('id');
       const row = await trx<ProfileRow>('jarvis_profiles').where({ user_id: userId }).forUpdate().first();
       if (!row) throw missing();
-      if (row.onboarded_at) return publicProfile(row);
+      if (row.onboarded_at) return { profile: publicProfile(row), completed: false };
 
       if (input.interests.length) {
         await trx('jarvis_interests').insert(input.interests.map(topic => ({
@@ -130,12 +134,20 @@ export class PersonalService {
         const titles = [...new Set(input.goals)];
         await trx('jarvis_goals').insert(titles.map(title => ({ user_id: userId, title })));
       }
+      if (input.watchlist.length) {
+        const current = await trx('jarvis_watchlists').where({ user_id: userId }).count('* as total').first();
+        for (const topic of input.watchlist.slice(0, Math.max(0, 40 - Number(current?.total)))) {
+          await trx('jarvis_watchlists').insert({
+            user_id: userId, topic, normalized_topic: normalizeTopic(topic), topic_id: await exactTopic(trx, topic),
+          }).onConflict().ignore();
+        }
+      }
       const now = new Date();
       const [completed] = await trx<ProfileRow>('jarvis_profiles').where({ user_id: userId }).update({
-        display_name: input.displayName, language: input.language, timezone: input.timezone,
+        display_name: input.displayName, occupation: input.occupation, language: input.language, timezone: input.timezone,
         onboarded_at: now, updated_at: now,
       }).returning('*');
-      return publicProfile(completed);
+      return { profile: publicProfile(completed), completed: true };
     });
   }
 
@@ -218,7 +230,7 @@ export class PersonalService {
 @Controller()
 @UseGuards(AccessGuard)
 export class PersonalController {
-  constructor(private readonly personal: PersonalService) {}
+  constructor(private readonly personal: PersonalService, private readonly collection: TopicCollection) {}
 
   @Get('profile')
   profile(@Req() request: AuthenticatedRequest) {
@@ -232,8 +244,16 @@ export class PersonalController {
 
   @Post('profile/onboarding')
   @HttpCode(200)
-  onboard(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
-    return this.personal.onboard(request.identity.userId, validate(onboarding, body));
+  async onboard(@Req() request: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    const input = validate(onboarding, body);
+    const owner = request.identity.userId;
+    const { profile, completed } = await this.personal.onboard(owner, input);
+    if (completed && input.watchlist.length) {
+      await withinRequest(response, 2500, signal => this.collection.warm(owner, signal)).catch(() => {
+        // The saved subscriptions and Radar revision are available for scheduled processing.
+      });
+    }
+    return profile;
   }
 
   @Get('interests')
