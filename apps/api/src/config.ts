@@ -58,6 +58,12 @@ export function loadRootEnv() {
   if (existsSync(filename)) process.loadEnvFile(filename);
 }
 
+export function loadApiEnv() {
+  const filename = resolve(__dirname, '../.env');
+  if (existsSync(filename)) process.loadEnvFile(filename);
+  loadRootEnv();
+}
+
 export type Config = ReturnType<typeof readConfig>;
 export const CONFIG = Symbol('JARVIS_CONFIG');
 export const DB = Symbol('JARVIS_DB');

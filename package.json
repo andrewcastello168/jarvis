@@ -6,6 +6,13 @@
     "node": "^24.7.0",
     "pnpm": "11.25.0"
   },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.22.3",
+      "onFail": "download"
+    }
+  },
   "scripts": {
     "dev:api": "pnpm --filter @jarvis/api start:dev",
     "dev:mobile": "pnpm --filter @jarvis/mobile start",

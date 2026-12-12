@@ -11,10 +11,9 @@ Lapse's manifests contain no exact Node.js or pnpm pin. Its Expo 58 and React Na
 
 ## Run locally
 
-From the repository root, use the pinned Node.js version and enable or install the pinned pnpm version if needed.
+From the repository root, enable or install the pinned pnpm version if needed. `pnpm install` provisions Node.js 24.22.3 for workspace scripts.
 
 ```sh
-nvm use
 corepack enable pnpm
 pnpm install --frozen-lockfile
 if [ ! -f .env ]; then cp .env.example .env; fi
@@ -39,6 +38,8 @@ pnpm dev:mobile
 Check the running API from a separate terminal with `curl -fsS http://127.0.0.1:3100/health`.
 
 Expo starts on port 8088. Use `pnpm --filter @jarvis/mobile web` for a browser session. Use the `android` or `ios` script on a workstation with the corresponding emulator or simulator available. Set `EXPO_OFFLINE=1` when starting Expo in an environment without access to Expo services.
+
+To run the API against Supabase, put the restricted `JARVIS_DATABASE_URL` and `JARVIS_DATABASE_CA_BASE64` in the ignored `apps/api/.env` file. API startup loads that file before the root `.env`. Database commands and tests use the root `.env` and their shell environment.
 
 ## Managed cloud shell
 
