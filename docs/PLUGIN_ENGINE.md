@@ -1,6 +1,6 @@
 # Plugin Engine
 
-JARVIS runs a server-registered tool catalog. Each tool has an input validator, a named execution scope, a read or mutation classification, and an expected result shape. Lapse is the one approved adapter in Phase 6A. The runtime supports disabled and demo modes. It has no live transport, provider hostname setting, or user-supplied endpoint.
+JARVIS runs a server-registered tool catalog. Each tool has an input validator, a named execution scope, a read or mutation classification, and an expected result shape. Lapse is the approved adapter. The runtime supports disabled, mock and live modes. Live uses delegated read access to a fixed operator-approved HTTPS issuer. See [Live Lapse integration](LAPSE_INTEGRATION.md).
 
 ## Connection and local setup
 

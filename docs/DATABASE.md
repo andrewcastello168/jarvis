@@ -168,6 +168,10 @@ Additive migration `202611290008_phase_6a_plugins.cjs` seeds the approved Lapse 
 | `jarvis_plugin_executions` | Owner and connection FK, optional same-owner conversation reply FK, unique owner/request ID, tool, origin, scope, fingerprint, confirmation expiry, lease, status, result expiry and sealed argument/result envelopes. Indexes support owned history and retention. |
 | `jarvis_plugin_audit` | Same-owner connection FK, request ID, tool, scope, outcome and timestamp. No tool payloads. |
 | `jarvis_plugin_mock_items` | Same-owner connection FK and small synthetic item JSON. Cleared on disconnect. Live item data remains owned by Lapse. |
+| `jarvis_lapse_link_attempts` | Phase 6B owner and session-bound authorization attempt. Digested state and handoff, encrypted verifier and pending credential, return surface, expiry and timestamps. Rows expire within five minutes. |
+
+Migration `202612060013_lapse_live.cjs` adds `refresh_fence`, `refresh_until`, and `relink_at` to `jarvis_plugin_connections`. Existing active owner and subject uniqueness applies to live links. A live connection stores encrypted delegated credentials and a digest of the stable issuer and subject. Link attempts are removed in bounded cleanup. The down migration requires active live connections to be disconnected first.
+
 
 ```mermaid
 erDiagram
@@ -211,7 +215,7 @@ Candidate selection first applies inexpensive topic, keyword, time, language, wa
 
 All future fetchers use a restricted outbound client. Require allowed schemes and ports, validate resolved addresses and every redirect, and prevent connections to local, private, link-local, metadata, and other nonpublic targets. Use connection, redirect, decompressed-size, XML depth, and execution limits. Disable XML external entities and DTD resolution. Treat titles, HTML, and feed payloads as hostile content, sanitize rendering, and keep content separate from AI instructions. Execute allowlisted connector types with validated settings.
 
-Lapse remains an independent service. Phase 6A uses a mock while the proposed delegated integration contract awaits Lapse changes. JARVIS needs no grants on Lapse tables.
+Lapse remains an independent service. Live JARVIS reads use a delegated API connection. JARVIS needs no grants on Lapse tables.
 
 ## Production V1
 

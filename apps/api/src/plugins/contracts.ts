@@ -5,7 +5,8 @@ import { ApiError } from '../http';
 export const scopes = ['items:read','items:create','items:update','items:renew','briefing:read'] as const;
 export type Scope = typeof scopes[number];
 const date = z.iso.date().refine(value => value >= '0001-01-01');
-export const dateRange = z.strictObject({ from: date, to: date, categoryId: z.number().int().min(1).max(2147483647).optional() }).refine(value =>
+const kind = z.enum(['ALL', 'EXPIRATION', 'EVENT']).optional();
+export const dateRange = z.strictObject({ kind, from: date, to: date, categoryId: z.number().int().min(1).max(2147483647).optional() }).refine(value =>
   value.to >= value.from && (Date.parse(value.to) - Date.parse(value.from)) / 86_400_000 <= 92,
 'Choose a date range of at most 93 days.');
 export const mockCategories = [{ id: 1, name: 'Subscriptions' }, { id: 2, name: 'Documents' }, { id: 3, name: 'Home' }];
@@ -36,7 +37,7 @@ const renewArgs = z.strictObject({ itemId: z.uuid(), expected_expiry_date: date,
 const limit = z.number().int().min(1).max(20);
 export const tools = {
   'lapse.items.list': { scope: 'items:read', write: false, label: 'List expiration items',
-    args: z.strictObject({ offset: z.number().int().min(0).max(100).default(0), limit: limit.default(12) }) },
+    args: z.strictObject({ kind, offset: z.number().int().min(0).max(100).default(0), limit: limit.default(12) }) },
   'lapse.items.get': { scope: 'items:read', write: false, label: 'Read an expiration item', args: z.strictObject({ itemId: z.uuid() }) },
   'lapse.items.upcoming': { scope: 'items:read', write: false, label: 'Find upcoming expirations', args: dateRange },
   'lapse.items.summary': { scope: 'items:read', write: false, label: 'Summarize a date range', args: dateRange },
@@ -56,17 +57,21 @@ export function action(tool: string, args: unknown): Call {
 }
 
 export const itemView = z.strictObject({
-  id: z.uuid(), version: z.uuid(), name: text, category: text, expiryType, effectiveExpiryDate: date.nullable(),
+  id: z.uuid(), version: z.union([z.uuid(), z.hash('sha256')]), name: z.string().min(1).max(240), category: z.string().min(1).max(240),
+  expiryType: expiryType.nullable(), effectiveExpiryDate: date.nullable(),
+  event: z.strictObject({ date: date.nullable(), startsAt: z.iso.datetime({ offset: true }).nullable(), timezone: z.string().max(100),
+    allDay: z.boolean(), status: z.enum(['UPCOMING', 'ONGOING', 'ENDED']) }).optional(),
   renewalMode: renewalMode.nullable(), canRenew: z.boolean(),
 });
 export const resultView = z.strictObject({
-  items: z.array(itemView).max(20), total: z.number().int().min(0).max(40), hasMore: z.boolean(),
+  items: z.array(itemView).max(20), total: z.number().int().min(0).max(80), hasMore: z.boolean(),
   from: date.optional(), to: date.optional(),
 });
 export type Result = z.output<typeof resultView>;
 
 export type Connection = { id: string; user_id: string; plugin_id: string; external_identity: string;
-  mode: 'mock' | 'live'; state: 'active' | 'revoked'; expires_at: Date; verified_at: Date; revoked_at: Date | null };
+  mode: 'mock' | 'live'; state: 'active' | 'revoked'; expires_at: Date; verified_at: Date; revoked_at: Date | null;
+  credential_ciphertext?: string | null; refresh_fence?: string | null; refresh_until?: Date | null; relink_at?: Date | null };
 export type Origin = 'assistant' | 'manual' | 'briefing';
 export type Outcome = 'pending' | 'running' | 'succeeded' | 'failed' | 'denied' | 'cancelled' | 'expired' | 'ambiguous';
 export type Execution = {

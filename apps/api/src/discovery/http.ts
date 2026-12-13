@@ -9,7 +9,7 @@ import { endpointUrl, isPublicAddress } from './urls';
 type ResolvedAddress = { address: string; family: number };
 type RawResponse = { status: number; headers: IncomingHttpHeaders; body: Buffer | null };
 type Resolve = (hostname: string) => Promise<ResolvedAddress[]>;
-type RequestPinned = (url: URL, ip: ResolvedAddress, headers: Record<string, string>, maxBytes: number, signal: AbortSignal) => Promise<RawResponse>;
+type RequestPinned = (url: URL, ip: ResolvedAddress, headers: Record<string, string>, maxBytes: number, signal: AbortSignal, body?: string) => Promise<RawResponse>;
 const resolveHost: Resolve = hostname => lookup(hostname, { all: true, order: 'verbatim' });
 const redirects = new Set([301, 302, 303, 307, 308]);
 
@@ -60,9 +60,9 @@ function sameAddress(actual: string | undefined, expected: string) {
   return !!actual && ipaddr.isValid(actual) && ipaddr.process(actual).toString() === ipaddr.process(expected).toString();
 }
 
-const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal) => new Promise((resolve, reject) => {
+const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal, body) => new Promise((resolve, reject) => {
   const client = request(url, {
-    method: 'GET', headers, signal, agent: false, family: ip.family,
+    method: body === undefined ? 'GET' : 'POST', headers, signal, agent: false, family: ip.family,
     maxHeaderSize: 16 * 1024, rejectUnauthorized: true,
     lookup: (host, options, callback) => {
       if (host !== url.hostname) { callback(new DiscoveryError('DNS_POLICY'), '', ip.family); return; }
@@ -90,8 +90,18 @@ const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal) => new P
     });
   });
   client.once('error', reject);
-  client.end();
+  client.end(body);
 });
+
+export async function restrictedHttps(url: URL, headers: Record<string, string>, signal: AbortSignal, body?: string) {
+  const target = endpointUrl(url.href);
+  const addresses = await abortable(resolveHost(target.hostname), signal);
+  if (!addresses.length || addresses.some(ip => ![4, 6].includes(ip.family) || !isPublicAddress(ip.address))) {
+    throw new DiscoveryError('DNS_POLICY');
+  }
+  const pin = addresses.find(ip => ip.family === 4) ?? addresses[0];
+  return httpsPinned(target, pin, { ...headers, 'Accept-Encoding': 'identity' }, 192 * 1024, signal, body);
+}
 
 function decodeXml(body: Buffer) {
   try {

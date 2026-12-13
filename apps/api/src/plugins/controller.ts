@@ -5,6 +5,7 @@ import { AccessGuard } from '../auth';
 import { validate, type AuthenticatedRequest } from '../http';
 import { action, scopes } from './contracts';
 import { PluginService } from './service';
+import { LapseLink } from './lapse-link';
 
 async function cancellable<T>(response: Response, run: (signal: AbortSignal) => Promise<T>) {
   const controller = new AbortController();
@@ -18,7 +19,7 @@ async function cancellable<T>(response: Response, run: (signal: AbortSignal) => 
 @Controller()
 @UseGuards(AccessGuard)
 export class PluginController {
-  constructor(private readonly plugins: PluginService) {}
+  constructor(private readonly plugins: PluginService, private readonly lapse: LapseLink) {}
 
   @Get('plugins')
   catalog(@Req() { identity }: AuthenticatedRequest) {
@@ -37,10 +38,25 @@ export class PluginController {
     return this.plugins.connect(identity.userId, slug);
   }
 
+  @Post('plugins/lapse/link')
+  @HttpCode(200)
+  start(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown) {
+    const { surface } = validate(z.strictObject({ surface: z.enum(['web', 'native']) }), body);
+    return this.lapse.start(identity, surface);
+  }
+
+  @Post('plugins/lapse/link/finish')
+  @HttpCode(200)
+  finish(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown) {
+    const { link } = validate(z.strictObject({ link: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }), body);
+    return this.plugins.finishLink(identity, link);
+  }
+
   @Delete('plugins/:slug/connection')
-  @HttpCode(204)
-  disconnect(@Req() { identity }: AuthenticatedRequest, @Param('slug') slug: string) {
-    return this.plugins.disconnect(identity.userId, slug);
+  async disconnect(@Req() { identity }: AuthenticatedRequest, @Param('slug') slug: string, @Res({ passthrough: true }) response: Response) {
+    const result = await this.plugins.disconnect(identity.userId, slug);
+    if (!result) response.status(204);
+    return result;
   }
 
   @Patch('plugins/:slug/permissions/:scope')

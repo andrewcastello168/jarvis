@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Clock3 } from '../icons';
-import { pluginState, type PluginActivity } from '../plugin';
+import { pluginState, type PluginActivity, type PluginItem } from '../plugin';
 import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
 import { BackButton, Button, Copy, Label, LoadingView, Notice, PageHeading, Row, Screen, SectionHeading, Tag } from '../ui';
@@ -13,22 +13,35 @@ function readableDate(day: string) {
   return new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(day + 'T12:00:00Z'));
 }
 
+function itemDetail(item: PluginItem) {
+  if (!item.event) return [item.effectiveExpiryDate ? readableDate(item.effectiveExpiryDate) : 'No expiration', item.category].join(' · ');
+  const { date, startsAt, allDay, timezone, status } = item.event;
+  let when = date ? readableDate(date) : status === 'ENDED' ? 'Ended' : 'Schedule in Lapse';
+  if (!allDay && startsAt) {
+    try { when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(new Date(startsAt)); }
+    catch { /* Retain the date when the platform does not support this timezone. */ }
+  }
+  return [when, allDay ? 'All day' : 'Event', item.category].join(' · ');
+}
+
 export function PluginCard({ entry, brief = false }: { entry: PluginActivity; brief?: boolean }) {
   const router = useRouter();
   const { colors } = useJarvis();
   const { result } = entry;
   return <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-    <View style={styles.kicker}><Clock3 size={16} color={colors.accent} /><Label accent>MOCK LAPSE</Label></View>
-    <SectionHeading title={brief ? 'Upcoming expirations' : entry.label} />
-    {entry.state !== 'succeeded' && <Copy tone="muted">{pluginState[entry.state]}</Copy>}
+    <View style={styles.kicker}><Clock3 size={16} color={colors.accent} /><Label accent>{entry.mode === 'mock' ? 'MOCK LAPSE' : 'LAPSE · READ-ONLY'}</Label></View>
+    <SectionHeading title={brief ? entry.mode === 'live' ? 'Upcoming in Lapse' : 'Upcoming expirations' : entry.label} />
+    {entry.state !== 'succeeded' && <Copy tone="muted">{entry.code === 'PLUGIN_RELINK' ? 'Reauthorize Lapse in Plugins to continue.' :
+      entry.code === 'PLUGIN_BUSY' ? 'The Lapse connection is refreshing. Try again shortly.' : pluginState[entry.state]}</Copy>}
     {entry.state === 'succeeded' && entry.mutation && <Tag>Verified mock change</Tag>}
     {!result && entry.state === 'succeeded' && <Copy tone="muted">The item details are no longer available to this connection.</Copy>}
     {result?.from && result.to && <Copy tone="muted">{readableDate(result.from)} – {readableDate(result.to)}</Copy>}
     {result && (result.items.length ? <>
       {result.items.map(item => <Row key={item.id} title={item.name}
-        subtitle={item.effectiveExpiryDate ? `${readableDate(item.effectiveExpiryDate)} · ${item.category}` : `No expiration · ${item.category}`} />)}
-      {result.total > result.items.length && <Copy tone="muted">Showing {result.items.length} of {result.total} items.</Copy>}
-    </> : <Copy tone="muted">No items match this request.</Copy>)}
+        subtitle={itemDetail(item)} />)}
+      {result.hasMore ? <Copy tone="muted">More results may be available. Try a shorter date range.</Copy> :
+        result.total > result.items.length && <Copy tone="muted">Showing {result.items.length} of {result.total} items.</Copy>}
+    </> : <Copy tone="muted">{result.hasMore ? 'The search reached its limit. Try a shorter date range.' : 'No items match this request.'}</Copy>)}
     {entry.canConfirm && <Button kind="outline" label="Review action" onPress={() => router.push({ pathname: '/plugin-action/[id]', params: { id: entry.id } })} />}
     {entry.state === 'ambiguous' && <Notice text="Check the item before submitting another change." />}
   </View>;
