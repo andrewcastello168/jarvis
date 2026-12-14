@@ -20,6 +20,7 @@ interface ProfileRow {
   user_id: string;
   display_name: string;
   occupation: string | null;
+  industry: string | null;
   description: string | null;
   language: ProfilePatch['language'];
   timezone: string;
@@ -59,7 +60,7 @@ interface PreferencesRow {
 
 function publicProfile(row: ProfileRow) {
   return {
-    displayName: row.display_name, occupation: row.occupation, description: row.description,
+    displayName: row.display_name, occupation: row.occupation, industry: row.industry, description: row.description,
     language: row.language, timezone: row.timezone, onboardedAt: row.onboarded_at,
   };
 }
@@ -78,7 +79,7 @@ function publicGoal(row: GoalRow) {
 function publicPreferences(row: PreferencesRow) {
   return {
     theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications, briefingTime: notificationDefaults.briefingTime },
-    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
+    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, interestAiConsent: false, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
     voice: { enabled: true, transcript: false, haptics: true, language: 'account', rate: 1, voiceId: null,
       autoPlayback: true, autoSubmit: false, continuous: false, ...row.voice },
   };
@@ -111,7 +112,7 @@ export class PersonalService {
 
   async patchProfile(userId: string, input: ProfilePatch) {
     const [row] = await this.db<ProfileRow>('jarvis_profiles').where({ user_id: userId }).update(fields({
-      display_name: input.displayName, occupation: input.occupation, description: input.description,
+      display_name: input.displayName, occupation: input.occupation, industry: input.industry, description: input.description,
       language: input.language, timezone: input.timezone, updated_at: new Date(),
     })).returning('*');
     if (!row) throw missing();

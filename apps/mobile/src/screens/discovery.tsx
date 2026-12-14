@@ -2,12 +2,11 @@ import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ArrowUpRight, CircleAlert, Radio } from '../icons';
-import { useAction, useJarvis } from '../state';
+import { useJarvis } from '../state';
 import { space } from '../theme';
 import { BackButton, Button, Copy, Display, ExternalButton, Label, LoadingView, Notice, PageHeading, Row, Screen, StateView, Tag } from '../ui';
 import { useAiResource } from './ai';
 import { ArticleFeedback } from './radar-feedback';
-import type { Watchlist } from './radar-personal';
 
 type Attribution = { id: string; name: string; website: string | null };
 export type Article = {
@@ -73,9 +72,7 @@ export function LatestArticles({ compact = false }: { compact?: boolean }) {
 }
 
 export function DiscoverySources() {
-  const { client, colors, online } = useJarvis();
-  const action = useAction();
-  const subs = useAiResource(useCallback(() => client.request<Watchlist[]>('/radar/watchlists'), [client]));
+  const { client, colors } = useJarvis();
   const [offset, setOffset] = useState(0);
   const date = useDate();
   const result = useAiResource(useCallback(() => client.request<Page<Source>>(`/discovery/sources?limit=${perPage}&offset=${offset}`), [client, offset]));
@@ -84,9 +81,7 @@ export function DiscoverySources() {
   if (!result.data.items.length && !offset) return <StateView icon={Radio} title="No sources configured."
     description="Sources appear here after an operator validates and registers them." />;
   return <>
-    {!!action.error && <Notice danger text={action.error} />}
     {result.data.items.map(source => {
-      const subscription = subs.data?.find(item => item.sourceId === source.id);
       return <View key={source.id} style={[styles.source, { borderColor: colors.border }]}>
       <View style={styles.sourceHeading}>
         <Radio color={colors.accent} size={17} strokeWidth={1.65} />
@@ -98,12 +93,6 @@ export function DiscoverySources() {
         <Tag>{sourceState[source.state]}</Tag>
         <Copy tone="muted" style={{ fontSize: 12 }}>{source.updatedAt ? `Last updated ${date(source.updatedAt, true)}` : 'No successful update yet'}</Copy>
       </View>
-      {subs.data && <Button label={subscription ? 'Unfollow source' : 'Follow source'} kind="quiet" disabled={action.busy || !online}
-        onPress={() => action.run(async () => {
-          await client.request(subscription ? `/radar/watchlists/${subscription.id}` : '/radar/watchlists',
-            { method: subscription ? 'DELETE' : 'POST', body: subscription ? undefined : { sourceId: source.id } });
-          subs.retry();
-        })} />}
     </View>;
     })}
     {!!offset && <Button kind="quiet" label="Previous sources" onPress={() => setOffset(page => Math.max(0, page - perPage))} />}

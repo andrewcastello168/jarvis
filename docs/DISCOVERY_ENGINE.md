@@ -1,5 +1,7 @@
 # Discovery Engine
 
+The current mobile channel flow is documented in [V1 Personalization](PERSONALIZATION.md). RSS and Atom collection continue to share the same source registry, article IDs, and poller.
+
 Phase 4A adds a public source catalog, article collector, and polling health. A source is polled once for all accounts. The collector never reads profiles, memories, or other account data. Discovery makes zero AI requests and writes zero usage charges.
 
 ## Local operation

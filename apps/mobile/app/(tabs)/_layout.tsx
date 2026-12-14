@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { House, Orbit, Puzzle, Radar, UserRound, type LucideIcon } from '../../src/icons';
+import { House, Orbit, Radar, UserRound, type LucideIcon } from '../../src/icons';
 import { StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useJarvis } from '../../src/state';
@@ -8,10 +8,9 @@ import { useTactile } from '../../src/ui';
 
 const tabs: { name: string; title: string; icon: LucideIcon }[] = [
   { name: 'home', title: 'Home', icon: House },
-  { name: 'radar', title: 'Radar', icon: Radar },
   { name: 'assistant', title: 'Assistant', icon: Orbit },
-  { name: 'personal', title: 'Personal', icon: UserRound },
-  { name: 'plugins', title: 'Plugins', icon: Puzzle },
+  { name: 'radar', title: 'Radar', icon: Radar },
+  { name: 'personal', title: 'You', icon: UserRound },
 ];
 
 export default function TabLayout() {

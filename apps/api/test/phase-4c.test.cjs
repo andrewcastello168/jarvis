@@ -137,7 +137,8 @@ before(async () => {
   const [legacy] = await db('jarvis_users').insert({ email: 'legacy@example.test', password_hash: 'fixture-only' }).returning('id');
   [{ id: legacyId }] = await db('jarvis_watchlists').insert({ user_id: legacy.id, topic: 'Old private label', normalized_topic: 'old private label', priority: 5 }).returning('id');
   assert.deepEqual((await db.migrate.up())[1], [migration]);
-  await db.migrate.latest();
+  // This suite verifies the historical nomination flow before the V1 master catalog is applied.
+  for (let i = 0; i < 6; i++) await db.migrate.up();
   app = await createApp(db, config, true, probe);
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl();

@@ -17,7 +17,7 @@ const settings = [
   { id: 'models', title: 'AI providers and models', description: 'Provider preferences', icon: Sparkles },
   { id: 'voice', title: 'Voice preferences', description: 'Language, voices, and microphone privacy', icon: AudioLines },
   { id: 'notifications', title: 'Notifications', description: 'Briefings, alerts, and device delivery', icon: Bell },
-  { id: 'discovery', title: 'Discovery', description: 'Exploration preferences', icon: Radar },
+  { id: 'discovery', title: 'Discovery', description: 'Public sources and followed channels', icon: Radar },
   { id: 'privacy', title: 'Privacy and security', description: 'Personal context, memory, and chat retention', icon: LockKeyhole },
   { id: 'backup', title: 'Knowledge backup', description: 'Review what a backup would include', icon: CloudDownload },
   { id: 'about', title: 'About', description: 'JARVIS Phase 7', icon: Info },
@@ -80,21 +80,24 @@ export function Preference() {
       {page.id === 'models' && <AiModels />}
       {page.id === 'notifications' && <NotificationSettings />}
       {page.id === 'discovery' && <>
-        <Option label="Explore related topics" selected={preferences?.discovery.explore ?? true}
-          onPress={() => action.run(() => savePreferences({ discovery: { explore: !preferences?.discovery.explore } }))} />
-        <Notice text="Allow a small number of recommendations that match part of a topic you follow." />
+        <Row title="Explore interests" subtitle="Find channels you’d like to follow."
+          onPress={() => router.push({ pathname: '/radar', params: { view: 'Explore' } })} />
+        <Option label="Allow public source discovery" selected={preferences?.privacy.sourceDiscoveryConsent ?? false}
+          onPress={() => action.run(() => savePreferences({ privacy: { sourceDiscoveryConsent: !preferences?.privacy.sourceDiscoveryConsent } }))} />
       </>}
       {page.id === 'privacy' && <>
         <Row title="Profile and preferences" subtitle="Saved to your JARVIS account." icon={LockKeyhole} />
         <Option label="Allow personalization" selected={preferences?.privacy.personalization ?? true}
           onPress={() => action.run(() => savePreferences({ privacy: { personalization: !preferences?.privacy.personalization } }))} />
         <Copy tone="muted">Turning off personalization also hides your personalized Radar feed.</Copy>
+        <Option label="Allow AI to suggest and validate interests" selected={preferences?.privacy.interestAiConsent ?? false}
+          onPress={() => action.run(() => savePreferences({ privacy: { interestAiConsent: !preferences?.privacy.interestAiConsent } }))} />
         <Option label="Allow AI ranking for Radar" selected={preferences?.privacy.radarAiConsent ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { radarAiConsent: !preferences?.privacy.radarAiConsent } }))} />
         <Copy tone="muted">The provider can receive public article snippets and match labels. Your notes and conversations stay out of Radar scoring.</Copy>
         <Option label="Allow public source discovery" selected={preferences?.privacy.sourceDiscoveryConsent ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { sourceDiscoveryConsent: !preferences?.privacy.sourceDiscoveryConsent } }))} />
-        <Copy tone="muted">When you request sources for a public topic, its confirmed label can be processed by the configured AI and search providers.</Copy>
+        <Copy tone="muted">For missing coverage on a channel you follow, public topic labels can be processed by the configured AI and search providers.</Copy>
         <Option label="Allow AI to choose a read-only plugin view" selected={preferences?.privacy.pluginRoutingAi ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { pluginRoutingAi: !preferences?.privacy.pluginRoutingAi } }))} />
         <Copy tone="muted">The provider sees allowed tool names and a request category. Messages and plugin records stay in JARVIS during this step.</Copy>

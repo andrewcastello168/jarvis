@@ -1,5 +1,7 @@
 # JARVIS architecture
 
+The current mobile app uses three-step onboarding and four tabs. [V1 Personalization](PERSONALIZATION.md) defines the profile, recommendations, and subscription flow. Earlier phase endpoints remain available for legacy clients.
+
 The pnpm workspace contains Expo in `apps/mobile` and NestJS in `apps/api`. PostgreSQL and Knex persist accounts and personal preferences. Development uses the local JARVIS Compose database. [Database design](DATABASE.md) describes the current and planned schemas. [Lapse reference](LAPSE_REFERENCE.md) records the source review.
 
 ## API
@@ -29,7 +31,7 @@ Personal routes require a bearer token. Ownership is derived from the verified s
 
 ## Mobile
 
-The protected Expo Router stack separates signed-out screens, onboarding, and the five signed-in tabs. Registration, login, and account changes use the existing editorial components. The client keeps access tokens in memory, uses SecureStore for native refresh, and uses the browser cookie for web. It restores sessions on startup and shares one pending refresh per app instance. On browsers with Web Locks, auth operations also serialize across tabs. Refresh rejects account changes before repeating protected requests. Network errors preserve an existing refresh credential.
+The protected Expo Router stack separates signed-out screens, onboarding, and the four signed-in tabs. Registration, login, and account changes use the existing editorial components. The client keeps access tokens in memory, uses SecureStore for native refresh, and uses the browser cookie for web. It restores sessions on startup and shares one pending refresh per app instance. On browsers with Web Locks, auth operations also serialize across tabs. Refresh rejects account changes before repeating protected requests. Network errors preserve an existing refresh credential.
 
 Account profile, interests, goals, and preferences come from the API. Device-scoped preview data is kept in an account-scoped AsyncStorage key. Anonymous Phase 1A preview data stays separate from account data. Assistant conversation history is stored in the account database and current streams are rendered in app memory. In live mode, the API sends bounded chat context to the configured provider. The welcome, typography, themes, orb, and motion settings still follow the [Design system](DESIGN_SYSTEM.md).
 
@@ -95,4 +97,4 @@ Onboarding saves four lightweight steps in the existing account tables. Profile-
 
 Onboarding and known-topic follow can warm one due registered source and attempt local Radar ranking within the request budget. `POST /topics/watchlists/:id/collect` lets an owner check a known topic again using the same bounded path. The ordinary poller still owns host safeguards, polling claims and backoff. New public coverage uses the existing durable discovery job and Supabase Cron.
 
-Home uses ranked items, briefings, important alerts, topic status and active goals from the account APIs. Assistant opens with local suggestions drawn from the account’s profile, interests, goals and watchlist. Personal links to the existing editing and consent controls. The experience reuses the existing schema.
+Home uses ranked items, briefings, important alerts, topic status and active goals from the account APIs. Assistant opens with local suggestions drawn from the account’s profile, goals, and followed channels. Personal links to the existing editing and consent controls. The experience reuses the existing schema.

@@ -1,3 +1,7 @@
+import { ChannelsController } from './personalization/controller';
+import { InterestRecommendations } from './personalization/recommendations';
+import { ChannelSubscriptions } from './personalization/subscriptions';
+import { InterestValidation } from './personalization/validation';
 import { Controller, type DynamicModule, Get, Module } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { AccessGuard, AuthController, AuthRateLimit, AuthService } from './auth';
@@ -43,8 +47,8 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ProactiveController, PluginController, InternalJobs],
-      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicCollection, TopicWorker,
+      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ChannelsController, ProactiveController, PluginController, InternalJobs],
+      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicCollection, TopicWorker, InterestRecommendations, ChannelSubscriptions, InterestValidation,
         PluginService, PluginRouting, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
         ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },
         { provide: DiscoveryPoller, inject: [DB, CONFIG],

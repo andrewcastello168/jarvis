@@ -4,7 +4,7 @@ import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { useConversation } from '../assistant-session';
 import { assistantPrompts } from '../personalization';
-import type { Watchlist } from './radar-personal';
+import type { Channel } from './channels';
 import { OrbitMark } from '../orb';
 import { useJarvis } from '../state';
 import { font, space } from '../theme';
@@ -27,11 +27,10 @@ export function Assistant() {
   const tactile = useTactile();
   const metadata = useAiResource(ai.config);
   const personalization = account?.preferences.privacy.personalization === true;
-  const watchlist = useAiResource(useCallback(() => personalization
-    ? client.request<Watchlist[]>('/radar/watchlists') : Promise.resolve([]), [client, personalization]));
-  const followed = watchlist.data?.filter(item => item.enabled && item.topic) ?? [];
-  const suggestedTopic = followed.find(item => item.hasMappedSources) ?? followed.find(item => item.knownTopic) ?? followed[0];
-  const suggestions = assistantPrompts(account, suggestedTopic?.topic);
+  const channels = useAiResource(useCallback(() => personalization
+    ? client.request<Channel[]>('/channels') : Promise.resolve([]), [client, personalization]));
+  const suggestedTopic = channels.data?.find(item => item.readiness === 'ready') ?? channels.data?.[0];
+  const suggestions = assistantPrompts(account, suggestedTopic?.name);
   const pending = chat.generating;
   const canSend = !!prompt.trim() && !pending && online && (metadata.data?.available === true || metadata.data?.localPlugins === true) && !chat.chat?.archivedAt && !chat.loading && (!chat.id || !!chat.chat);
 

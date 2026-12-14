@@ -17,7 +17,8 @@ export function eligibleTopicJobs(db: Knex, now: Date, review = false) {
     .whereExists(db('jarvis_watchlists as w').join('jarvis_preferences as p', 'p.user_id', 'w.user_id')
       .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true)
       .whereNotNull('w.discovery_key').whereRaw(consentSql).whereRaw(`(
-        (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key)
+        (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key
+          and not exists (select 1 from jarvis_profiles pr where pr.user_id = w.user_id and to_jsonb(pr)->>'channel_model' = 'true'))
         or (j.kind = 'coverage' and j.topic_id = w.topic_id)
       )`).select(1));
 }

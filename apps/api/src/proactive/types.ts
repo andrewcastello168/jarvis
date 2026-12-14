@@ -38,12 +38,12 @@ export async function settings(db: Knex, userId: string, lock = false) {
     .join('jarvis_users as u', 'u.id', 'pr.user_id').where({ 'u.id': userId, 'u.status': 'active' })
     .whereNotNull('pr.onboarded_at');
   if (lock) query.forShare('u', 'pr', 'p');
-  const row = await query.first('pr.timezone', 'p.notifications', 'p.privacy');
+  const row = await query.first('pr.timezone', 'pr.channel_model', 'p.notifications', 'p.privacy');
   if (!row) return null;
   const global = await db('jarvis_proactive_policy').where({ singleton: true }).first('briefing_local_time');
   return { zone: row.timezone as string, prefs: { ...notificationDefaults, ...row.notifications,
     briefingTime: global?.briefing_local_time.slice(0, 5) ?? notificationDefaults.briefingTime } as typeof notificationDefaults,
-    personalized: row.privacy?.personalization !== false };
+    channels: row.channel_model === true, personalized: row.privacy?.personalization !== false };
 }
 
 export function eventEnabled(kind: Kind, value: NonNullable<Awaited<ReturnType<typeof settings>>>) {

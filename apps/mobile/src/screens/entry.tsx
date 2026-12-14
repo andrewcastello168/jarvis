@@ -1,14 +1,12 @@
 import { useRouter } from 'expo-router';
 import { ArrowRight, Eye, EyeOff, Sparkles } from '../icons';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { Keyboard, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { goals, interests } from '../data';
 import { Orb, OrbitMark } from '../orb';
 import { useAction, useJarvis } from '../state';
-import { useAiResource } from './ai';
-import { TopicSuggestions, type PublicTopic } from './topic-discovery';
+import { ChannelPicker, interestSelection, readiness, type Channel, type InterestOption, type Recommendations } from './channels';
 import { font, space } from '../theme';
-import { BackButton, Button, Copy, Display, Field, IconButton, Label, Notice, Option, PageHeading, Screen } from '../ui';
+import { BackButton, Button, Copy, Display, Field, IconButton, Label, LoadingView, Notice, Option, PageHeading, Row, Screen } from '../ui';
 
 export function Brand() {
   const { colors } = useJarvis();
@@ -100,140 +98,116 @@ export function Authentication({ mode }: { mode: 'login' | 'register' }) {
 }
 
 const steps = [
-  { title: 'Make it personal.', description: 'Tell JARVIS what to call you. You can add your occupation so advice fits the work you do.' },
-  { title: 'Follow your curiosity.', description: 'Choose broad interests to help Radar find relevant stories.' },
-  { title: 'What matters to you?', description: 'Add goals you want JARVIS to keep in view.' },
-  { title: 'Build your watchlist.', description: 'Follow specific topics you want to keep up with.' },
+  { title: "Let's get to know you.", description: 'A little about you helps JARVIS understand what matters.' },
+  { title: 'What matters to you?', description: 'Follow topics that matter to your work and life.' },
+  { title: 'Your channels', description: "We'll keep you informed about the things you care about." },
 ];
 
-const labelKey = (text: string) => text.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ');
-
-function ChooseLabels({ options, value, change, label, limit, maxLength }: {
-  options: string[]; value: string[]; change: (value: string[]) => void; label: string; limit: number; maxLength: number;
-}) {
-  const [custom, setCustom] = useState('');
-  const available = [...options, ...value.filter(item => !options.some(option => labelKey(option) === labelKey(item)))];
-  const has = (item: string) => value.some(entry => labelKey(item) === labelKey(entry));
-  const add = () => {
-    if (!custom.trim() || has(custom) || value.length >= limit) return;
-    change([...value, custom.trim()]);
-    setCustom('');
-  };
-  return <View style={styles.form}>
-    <View style={styles.options}>
-      {available.map(item => <Option key={item} label={item} selected={has(item)}
-        onPress={() => change(has(item) ? value.filter(entry => labelKey(entry) !== labelKey(item)) : value.length < limit ? [...value, item] : value)} />)}
-    </View>
-    <Field label={label} value={custom} maxLength={maxLength} onChangeText={setCustom} onSubmitEditing={add} returnKeyType="done" />
-    <Button label={'Add ' + label.toLowerCase()} kind="outline" disabled={!custom.trim() || has(custom) || value.length >= limit} onPress={add} />
-    {value.length >= limit && <Copy tone="muted">You can add up to {limit} here.</Copy>}
-  </View>;
-}
-
-function ChooseWatchlist({ occupation, interests, goals, value, change }: {
-  occupation: string; interests: string[]; goals: string[]; value: string[]; change: (value: string[]) => void;
-}) {
-  const { client, account } = useJarvis();
-  const [query, setQuery] = useState('');
-  const personalized = account?.preferences.privacy.personalization !== false;
-  const suggestions = useAiResource(useCallback(() => personalized && (occupation || interests.length || goals.length)
-    ? client.request<PublicTopic[]>('/topics/suggestions', { method: 'POST', body: { occupation, interests, goals } })
-    : Promise.resolve([]), [client, occupation, interests, goals, personalized]));
-  const recommended = suggestions.data?.length ? suggestions.data.map(topic => topic.name) : personalized ? interests.slice(0, 5) : [];
-  const includes = (name: string) => value.some(item => labelKey(item) === labelKey(name));
-  const pick = (name: string) => {
-    if (!includes(name) && value.length < 8 && /[\p{L}\p{N}]/u.test(name)) {
-      change([...value, name.trim()]);
-      setQuery('');
-    }
-  };
-  return <View style={styles.form}>
-    <Field label="Search or add a topic" placeholder="For example, Film photography" value={query}
-      maxLength={80} returnKeyType="search" onChangeText={setQuery} onSubmitEditing={() => pick(query)} />
-    <TopicSuggestions input={query} select={pick} includeExact />
-    {!!query.trim() && <Button label="Add topic" kind="outline"
-      disabled={includes(query) || value.length >= 8 || !/[\p{L}\p{N}]/u.test(query)} onPress={() => pick(query)} />}
-    {!query.trim() && recommended.some(name => !includes(name)) && <>
-      <Label accent>TOPICS YOU MIGHT FOLLOW</Label>
-      <View style={styles.options}>{recommended.filter(name => !includes(name)).map(name => (
-        <Option key={name} label={name} selected={false} onPress={() => pick(name)} />
-      ))}</View>
-    </>}
-    {!!suggestions.error && !query.trim() && <Notice text="Topic suggestions are unavailable. You can still add a topic." />}
-    {!!value.length && <>
-      <Label accent>SELECTED TOPICS</Label>
-      <View style={styles.options}>{value.map(name => <Option key={name} label={name} selected
-        onPress={() => change(value.filter(item => item !== name))} />)}</View>
-    </>}
-    {value.length >= 8 && <Copy tone="muted">You can add more topics in Radar later.</Copy>}
-    <Copy tone="muted">New topics stay private. You can choose to look for public sources from Radar.</Copy>
-  </View>;
-}
+const sameInterest = (left: InterestOption, right: InterestOption) => left.name.toLocaleLowerCase() === right.name.toLocaleLowerCase();
 
 export function Onboarding() {
-  const { colors, account, online, completeOnboarding, logout } = useJarvis();
+  const { colors, account, client, online, saveProfile, savePreferences, completeOnboarding, logout } = useJarvis();
   const action = useAction();
   const [profile, setProfile] = useState(() => ({
     displayName: account?.profile.displayName ?? '', occupation: account?.profile.occupation ?? '',
-    interests: [] as string[], goals: [] as string[], watchlist: [] as string[],
-    language: account?.profile.language ?? 'English',
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || account?.profile.timezone || 'UTC',
+    industry: account?.profile.industry ?? '',
   }));
   const [step, setStep] = useState(0);
   const [error, setError] = useState('');
-  const isLast = step === steps.length - 1;
+  const [warning, setWarning] = useState(false);
+  const [recommendations, setRecommendations] = useState<Recommendations>();
+  const [selected, setSelected] = useState<InterestOption[]>([]);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [interestConsent, setInterestConsent] = useState(account?.preferences.privacy.interestAiConsent ?? false);
+  const [sourceConsent, setSourceConsent] = useState(account?.preferences.privacy.sourceDiscoveryConsent ?? false);
+  const [briefing, setBriefing] = useState(account?.preferences.notifications.briefing ?? false);
 
-  function advance(skip = false) {
+  async function loadRecommendations() {
+    setWarning(false);
+    try {
+      setRecommendations(await client.request<Recommendations>('/channels/recommendations', { method: 'POST' }));
+    } catch {
+      setWarning(true);
+      setRecommendations(await client.request<Recommendations>('/channels/recommendations').catch(() => undefined));
+    }
+  }
+
+  function advance() {
     if (step === 0 && !profile.displayName.trim()) {
       setError('Enter the name you’d like JARVIS to use.');
       return;
     }
     setError('');
     Keyboard.dismiss();
-    if (!isLast) {
-      if (skip && step === 1) setProfile(current => ({ ...current, interests: [] }));
-      if (skip && step === 2) setProfile(current => ({ ...current, goals: [] }));
-      setStep(value => value + 1);
-      return;
-    }
-    action.run(() => completeOnboarding({
-      ...profile, displayName: profile.displayName.trim(), occupation: profile.occupation.trim() || null, watchlist: skip ? [] : profile.watchlist,
-    }));
+    action.run(async () => {
+      if (step === 0) {
+        await saveProfile({ displayName: profile.displayName.trim(), occupation: profile.occupation.trim() || null,
+          industry: profile.industry.trim() || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || account?.profile.timezone || 'UTC' });
+        if (interestConsent !== account?.preferences.privacy.interestAiConsent) {
+          await savePreferences({ privacy: { interestAiConsent: interestConsent } });
+        }
+        await loadRecommendations();
+        setStep(1);
+      } else if (step === 1) {
+        if (sourceConsent !== account?.preferences.privacy.sourceDiscoveryConsent) {
+          await savePreferences({ privacy: { sourceDiscoveryConsent: sourceConsent } });
+        }
+        const confirmed = await client.request<Channel[]>('/channels/onboarding/selections', {
+          method: 'POST', body: { selections: selected.map(interestSelection) },
+        });
+        setChannels(confirmed);
+        setStep(2);
+      } else {
+        if (briefing !== account?.preferences.notifications.briefing) {
+          await savePreferences({ notifications: { briefing } });
+        }
+        await completeOnboarding();
+      }
+    });
   }
 
   return <Screen full>
-    <View style={styles.onboardingTop}>
-      <Brand />
-      <Label>{step + 1} OF {steps.length}</Label>
-    </View>
+    <View style={styles.onboardingTop}><Brand /><Label>{step + 1} OF {steps.length}</Label></View>
     <View style={styles.progress} accessibilityLabel={`Step ${step + 1} of ${steps.length}`}>
       {steps.map((entry, index) => <View key={entry.title} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: index <= step ? colors.accent : colors.border }} />)}
     </View>
     <PageHeading title={steps[step].title} description={steps[step].description} />
     <View style={styles.stepContent}>
       {step === 0 && <View style={styles.form}>
-        <Field label="Display name" placeholder="Alex" maxLength={64} autoCapitalize="words" value={profile.displayName}
+        <Field label="Your name" placeholder="Alex" maxLength={64} autoCapitalize="words" value={profile.displayName}
           onChangeText={displayName => { setProfile(current => ({ ...current, displayName })); setError(''); }} error={error} />
-        <Field label="Occupation (optional)" placeholder="For example, Photographer" maxLength={120} value={profile.occupation}
+        <Field label="What do you do? (optional)" placeholder="Backend developer" maxLength={120} value={profile.occupation}
           onChangeText={occupation => setProfile(current => ({ ...current, occupation }))} />
-        <Copy tone="muted">Device timezone · {profile.timezone}</Copy>
+        <Field label="What industry or field are you in? (optional)" placeholder="Information technology" maxLength={120} value={profile.industry}
+          onChangeText={industry => setProfile(current => ({ ...current, industry }))} />
+        <Option label="Allow AI to suggest and validate interests" selected={interestConsent} onPress={() => setInterestConsent(value => !value)} />
+        {interestConsent && <Copy tone="muted">An AI provider can process eligible job and industry terms and public topic labels.</Copy>}
+        {action.busy && <><LoadingView /><Copy tone="muted">Preparing your recommendations…</Copy></>}
       </View>}
-      {step === 1 && <ChooseLabels key="interests" options={interests} value={profile.interests} label="Custom interest" limit={30} maxLength={80}
-        change={value => setProfile(current => ({ ...current, interests: value }))} />}
-      {step === 2 && <ChooseLabels key="goals" options={goals} value={profile.goals} label="Custom goal" limit={30} maxLength={120}
-        change={value => setProfile(current => ({ ...current, goals: value }))} />}
-      {step === 3 && <ChooseWatchlist occupation={profile.occupation} interests={profile.interests} goals={profile.goals} value={profile.watchlist}
-        change={watchlist => setProfile(current => ({ ...current, watchlist }))} />}
+      {step === 1 && <View style={styles.form}>
+        <ChannelPicker recommendations={recommendations} selected={item => selected.some(row => sameInterest(row, item))}
+          busy={action.busy} select={item => setSelected(current => current.some(row => sameInterest(row, item))
+            ? current.filter(row => !sameInterest(row, item)) : current.length < 30 ? [...current, item] : current)} />
+        {warning && <Notice text="Some recommendations are unavailable. You can still search or continue." />}
+        <Copy tone="muted" accessibilityLiveRegion="polite">{selected.length} {selected.length === 1 ? 'interest' : 'interests'} selected</Copy>
+        {selected.length === 30 && <Notice text="You can follow more channels after setup." />}
+        {selected.map(item => <Row key={item.name} title={item.name} trailing={<Button label="Remove" kind="quiet"
+          accessibilityLabel={`Remove ${item.name}`} disabled={action.busy} onPress={() => setSelected(current => current.filter(row => !sameInterest(row, item)))} />} />)}
+        <Option label="Allow JARVIS to find public sources for followed channels" selected={sourceConsent}
+          onPress={() => setSourceConsent(value => !value)} />
+      </View>}
+      {step === 2 && <View style={styles.form}>
+        {channels.length ? channels.map(channel => <Row key={channel.id} title={channel.name} subtitle={readiness[channel.readiness]} />)
+          : <Copy tone="muted">You can follow channels any time from Radar.</Copy>}
+        <Option label="Enable daily briefing" selected={briefing} onPress={() => setBriefing(value => !value)} />
+      </View>}
     </View>
     <View style={styles.form}>
-      {!online && isLast && <Notice text="Reconnect to save your setup." />}
       {!!action.error && <Notice danger text={action.error} />}
-      <Button label={action.busy ? 'Saving your setup…' : isLast ? 'Go to Home' : 'Continue'} disabled={action.busy || isLast && !online}
-        icon={isLast ? Sparkles : ArrowRight} onPress={() => advance()} />
-      {step > 0 ? <>
-        <Button label="Skip for now" disabled={action.busy || isLast && !online} kind="quiet" onPress={() => advance(true)} />
-        <Button label="Previous step" disabled={action.busy} kind="quiet" onPress={() => setStep(value => value - 1)} />
-      </> : <Button label="Sign out" disabled={action.busy} kind="quiet" onPress={() => action.run(() => logout(false))} />}
+      <Button label={action.busy ? 'Please wait…' : step === 2 ? 'Get Started' : 'Continue'} disabled={action.busy || !online}
+        icon={step === 2 ? Sparkles : ArrowRight} onPress={advance} />
+      {step > 0 ? <Button label="Previous step" disabled={action.busy} kind="quiet" onPress={() => setStep(value => value - 1)} />
+        : <Button label="Sign out" disabled={action.busy} kind="quiet" onPress={() => action.run(() => logout(false))} />}
     </View>
   </Screen>;
 }
@@ -252,6 +226,5 @@ const styles = StyleSheet.create({
   form: { gap: space.lg },
   onboardingTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   progress: { flexDirection: 'row', gap: 5, marginTop: 22, marginBottom: 18 },
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   stepContent: { marginBottom: space.xxl },
 });

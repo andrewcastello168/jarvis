@@ -1,5 +1,7 @@
 # JARVIS roadmap
 
+Current V1 onboarding and channel behavior are defined in [V1 Personalization](PERSONALIZATION.md). The phase table records the earlier implementation milestones.
+
 | Phase | Scope |
 | --- | --- |
 | 0 | pnpm workspace, Expo Router, NestJS, Knex, and a local PostgreSQL instance. |

@@ -1,5 +1,7 @@
 # Radar Engine
 
+V1 Radar ranks eligible articles from canonical subscriptions and preserves Saved and feedback. Following and Explore replace the old Watchlist screen. The prior ranking and watchlist contracts below apply to legacy clients. See [V1 Personalization](PERSONALIZATION.md).
+
 Phase 4B ranks the shared public article collection for each account. RSS and Atom ingestion still polls once per source with zero AI calls. Personalized rankings, subscriptions, votes, and bookmarks belong to the signed-in account.
 
 ## Local operation

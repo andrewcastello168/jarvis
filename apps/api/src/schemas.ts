@@ -18,7 +18,7 @@ export const registration = credentials.extend({ displayName: label(64) });
 export const refreshBody = z.strictObject({ refreshToken: z.string().max(100).optional() });
 export const profilePatch = z.strictObject({
   displayName: label(64).optional(), occupation: label(120).nullable().optional(),
-  description: label(1000).nullable().optional(), language: z.enum(languages).optional(), timezone: timezone.optional(),
+  industry: label(120).nullable().optional(), description: label(1000).nullable().optional(), language: z.enum(languages).optional(), timezone: timezone.optional(),
 });
 export const topicSchema = label(80).refine(value => normalizeTopic(value).length <= 240, 'This topic is too long.');
 export const watchTopic = topicSchema.refine(value => /[\p{L}\p{N}]/u.test(value), 'Enter a topic name.');
@@ -40,7 +40,7 @@ export const preferencesPatch = z.strictObject({
   notifications: notificationPreferencesPatch.optional(),
   discovery: z.strictObject({ explore: z.boolean().optional() }).optional(),
   privacy: z.strictObject({
-    personalization: z.boolean().optional(), radarAiConsent: z.boolean().optional(), sourceDiscoveryConsent: z.boolean().optional(), pluginRoutingAi: z.boolean().optional(), automaticMemory: z.boolean().optional(), memoryAutoConfirm: z.boolean().optional(),
+    personalization: z.boolean().optional(), interestAiConsent: z.boolean().optional(), radarAiConsent: z.boolean().optional(), sourceDiscoveryConsent: z.boolean().optional(), pluginRoutingAi: z.boolean().optional(), automaticMemory: z.boolean().optional(), memoryAutoConfirm: z.boolean().optional(),
     conversationRetentionDays: z.union([z.literal(30), z.literal(90), z.literal(365)]).optional(),
   }).optional(),
   voice: z.strictObject({ transcript: z.boolean().optional(), haptics: z.boolean().optional(), enabled: z.boolean().optional(),

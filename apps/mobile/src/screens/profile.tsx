@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import type { Goal, Interest } from '../account';
+import type { Goal } from '../account';
 import { languages } from '../data';
 import { Target } from '../icons';
 import { useAction, useJarvis } from '../state';
@@ -14,6 +14,7 @@ export function ProfileEditor() {
   const profile = account?.profile;
   const [name, setName] = useState(profile?.displayName ?? '');
   const [occupation, setOccupation] = useState(profile?.occupation ?? '');
+  const [industry, setIndustry] = useState(profile?.industry ?? '');
   const [description, setDescription] = useState(profile?.description ?? '');
   const [timezone, setTimezone] = useState(profile?.timezone ?? 'UTC');
   const [language, setLanguage] = useState(profile?.language ?? 'English');
@@ -22,6 +23,7 @@ export function ProfileEditor() {
     <View style={styles.form}>
       <Field label="Preferred name" value={name} onChangeText={setName} maxLength={64} />
       <Field label="Occupation" value={occupation} onChangeText={setOccupation} maxLength={120} />
+      <Field label="Industry or field" value={industry} onChangeText={setIndustry} maxLength={120} />
       <Field label="About you" value={description} onChangeText={setDescription} maxLength={1000} multiline />
       <Field label="Timezone" value={timezone} onChangeText={setTimezone} autoCapitalize="none" autoCorrect={false} />
       <Copy weight="bold">Preferred language</Copy>
@@ -29,7 +31,7 @@ export function ProfileEditor() {
       {!!action.error && <Notice danger text={action.error} />}
       <Button label={action.busy ? 'Saving…' : 'Save profile'} disabled={action.busy || !name.trim() || !timezone.trim()}
         onPress={() => action.run(async () => {
-          await saveProfile({ displayName: name, occupation: occupation.trim() || null, description: description.trim() || null, language, timezone });
+          await saveProfile({ displayName: name, occupation: occupation.trim() || null, industry: industry.trim() || null, description: description.trim() || null, language, timezone });
           if (router.canGoBack()) router.back();
           else router.replace('/personal');
         })} />
@@ -61,38 +63,8 @@ function ItemActions({ label, busy, error, invalid, onSave, onRemove, onCancel }
   </>;
 }
 
-function InterestForm({ initial, close }: { initial?: Interest; close: () => void }) {
-  const { saveInterest, removeItem } = useJarvis();
-  const action = useAction();
-  const [topic, setTopic] = useState(initial?.topic ?? '');
-  const [priority, setPriority] = useState(initial?.priority ?? 3);
-  const [active, setActive] = useState(initial?.active ?? true);
-  return <View style={styles.form}>
-    <Field label="Interest topic" value={topic} onChangeText={setTopic} maxLength={80} />
-    <Priority value={priority} onChange={setPriority} />
-    {initial && <Option label="Active interest" selected={active} onPress={() => setActive(value => !value)} />}
-    <ItemActions label="interest" busy={action.busy} error={action.error} invalid={!topic.trim()} onCancel={close}
-      onSave={() => action.run(async () => { await saveInterest({ topic, priority, active }, initial?.id); close(); })}
-      onRemove={initial ? () => action.run(async () => { await removeItem('interests', initial.id); close(); }) : undefined} />
-  </View>;
-}
-
-export function InterestsEditor() {
-  const { account } = useJarvis();
-  const [editing, setEditing] = useState<Interest | 'new' | null>(null);
-  return <Screen full>
-    <PageHeading title="Interests" description="Choose which topics you want to keep in view." back={<BackButton />} />
-    {editing ? <InterestForm key={editing === 'new' ? 'new' : editing.id} initial={editing === 'new' ? undefined : editing} close={() => setEditing(null)} /> : <>
-      {account?.interests.map(item => <Row key={item.id} icon={Target} title={item.topic}
-        subtitle={`Priority ${item.priority} · ${item.active ? 'Active' : 'Inactive'}`} onPress={() => setEditing(item)} />)}
-      {!account?.interests.length && <StateView icon={Target} title="Make room for curiosity." description="Add an interest to build your personal profile." />}
-      <Button label="Add interest" onPress={() => setEditing('new')} style={styles.add} />
-    </>}
-  </Screen>;
-}
-
 function GoalForm({ initial, close }: { initial?: Goal; close: () => void }) {
-  const { saveGoal, removeItem } = useJarvis();
+  const { saveGoal, removeGoal } = useJarvis();
   const action = useAction();
   const [title, setTitle] = useState(initial?.title ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
@@ -111,7 +83,7 @@ function GoalForm({ initial, close }: { initial?: Goal; close: () => void }) {
         await saveGoal({ title, description: description.trim() || null, priority, status, targetDate: date.trim() || null }, initial?.id);
         close();
       })}
-      onRemove={initial ? () => action.run(async () => { await removeItem('goals', initial.id); close(); }) : undefined} />
+      onRemove={initial ? () => action.run(async () => { await removeGoal(initial.id); close(); }) : undefined} />
   </View>;
 }
 

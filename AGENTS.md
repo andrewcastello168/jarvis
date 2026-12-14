@@ -9,3 +9,5 @@ For authentication or database changes, read [Database](docs/DATABASE.md) and [A
 For AI changes, read [AI Engine](docs/AI_ENGINE.md). Keep standard tests on the mock or a stubbed transport. Treat prompts and model responses as private and untrusted. Use purpose-based routing and the existing transactional ledger for any request that can incur a provider charge.
 
 For Discovery changes, read [Discovery Engine](docs/DISCOVERY_ENGINE.md). Keep source ingestion account-independent and AI-free. Route feed traffic through the restricted outbound client. Use local PostgreSQL and deterministic transports for standard discovery tests. Run live validation only for explicitly selected public feeds.
+
+For profile recommendations, onboarding, Radar channels, and subscriptions, follow [V1 Personalization](docs/PERSONALIZATION.md). Reuse the canonical Topic Engine subscription model and existing signed jobs. Preserve private legacy labels and require consent before external topic processing.

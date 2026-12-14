@@ -35,7 +35,7 @@ export function matching(signal: Signal, article: Pick<ArticleRow, 'attribution_
 
 const reasons: Record<SignalKind, string> = {
   interest: 'Matches one of your interests.',
-  watchlist: 'Matches a topic on your watchlist.',
+  watchlist: 'Matches a channel you follow.',
   goal: 'Connects to one of your active goals.',
   project: 'Connects to one of your active projects.',
   memory: 'Connects to a relevant preference or skill you confirmed.',
@@ -45,7 +45,7 @@ const reasons: Record<SignalKind, string> = {
 };
 
 export function shortlist(articles: ArticleRow[], signals: Signal[], options: {
-  count: number; explore: boolean; language?: string; votes: Map<string, number>; dismissed: Set<string>;
+  count: number; explore: boolean; channels?: boolean; language?: string; votes: Map<string, number>; dismissed: Set<string>;
 }) {
   const candidates = articles.flatMap((article): Candidate[] => {
     if (options.dismissed.has(article.id)) return [];
@@ -53,14 +53,17 @@ export function shortlist(articles: ArticleRow[], signals: Signal[], options: {
     if (!matches.length) return [];
     const exact = matches.filter(item => item.strength === 'exact').map(item => item.signal);
     const direct = exact.some(item => ['interest', 'watchlist', 'source'].includes(item.kind));
+    if (options.channels && !direct) return [];
     const type = direct ? 'direct' : exact.length ? 'related' : 'exploration';
     const chosen = exact.length ? exact : matches.map(item => item.signal);
     const kinds = [...new Set(chosen.map(signal => signal.kind))];
     const freshness = Math.max(0, 5 - (Date.now() - +(article.published_at ?? article.fetched_at)) / 86_400_000);
     const language = article.language?.split('-')[0] === options.language ? 3 : 0;
+    const topicalEvidence = options.channels && exact.some(signal => signal.kind === 'watchlist' &&
+      (article.topics.includes(normalized(signal.text)) || signal.mappedSourceIds?.some(id => article.attribution_ids.includes(id)))) ? 4 : 0;
     const score = Math.max(0, Math.min(100, Math.round(
       (type === 'direct' ? 72 : type === 'related' ? 60 : 57) + Math.max(...chosen.map(item => item.priority)) * 3 +
-      Math.min(3, kinds.length - 1) * 2 + freshness + language,
+      Math.min(3, kinds.length - 1) * 2 + freshness + language + topicalEvidence,
     )));
     return [{ article, type, score, kinds,
       reasons: type === 'exploration' ? ['Shares keywords with a topic you follow.'] : kinds.map(kind => reasons[kind]),

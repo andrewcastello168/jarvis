@@ -158,10 +158,10 @@ export class ProactiveEngine {
     if (!work) return 'idle';
     const { current, briefing, date, tomorrow } = work;
     const candidates = current.personalized ? await rankedArticles(this.db, user, now, 3, 70) : [];
-    const matches = await followed(this.db, user, candidates);
-    const localContext = candidates.length ? await this.context.forRadar(user) : [];
+    const matches = await followed(this.db, user, candidates, current.channels);
+    const localContext = candidates.length && !current.channels ? await this.context.forRadar(user) : [];
     const contextMatch = (article: typeof candidates[number]) => localContext.some(entry => matching(entry, article) === 'exact');
-    const selected = [...matches].sort((a, b) => Number(b.priority > 0) - Number(a.priority > 0)
+    const selected = matches.filter(row => !current.channels || row.priority > 0).sort((a, b) => Number(b.priority > 0) - Number(a.priority > 0)
       || Number(contextMatch(b.article)) - Number(contextMatch(a.article)) || b.article.score - a.article.score)
       .slice(0, 4).map(row => row.article);
     const input = briefingInput(selected, new Set(matches.filter(row => row.priority).map(row => row.article.id)));
@@ -256,8 +256,8 @@ export class ProactiveEngine {
           .whereRaw('(array[article_id] || related_articles) && ?::uuid[]', [stories.map(story => story.id)])
           .select('article_id', 'related_articles');
         const already = new Set(previous.flatMap(item => [item.article_id, ...item.related_articles]));
-        const eligible = (await followed(tx, user, stories.filter(story => !already.has(story.id))))
-          .filter(item => item.priority >= 3 || item.article.score >= Math.max(95, this.config.proactive.threshold));
+        const eligible = (await followed(tx, user, stories.filter(story => !already.has(story.id)), current.channels))
+          .filter(item => item.priority >= 3 || !current.channels && item.article.score >= Math.max(95, this.config.proactive.threshold));
         const next = eligible[0];
         const sharedTopics = new Set(next?.article.topics.map(normalized));
         const related = next && next.priority >= 3 ? eligible.slice(1).filter(item => item.priority >= 3 &&

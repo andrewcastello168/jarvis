@@ -210,6 +210,15 @@ export class MockProvider implements AiProvider {
       const items = JSON.parse(evidence) as { item: number; excerpts: string[] }[];
       text = JSON.stringify({ items: items.map(row => ({ item: row.item, excerpt: row.excerpts.at(-1) ?? '' })) });
     }
+    else if (request.structured?.name === 'jarvis_interest_recommendations') {
+      const { occupation, limit } = JSON.parse(evidence) as { occupation: string; limit: number };
+      const recommendations = (occupation.includes('backend')
+        ? ['Backend Development', 'PostgreSQL', 'System Design', 'API Development', 'Distributed Systems', 'Node.js', 'Linux']
+        : occupation.includes('network') ? ['Network Security', 'Network Automation', 'Firewall Management']
+          : ['IT Governance', 'IT Infrastructure', 'Digital Strategy']).slice(0, limit);
+      text = JSON.stringify({ recommendations: recommendations.map(name => ({ existingTopicId: null, name })) });
+    }
+    else if (request.structured?.name === 'jarvis_interest_validation') text = JSON.stringify({ result: 'unresolved', existingTopicId: null });
     else if (request.structured?.name === 'jarvis_topic_resolution') text = JSON.stringify({ decision: 'ambiguous', topicId: '' });
     else if (request.structured?.name === 'jarvis_topic_expansion') {
       const { name } = JSON.parse(evidence) as { name: string };

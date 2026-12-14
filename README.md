@@ -71,7 +71,7 @@ Store migration files in `apps/api/migrations`. `pnpm db:stop` retains the datab
 
 ## Phase 1B mobile access
 
-Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and create a local account. Complete onboarding to access the five main tabs. Account settings can sign out the current device or all devices. Phase 1A browser screenshots remain in `docs/screenshots/`.
+Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and create a local account. Complete onboarding to access the four main tabs (Home, Radar, Assistant, and You). Account settings can sign out the current device or all devices. Phase 1A browser screenshots remain in `docs/screenshots/`.
 
 | Setting | Development value |
 | --- | --- |
@@ -100,7 +100,7 @@ For live InferHub, configure the server-only key, the approved model list, price
 
 Apply the new migration with `pnpm --filter @jarvis/api db:migrate`. The mock routes support chat and memory with `JARVIS_AI_MODE=mock`. If using explicitly configured model routes, add a `memory_extraction` route to an approved model with structured output enabled. `JARVIS_CONTEXT_TOKENS` defaults to 2400.
 
-Assistant saves chats to your account. Open its history to search, rename, archive, or delete them. Personal manages memory and projects. Settings → Privacy and security controls context, extraction consent, optional automatic confirmation, and conversation retention. Existing device-only memory and project previews stay on the original device. Phase 3 screens read account data and do not import preview entries. See [Memory Engine](docs/MEMORY_ENGINE.md) and [Context Engine](docs/CONTEXT_ENGINE.md).
+Assistant saves chats to your account. Open its history to search, rename, archive, or delete them. You manages memory and projects. Settings → Privacy and security controls context, extraction consent, optional automatic confirmation, and conversation retention. Existing device-only memory and project previews stay on the original device. Phase 3 screens read account data and do not import preview entries. See [Memory Engine](docs/MEMORY_ENGINE.md) and [Context Engine](docs/CONTEXT_ENGINE.md).
 
 ## Phase 4A public discovery
 
@@ -112,7 +112,7 @@ Run `pnpm --filter @jarvis/api db:migrate`, collect articles, and follow topics 
 
 ## Phase 4C topic discovery
 
-Watchlists are private by default. Enable **Allow public source discovery** under Privacy, follow a public topic in Radar and explicitly request sources from its coverage screen. Apply the local migrations first. Use `pnpm --filter @jarvis/api topics run` for one job or opt into the local scheduler. Search defaults to disabled and requires separately approved credentials for Brave. Run the deterministic test suite without live requests. [Topic Engine](docs/TOPIC_ENGINE.md) · [Source Discovery](docs/SOURCE_DISCOVERY.md)
+Follow topics in Radar → Explore or You → My Interests. Both screens manage the same channels. With consent, the existing Topic Engine prepares missing public coverage. See [V1 Personalization](docs/PERSONALIZATION.md) for the current business flow.
 
 ## Phase 5 briefings and notifications
 
@@ -120,7 +120,7 @@ Apply local migrations and enable the daily briefing in notification settings. R
 
 ## Phase 6A plugins
 
-Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in Plugins. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Live linking requires the future delegated Lapse API. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)
+Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in You → Connected Apps. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Live linking requires the future delegated Lapse API. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)
 
 ## Voice Mode
 

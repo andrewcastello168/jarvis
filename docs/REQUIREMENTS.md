@@ -1,5 +1,7 @@
 # JARVIS requirements
 
+[V1 Personalization](PERSONALIZATION.md) defines current onboarding, channels, and navigation. This file records the requirements of the earlier implementation phases.
+
 JARVIS is a personal intelligence companion for people with technical and nontechnical interests. Its long-term scope includes AI providers, memory and context, discovery, proactive briefings, voice, and independent integrations.
 
 ## Phase 1A

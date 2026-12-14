@@ -12,8 +12,8 @@ import { InsightNote, type Notification, useLatestBriefing, useUnread } from './
 import { usePluginCatalog } from './plugins';
 import { ArticleRow, DataError, type Page } from './discovery';
 import { useAiResource } from './ai';
-import type { FeedArticle, Watchlist } from './radar-personal';
-import type { TopicStatus } from './topic-discovery';
+import type { FeedArticle } from './radar-personal';
+import { readiness, useChannels } from './channels';
 
 function BriefingFeature({ title, onPress }: { title: string; onPress: () => void }) {
   const tactile = useTactile();
@@ -63,17 +63,11 @@ export function Home() {
   const alerts = useAiResource(useCallback(() => personalization && radarAlerts
     ? client.request<Page<Notification>>('/notifications?kind=radar&unread=true&limit=2')
     : Promise.resolve({ items: [], hasMore: false }), [client, personalization, radarAlerts]));
-  const watchlist = useAiResource(useCallback(() => client.request<Watchlist[]>('/radar/watchlists'), [client]));
-  const coverage = useAiResource(useCallback(async () => {
-    const watches = watchlist.data?.filter(item => item.enabled && item.topic).slice(0, 3) ?? [];
-    return Promise.all(watches.map(async item => ({
-      item, status: await client.request<TopicStatus>(`/topics/watchlists/${item.id}`),
-    })));
-  }, [client, watchlist.data]));
+  const channels = useChannels();
   const activeGoal = personalization ? [...(account?.goals ?? [])].filter(goal => goal.status === 'active')
     .sort((a, b) => b.priority - a.priority)[0] : undefined;
   const showBriefing = account?.preferences.notifications.briefing || briefing || latest.error;
-  const radarRoute = { pathname: '/radar' as const, params: { view: 'Watchlist' } };
+  const radarRoute = { pathname: '/radar' as const, params: { view: 'Explore' } };
   const tactile = useTactile();
   const { width } = useWindowDimensions();
   const now = new Date();
@@ -134,27 +128,21 @@ export function Home() {
     <View style={styles.section}>
       <SectionHeading title="Radar highlights" action="Radar" onPress={() => router.push('/radar')} />
       <Rule />
-      {!personalization ? <Copy tone="muted">Personalized highlights are off. You can still browse your watchlist and the public collection.</Copy> :
+      {!personalization ? <Copy tone="muted">Personalized highlights are off. You can still browse your channels and the public collection.</Copy> :
         feed.error ? <DataError message={feed.error} retry={feed.retry} /> :
           !feed.data ? <LoadingView /> : feed.data.items.length ? feed.data.items.map(article => <View key={article.id}>
             <ArticleRow article={article} />
             <Copy tone="muted" style={styles.relevance}>{article.relevance.explanation}</Copy>
-          </View>) : <Copy tone="muted" style={styles.relevance}>Highlights appear when collected articles match your interests or followed topics.</Copy>}
+          </View>) : <Copy tone="muted" style={styles.relevance}>Highlights appear when collected articles match the channels you follow.</Copy>}
     </View>
-    {watchlist.error && <View style={styles.section}><DataError message={watchlist.error} retry={watchlist.retry} /></View>}
-    {watchlist.data?.length === 0 && !feed.data?.items.length && <View style={styles.section}>
-      <SectionHeading title="Follow a topic" />
-      <Row icon={ListFilter} title="Start your watchlist" subtitle="Choose a topic to see what’s already available."
-        onPress={() => router.push(radarRoute)} />
+    {channels.error && <View style={styles.section}><DataError message={channels.error} retry={channels.retry} /></View>}
+    {channels.data?.length === 0 && <View style={styles.section}>
+      <Row icon={ListFilter} title="Follow a channel" subtitle="Choose the topics you want updates about." onPress={() => router.push(radarRoute)} />
     </View>}
-    {!watchlist.error && !!watchlist.data?.some(item => item.enabled && item.topic) && !coverage.data && !coverage.error &&
-      <View style={styles.section}><LoadingView /></View>}
-    {!!coverage.error && <View style={styles.section}><DataError message={coverage.error} retry={coverage.retry} /></View>}
-    {!!coverage.data?.length && coverage.data.some(({ status }) => !status.ready || !feed.data?.items.length) && <View style={styles.section}>
-      <SectionHeading title="Followed topics" action="Watchlist" onPress={() => router.push(radarRoute)} />
-      {coverage.data.filter(({ status }) => !status.ready || !feed.data?.items.length).map(({ item, status }) =>
-        <Row key={item.id} icon={Radio} title={item.topic!} subtitle={coverageLabel(status)} onPress={() =>
-          router.push({ ...radarRoute, params: { ...radarRoute.params, watchlistId: item.id } })} />)}
+    {!!channels.data?.length && <View style={styles.section}>
+      <SectionHeading title="Your channels" action="Following" onPress={() => router.push({ pathname: '/radar', params: { view: 'Following' } })} />
+      {channels.data.slice(0, 3).map(channel => <Row key={channel.id} icon={Radio} title={channel.name} subtitle={readiness[channel.readiness]}
+        onPress={() => router.push({ pathname: '/channel/[id]', params: { id: channel.id } })} />)}
     </View>}
     {insight ? <View style={styles.section}><InsightNote insight={insight} /></View> : activeGoal ? <View style={styles.section}>
       <SectionHeading title="An active goal" action="Goals" onPress={() => router.push('/goals')} />
@@ -166,17 +154,6 @@ export function Home() {
         onPress={() => router.push({ pathname: '/integration/[id]', params: { id: item.slug } })} />)}
     </View>}
   </Screen>;
-}
-
-function coverageLabel(status: TopicStatus) {
-  if (status.ready) return 'Articles available';
-  if (status.state === 'review') return 'Sources awaiting review';
-  if (status.state === 'ambiguous') return 'Topic confirmation needed';
-  if (status.state === 'running') return 'Discovering sources';
-  if (status.state === 'pending' || status.state === 'retry') return 'Source discovery queued';
-  if (status.state === 'failed' || status.state === 'unavailable') return 'Source discovery unavailable';
-  if (status.sources.length) return 'Waiting for articles';
-  return status.state === 'complete' ? 'No eligible sources yet' : 'Private topic · Find public sources';
 }
 
 const styles = StyleSheet.create({

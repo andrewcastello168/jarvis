@@ -22,10 +22,11 @@ export function rankedArticles(db: Knex, owner: string, now: Date, days: number,
     .orderBy('f.score', 'desc').orderByRaw('coalesce(a.published_at,a.fetched_at) desc').orderBy('a.id').limit(12);
 }
 
-export async function followed(db: Knex, owner: string, stories: Ranked[]) {
+export async function followed(db: Knex, owner: string, stories: Ranked[], channels = false) {
   if (!stories.length) return [];
   const watches = await db<Watchlist>('jarvis_watchlists').where({ user_id: owner, enabled: true })
-    .orderBy('priority', 'desc').orderBy('id').limit(20);
+    .modify(query => { if (channels) query.whereNotNull('topic_id'); })
+    .orderBy('priority', 'desc').orderBy('id').limit(channels ? 40 : 20);
   const signals = await subscriptionSignals(db, watches);
   return stories.map(article => {
     const priority = Math.max(0, ...signals.filter(signal => signal.kind !== 'related_topic' && matching(signal, article) === 'exact')
@@ -70,7 +71,7 @@ export async function insightView(db: Knex, owner: string, evidence: Evidence) {
   const row = await db(project ? 'jarvis_projects' : 'jarvis_watchlists').where({ id: evidence.id, user_id: owner })
     .where(project ? { status: 'active' } : { enabled: true }).first({ label: project ? 'title' : 'topic' });
   if (!row?.label || matching({ kind: project ? 'project' : 'watchlist', text: row.label, priority: 3 }, article) !== 'exact') return null;
-  return { title: project ? 'Related to an active project' : 'An update from your watchlist',
+  return { title: project ? 'Related to an active project' : 'An update from a channel you follow',
     body: `“${article.title}” matches ${row.label}.`, action: 'Read the source',
     target: { kind: 'article' as const, id: article.id } };
 }

@@ -1,7 +1,7 @@
 import { normalized, words } from '../radar/candidates';
 
 export type Topic = { id: string; name: string; normalized_name: string; description: string; keywords: string[]; facets: string[];
-  language: string | null; expansion_status: string; expansion_version: number };
+  language: string | null; master?: boolean; expansion_status: string; expansion_version: number };
 export type Review = { endpoint: string; name: string; evidence: string[] };
 export type Checkpoint = { id: string; result?: unknown };
 export type Job = { key: string; kind: 'resolve' | 'coverage'; label: string | null; topic_id: string | null;
