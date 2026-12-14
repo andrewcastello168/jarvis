@@ -42,8 +42,8 @@ export function Rule() {
   return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border }} />;
 }
 
-export function Button({ label, onPress, icon: Icon, kind = 'primary', disabled = false, style }: {
-  label: string; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'outline' | 'quiet';
+export function Button({ label, accessibilityLabel, selected, onPress, icon: Icon, kind = 'primary', disabled = false, style }: {
+  label: string; accessibilityLabel?: string; selected?: boolean; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'outline' | 'quiet';
   disabled?: boolean; style?: ViewStyle;
 }) {
   const { colors } = useJarvis();
@@ -51,7 +51,7 @@ export function Button({ label, onPress, icon: Icon, kind = 'primary', disabled 
   const [focused, setFocused] = useState(false);
   const primary = kind === 'primary';
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onFocus={() => setFocused(true)}
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected }} disabled={disabled} onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)} onPress={() => { tactile(); onPress(); }}
       style={({ pressed }) => [styles.button, {
         backgroundColor: primary ? colors.accent : pressed ? colors.raised : 'transparent',
@@ -85,7 +85,7 @@ export function IconButton({ icon: Icon, label, onPress, selected, filled = fals
   );
 }
 
-export function BackButton({ fallback = '/home' }: { fallback?: '/home' | '/welcome' | '/radar' | '/plugins' | '/settings' | '/assistant' | '/briefing' | '/notifications' }) {
+export function BackButton({ fallback = '/home' }: { fallback?: '/home' | '/welcome' | '/radar' | '/plugins' | '/settings' | '/assistant' | '/briefing' | '/notifications' | '/personal' }) {
   const router = useRouter();
   return <IconButton icon={ArrowLeft} label="Go back" onPress={() => router.canGoBack() ? router.back() : router.replace(fallback)} />;
 }

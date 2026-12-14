@@ -1,5 +1,7 @@
 # Proactive Engine
 
+V1 briefings filter eligible Radar articles by canonical channel and support an initial briefing for opted-in users when content is already available. The selection, local scheduling, and delivery path are described in [V1 Personalization](PERSONALIZATION.md).
+
 The worker reads existing, qualified Radar recommendations, profile timezone, watchlists, preferences, goals and project data. It reuses the Context Engine's local Radar projection for interests and eligible confirmed memory. It performs no RSS polling, topic expansion or Radar rescoring.
 
 ## Daily generation

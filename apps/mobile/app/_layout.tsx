@@ -50,6 +50,8 @@ function Navigation() {
       <Stack.Protected guard={!!account?.profile.onboardedAt}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="article/[id]" />
+        <Stack.Screen name="channel/[id]" />
+        <Stack.Screen name="plugins" />
         <Stack.Screen name="briefing" />
         <Stack.Screen name="briefing-history" />
         <Stack.Screen name="briefing-detail/[id]" />

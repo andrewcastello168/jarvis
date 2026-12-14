@@ -54,9 +54,10 @@ export class ContextService {
         from jarvis_watchlists w left join jarvis_topics t on t.id = w.topic_id, params,
           lateral (select to_tsvector('simple', coalesce(w.topic, '') || ' ' || coalesce(t.name, '')) as doc) v
         where w.user_id = owner and w.enabled and doc @@ query
+          and (w.topic_id is not null or not exists (select 1 from jarvis_profiles where user_id = owner and to_jsonb(jarvis_profiles)->>'channel_model' = 'true'))
         union all
         select 'profile', left(f.text, 240), ts_rank(doc, query), updated_at, 0.06
-        from jarvis_profiles, params, lateral (values (occupation, true), (display_name::text, false), (description, false)) f(text, is_occupation),
+        from jarvis_profiles, params, lateral (values (occupation, true), (to_jsonb(jarvis_profiles)->>'industry', true), (display_name::text, false), (description, false)) f(text, is_occupation),
           lateral (select to_tsvector('simple', coalesce(f.text, '')) as doc) v
         where user_id = owner and f.text is not null and (doc @@ query or (f.is_occupation and ?))
       )

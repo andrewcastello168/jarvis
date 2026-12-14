@@ -5,10 +5,11 @@ import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { discoveries, type Discovery, sources } from '../data';
 import { toggleItem, useJarvis } from '../state';
 import { CollectedArticle, DiscoverySources, LatestArticles } from './discovery';
-import { ForYou, RadarWatchlist, SavedArticles } from './radar-personal';
+import { ForYou, SavedArticles } from './radar-personal';
+import { Explore, Following } from './channels';
 import { BackButton, Button, Copy, Display, ExternalButton, IconButton, Label, PageHeading, Screen, Segments, useTactile } from '../ui';
 
-const views = ['For You', 'Watchlist', 'Saved', 'Latest', 'Sources'] as const;
+const views = ['For You', 'Following', 'Explore', 'Saved', 'Latest', 'Sources'] as const;
 
 export function DiscoveryRow({ item, compact = false }: { item: Discovery; compact?: boolean }) {
   const router = useRouter();
@@ -42,12 +43,12 @@ function StoryCover({ image, article = false }: { image: number; article?: boole
 }
 
 export function RadarScreen() {
-  const { view, watchlistId } = useLocalSearchParams<{ view?: string; watchlistId?: string }>();
+  const { view } = useLocalSearchParams<{ view?: string }>();
   const initial = views.find(item => item === view) ?? 'For You';
   const [current, setCurrent] = useState<(typeof views)[number]>(initial);
-  useEffect(() => { setCurrent(initial); }, [initial, watchlistId]);
+  useEffect(() => { setCurrent(initial); }, [initial]);
   return <Screen>
-    <PageHeading title="Radar" description="Browse recent articles from public sources." />
+    <PageHeading title="Radar" description="Keep up with the channels you follow." />
     <Segments compact values={views} current={current} onChange={setCurrent} />
     {current === 'Latest' && <>
       <Label accent>LATEST ARTICLES</Label>
@@ -55,8 +56,9 @@ export function RadarScreen() {
       <LatestArticles />
     </>}
     {current === 'Sources' && <DiscoverySources />}
-    {current === 'For You' && <ForYou latest={() => setCurrent('Latest')} watchlist={() => setCurrent('Watchlist')} />}
-    {current === 'Watchlist' && <RadarWatchlist key={watchlistId} watchId={watchlistId} sources={() => setCurrent('Sources')} />}
+    {current === 'For You' && <ForYou latest={() => setCurrent('Latest')} explore={() => setCurrent('Explore')} />}
+    {current === 'Following' && <Following explore={() => setCurrent('Explore')} />}
+    {current === 'Explore' && <Explore />}
     {current === 'Saved' && <SavedArticles latest={() => setCurrent('Latest')} />}
   </Screen>;
 }

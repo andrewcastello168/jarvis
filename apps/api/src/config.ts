@@ -15,6 +15,9 @@ const schema = z.object({
   JARVIS_REFRESH_TTL_SECONDS: z.coerce.number().int().min(60).max(7776000).default(2592000),
   JARVIS_API_HOST: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
   JARVIS_API_PORT: z.coerce.number().int().min(1024).max(65535).default(3100),
+  JARVIS_INTEREST_RECOMMENDATION_TARGET: z.coerce.number().int().min(3).max(12).default(10),
+  JARVIS_INTEREST_CACHE_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+  JARVIS_INTEREST_INPUT_MAX: z.coerce.number().int().min(24).max(80).default(80),
   JARVIS_CONTEXT_TOKENS: z.coerce.number().int().min(0).max(8192).default(2400),
   JARVIS_WEB_ORIGINS: z.string().default('http://localhost:8088,http://127.0.0.1:8088'),
 });
@@ -43,6 +46,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     host: value.JARVIS_API_HOST,
     port: value.JARVIS_API_PORT,
     webOrigins,
+    interests: { target: value.JARVIS_INTEREST_RECOMMENDATION_TARGET, cacheHours: value.JARVIS_INTEREST_CACHE_HOURS,
+      inputMax: value.JARVIS_INTEREST_INPUT_MAX },
     contextTokens: value.JARVIS_CONTEXT_TOKENS,
     ai: readAiConfig(env),
     discovery: { ...readDiscoveryConfig(env), ...(serverless && { enabled: false }) },

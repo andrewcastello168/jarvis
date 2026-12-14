@@ -26,8 +26,8 @@ export function Plugins() {
   const catalog = usePluginCatalog();
   const open = (id: string) => router.push({ pathname: '/integration/[id]', params: { id } });
 
-  return <Screen>
-    <PageHeading title="Plugins" description="Bring the tools you use into your daily context." />
+  return <Screen full>
+    <PageHeading title="Connected Apps" description="Bring the tools you use into your daily context." back={<BackButton fallback="/personal" />} />
     {catalog.error && <DataError message={catalog.error} retry={catalog.retry} />}
     {!catalog.data && !catalog.error && <LoadingView />}
     {catalog.data?.map(item => <Pressable key={item.slug} accessibilityRole="link" accessibilityLabel={`View ${item.name} integration`}

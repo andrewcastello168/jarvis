@@ -15,6 +15,8 @@ export function topicDemand(db: Knex, job: Pick<Job, 'kind' | 'key' | 'topic_id'
     .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true).whereRaw(consentSql)
     .whereNotNull('w.discovery_key');
   return job.kind === 'resolve' ? demand.where('w.discovery_key', job.key.slice('resolve:'.length)).whereNull('w.topic_id')
+    .whereNotExists(db('jarvis_profiles as pr').select(1)
+      .whereRaw("pr.user_id = w.user_id and to_jsonb(pr)->>'channel_model' = 'true'"))
     : demand.where('w.topic_id', job.topic_id);
 }
 
@@ -32,8 +34,8 @@ export async function createTopic(tx: Knex.Transaction, label: string) {
   return topic.id;
 }
 
-export async function ensureCoverage(db: Knex, id: string, actor: string | null) {
-  await db('jarvis_topic_jobs').insert({ key: coverageKey(id), kind: 'coverage', topic_id: id, requested_by: actor })
+export async function ensureCoverage(db: Knex, id: string, actor: string | null, newTopicLabel?: string) {
+  await db('jarvis_topic_jobs').insert({ key: coverageKey(id), kind: 'coverage', topic_id: id, requested_by: actor, label: newTopicLabel })
     .onConflict('key').ignore();
 }
 
@@ -107,6 +109,9 @@ export class TopicCatalog {
   async nominate(owner: string, id: string, publicLabel: string, choice?: string) {
     return this.db.transaction(async tx => {
       await tx('jarvis_users').where({ id: owner }).forUpdate().first('id');
+      const channels = await tx('jarvis_profiles as pr').where('pr.user_id', owner)
+        .whereRaw("to_jsonb(pr)->>'channel_model' = 'true'").first('pr.user_id');
+      if (channels) throw new ApiError(409, 'CHANNEL_FLOW', 'Find and follow public topics from Radar Explore.');
       const mine = tx<Subscription>('jarvis_watchlists').where({ id, user_id: owner });
       const current = await mine.clone().forUpdate().first();
       if (!current?.topic || !current.enabled || current.source_id) throw missing();

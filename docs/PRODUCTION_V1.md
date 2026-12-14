@@ -54,7 +54,7 @@ pnpm --filter @jarvis/api db:migrate
 pnpm --filter @jarvis/api db:status
 ```
 
-The check reports the role, schema and driver TLS. For a pooled connection it separately reports PostgreSQL-side TLS as observed behind the pooler. The latest migrations are `202612050011_v1_production.cjs` and `202612060012_cleanup_null_guard.cjs`. Keep both migration files and the existing forward voice cleanup in history. The V1 migrations are forward-only.
+The check reports the role, schema and driver TLS. For a pooled connection it separately reports PostgreSQL-side TLS as observed behind the pooler. The latest migration is `202612120013_personalization.cjs`, following `202612060012_cleanup_null_guard.cjs`. Verify existing subscriptions and the new catalog before promoting the matching API and mobile build. [V1 Personalization](PERSONALIZATION.md) Keep both migration files and the existing forward voice cleanup in history. The V1 migrations are forward-only.
 
 After migration, run these grants as the **migration role**. In this deployment the database admin `postgres` schedules Cron and needs access to the JARVIS tables and cleanup function. Replace that role only if using another verified operator. Repeat the grants after any future migration that creates runtime tables.
 
@@ -163,7 +163,7 @@ Use disposable data until these checks pass.
 
 | Check | Expected evidence |
 | --- | --- |
-| API and auth | `GET /health` returns 200. Protected reads without a session return 401. Registration, onboarding, logout and relaunch work on the test account. Profile and watchlist persist. Verify a second test account cannot read the first account's data. |
+| API and auth | `GET /health` returns 200. Protected reads without a session return 401. Registration, onboarding, logout and relaunch work on the test account. Profile and followed channels persist. Verify a second test account cannot read the first account's data. |
 | Internal jobs | An unsigned or invalidly signed call returns 401 once the Cron credential is configured. A signed call is accepted. Use the Vault dispatcher for this check and keep the signature out of logs. |
 | RSS and Radar | A registered feed yields recent metadata. Another poll with the same content creates no duplicate, and a known topic shows existing articles immediately. Local ranking updates Radar without a paid call. |
 | Brave Search | After enabling a limited key and granting account and per-topic consent, follow a controlled public topic with missing coverage. Observe the recorded search request, source validation or review state, and reuse on repeat requests. Disable Brave again if discovery is unnecessary for the personal beta. [Brave Web Search](https://api-dashboard.search.brave.com/documentation/services/web-search) |

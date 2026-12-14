@@ -1,5 +1,7 @@
 # Topic Engine
 
+The current mobile flow uses the canonical channels contract in [V1 Personalization](PERSONALIZATION.md). The nomination and Watchlist routes below document the legacy client flow and retained worker infrastructure.
+
 Radar watchlists remain private and work with free text and source subscriptions. The shared catalog holds eligible public topics. A public topic can have equivalent names in different languages, multiple subscribers and multiple sources. Related terms remain search cues, while aliases denote an equivalent subject.
 
 ## Resolution and consent

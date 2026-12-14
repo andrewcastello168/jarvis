@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, AppState as NativeAppState, Platform } from 'react-native';
-import { type Account, type AccountPreferences, type Goal, type Interest, loadAccount, type OnboardingInput, type PreferenceInput, type Profile } from './account';
+import { type Account, type AccountPreferences, type Goal, loadAccount, type PreferenceInput, type Profile } from './account';
 import { errorMessage, SessionClient } from './session';
 import type { AiMetadata, AiUsage } from './brain';
 import { useAppTheme } from './theme';
@@ -32,11 +32,10 @@ type AppState = ReturnType<typeof useAppTheme> & {
   authenticate: (mode: 'login' | 'register', data: { email: string; password: string; displayName?: string }) => Promise<void>;
   logout: (allDevices: boolean) => Promise<void>;
   saveProfile: (input: Partial<Omit<Profile, 'onboardedAt'>>) => Promise<void>;
-  completeOnboarding: (input: OnboardingInput) => Promise<void>;
+  completeOnboarding: () => Promise<void>;
   savePreferences: (input: PreferenceInput) => Promise<void>;
-  saveInterest: (input: Pick<Interest, 'topic' | 'priority' | 'active'>, id?: string) => Promise<void>;
   saveGoal: (input: Omit<Goal, 'id'>, id?: string) => Promise<void>;
-  removeItem: (list: 'interests' | 'goals', id: string) => Promise<void>;
+  removeGoal: (id: string) => Promise<void>;
   online: boolean;
   reducedMotion: boolean;
   storageError: boolean;
@@ -199,21 +198,17 @@ export function AppProvider({ children }: PropsWithChildren) {
     },
     logout: allDevices => client.logout(allDevices),
     saveProfile: input => mutate<Profile>('/profile', 'PATCH', input, (current, profile) => ({ ...current, profile })),
-    completeOnboarding: async input => {
-      await client.request('/profile/onboarding', { method: 'POST', body: input });
+    completeOnboarding: async () => {
+      await client.request('/channels/onboarding/complete', { method: 'POST' });
       setAccount(await loadAccount(client));
     },
     savePreferences: input => mutate<AccountPreferences>('/preferences', 'PATCH', input,
       (current, preferences) => ({ ...current, preferences })),
-    saveInterest: (input, id) => mutate<Interest>(id ? `/interests/${id}` : '/interests', id ? 'PATCH' : 'POST',
-      id ? input : { topic: input.topic, priority: input.priority }, (current, interest) => ({
-        ...current, interests: id ? current.interests.map(item => item.id === id ? interest : item) : [...current.interests, interest],
-      })),
     saveGoal: (input, id) => mutate<Goal>(id ? `/goals/${id}` : '/goals', id ? 'PATCH' : 'POST', input, (current, goal) => ({
       ...current, goals: id ? current.goals.map(item => item.id === id ? goal : item) : [...current.goals, goal],
     })),
-    removeItem: (list, id) => mutate<void>(`/${list}/${id}`, 'DELETE', undefined,
-      current => ({ ...current, [list]: current[list].filter(item => item.id !== id) })),
+    removeGoal: id => mutate<void>(`/goals/${id}`, 'DELETE', undefined,
+      current => ({ ...current, goals: current.goals.filter(item => item.id !== id) })),
     online, reducedMotion, storageError, ai, client,
   }}>{children}</Context.Provider>;
 }

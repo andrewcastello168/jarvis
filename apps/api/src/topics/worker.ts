@@ -192,8 +192,8 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     return this.jobs.fenced(job, async tx => {
       signal.throwIfAborted();
       const [updated] = await tx('jarvis_topics').where({ id: topic.id }).update({
-        description: value.success ? value.data.description : '',
-        keywords: value.success ? [...new Set(value.data.keywords)] : [],
+        description: !topic.master && value.success && value.data.description ? value.data.description : topic.description,
+        keywords: [...new Set([...topic.keywords, ...(value.success ? value.data.keywords : [])])].slice(0, 12),
         facets: JSON.stringify(value.success ? [...new Set(value.data.facets)] : [topic.name]),
         language: value.success && value.data.language !== 'und' ? value.data.language : null,
         expansion_status: value.success ? 'expanded' : 'limited', expansion_version: topic.expansion_version + 1,

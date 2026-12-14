@@ -1,5 +1,7 @@
 # Automatic Source Discovery
 
+V1 channels use the existing coverage worker. Explicit following registers public demand and a single durable coverage job when needed. The worker requires active subscriber consent. See [V1 Personalization](PERSONALIZATION.md).
+
 Topic discovery is a separate bounded worker. It starts with the public source registry, using source names, descriptions, topics and recent article samples. Coverage is tracked by expanded facets using grounded metadata tokens. A previously mapped source can serve many topics, and a source schedule belongs to the source row. Existing active entries are evaluated before search, and disabled entries stay disabled. Fresh coverage uses active sources with fewer than three consecutive failures and a successful poll within 30 days or an initial poll still pending.
 
 When coverage is missing, the worker sends the public topic name and one approved facet per query to the configured search API. It retains up to five hits per query and inspects at most ten candidate URLs per run. Search hits can point directly to a feed. Other hits are reduced to the publisher homepage. Only advertised same-host RSS or Atom alternate links are considered, with two validation attempts per homepage. The HTTP client and parser use the existing HTTPS, public DNS pinning, TLS verification, timeout, same-host redirect and XML safety rules. Publisher HTML uses a non-executing streaming parser, capped at 256 KiB. The app checks evidence in parsed feed metadata and a bounded sample of feed entries.

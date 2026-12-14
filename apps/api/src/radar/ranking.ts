@@ -28,19 +28,20 @@ export class RadarRanking {
 
   constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
     private readonly brain: BrainService, private readonly context: ContextService) {
-    this.policyVersion = `radar-v1-${config.radar.threshold}`;
+    this.policyVersion = `radar-v1-channels-${config.radar.threshold}`;
   }
 
   async settings(userId: string) {
     const [prefs, profile] = await Promise.all([
       this.db('jarvis_preferences').where({ user_id: userId }).first('privacy', 'discovery'),
-      this.db('jarvis_profiles').where({ user_id: userId }).first('language', 'onboarded_at'),
+      this.db('jarvis_profiles').where({ user_id: userId }).first('language', 'onboarded_at', this.db.raw("to_jsonb(jarvis_profiles)->>'channel_model' = 'true' as channel_model")),
     ]);
     return {
       personalized: !!prefs && prefs.privacy?.personalization !== false,
       consent: prefs?.privacy?.radarAiConsent === true,
       explore: prefs?.discovery?.explore !== false,
       onboarded: !!profile?.onboarded_at,
+      channels: profile?.channel_model === true,
       language: languageCodes[profile?.language as string],
     };
   }
@@ -50,13 +51,15 @@ export class RadarRanking {
     const signals: Signal[] = [];
     if (settings.personalized && settings.onboarded) {
       const [privateSignals, watchlists] = await Promise.all([
-        this.context.forRadar(userId), this.db<Watchlist>('jarvis_watchlists').where({ user_id: userId, enabled: true })
+        settings.channels ? [] : this.context.forRadar(userId),
+        this.db<Watchlist>('jarvis_watchlists').where({ user_id: userId, enabled: true })
+          .modify(query => { if (settings.channels) query.whereNotNull('topic_id'); })
           .orderBy('priority', 'desc').orderBy('id').limit(40),
       ]);
       signals.push(...privateSignals, ...await subscriptionSignals(this.db, watchlists));
     }
     const canonical = signals.map(signal => JSON.stringify([signal.kind, normalized(signal.text), signal.priority, signal.sourceId, signal.mappedSourceIds])).sort();
-    return { settings, signals, hash: fingerprint([canonical, settings.language, settings.personalized, settings.consent, settings.explore]) };
+    return { settings, signals, hash: fingerprint([canonical, settings.language, settings.personalized, settings.consent, settings.explore, settings.channels]) };
   }
 
   configured() { return this.config.radar.aiEnabled && this.brain.canRun('radar_scoring'); }
@@ -131,7 +134,7 @@ export class RadarRanking {
     if (!articles.length) return [];
     const votes = await this.db('jarvis_feedback').where({ user_id: userId }).whereIn('article_id', articles.map(row => row.id))
       .select('article_id', 'vote', 'dismissed_at');
-    return shortlist(articles, signals, { count: this.config.radar.maxCandidates, explore: input.settings.explore,
+    return shortlist(articles, signals, { count: this.config.radar.maxCandidates, explore: !input.settings.channels && input.settings.explore, channels: input.settings.channels,
       language: input.settings.language, votes: new Map(votes.map(row => [row.article_id, row.vote])),
       dismissed: new Set(votes.filter(row => row.dismissed_at).map(row => row.article_id)),
     });

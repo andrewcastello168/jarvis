@@ -1,5 +1,7 @@
 # JARVIS database
 
+The V1 personalization migration adds profile industry, catalog metadata, and a recommendation cache. Canonical subscriptions reuse the existing topic reference and active uniqueness constraint in the watchlist table. See [V1 Personalization](PERSONALIZATION.md) for migration boundaries.
+
 PostgreSQL stores account data and durable product state. Phase 1B targets the local Docker Compose service at `127.0.0.1:55432/jarvis_dev`. Planned tables below describe the target design. The Phase 1B migration creates the account tables. Phases 2 through 4A add AI accounting, Assistant data, and public discovery through the same JARVIS Knex metadata.
 
 ## Implemented schema
