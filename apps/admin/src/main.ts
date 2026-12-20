@@ -733,6 +733,7 @@ function usage(data: {
     (data.budgets.length
       ? card(
           'Managed budget · UTC',
+          '<div class="status-list">' +
           data.budgets
             .map((b) =>
               row(
@@ -744,12 +745,13 @@ function usage(data: {
                   (b.spent >= 0.8 * b.limit_micros ? ' ' + badge('budget alert') : ''),
               ),
             )
-            .join(''),
+            .join('') + '</div>',
         )
       : '') +
     (data.costs.length
       ? card(
           'Cost breakdown',
+          '<div class="status-list">' +
           data.costs
             .map((c) =>
               row(
@@ -757,7 +759,7 @@ function usage(data: {
                 '$' + (Number(c.micros) / 1e6).toFixed(6),
               ),
             )
-            .join(''),
+            .join('') + '</div>',
         )
       : notice('No usage in this period.')) +
     tabs([
@@ -1305,12 +1307,17 @@ async function action(name: string, value: string) {
             }>('/admin/topics/merge', 'POST', request);
             drawer(
               'Review merge',
-              subtitle(preview.from, 'Merge into ' + preview.into) +
+              '<div class="stack"><div class="status-list">' +
+                row('Move from', esc(preview.from)) +
+                row('Keep topic', esc(preview.into)) +
+                '</div><div class="status-list">' +
                 row('Active follows', fmt(preview.follows)) +
                 row('Overlapping follows', fmt(preview.duplicates)) +
                 row('Combined sources', fmt(preview.sources)) +
                 row('Combined aliases', fmt(preview.aliases)) +
-                notice('Saved articles and briefing history stay intact. This merge cannot be undone automatically.'),
+                '</div>' +
+                notice('Saved articles and briefing history stay intact. This merge cannot be undone automatically.') +
+                '</div>',
               async () => save('topics/merge', 'POST', { ...request, digest: preview.digest }, 'Topics merged'),
               'Confirm merge',
             );

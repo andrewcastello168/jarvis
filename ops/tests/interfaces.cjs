@@ -180,12 +180,12 @@ async function consoleUi(browser, tick) {
       }
       if (name === 'Topics & Sources') {
         await click('Add topic');
-        await label('Canonical topic name').fill('Marine Engineering');
-        await label('Aliases (comma-separated)').fill('Marine Tech');
+        await label('Canonical topic name').fill('Software Engineering Practices');
+        await label('Aliases (comma-separated)').fill('Software Practices');
         await click('Save changes');
-        await p.getByText('Marine Engineering', { exact: true }).waitFor();
+        await p.getByText('Software Engineering Practices', { exact: true }).waitFor();
         await click('Merge topics');
-        await label('Move from').selectOption({ label: 'Marine Engineering' });
+        await label('Move from').selectOption({ label: 'Software Engineering Practices' });
         await label('Keep topic').selectOption({ label: 'Software Engineering' });
         await click('Preview merge');
         await p.getByText('Review merge').waitFor();
