@@ -140,6 +140,22 @@ export class RadarRanking {
     });
   }
 
+  async runBatch(signal: AbortSignal) {
+    const outcomes = [];
+    for (let i = 0; i < 10 && !signal.aborted; i++) {
+      const result = await this.runOne(signal, undefined, 'local');
+      if (result.outcome === 'idle') break;
+      outcomes.push(result.outcome);
+    }
+    const advanced = [];
+    for (let i = 0; i < 2 && this.configured() && !signal.aborted; i++) {
+      const result = await this.runOne(signal, undefined, 'advanced');
+      if (result.outcome === 'idle') break;
+      advanced.push(result);
+    }
+    return { outcomes, advanced };
+  }
+
   async runOne(signal: AbortSignal, userId?: string, mode: RankMode = 'auto') {
     if (signal.aborted || (mode === 'advanced' && !this.configured())) return { outcome: 'idle', calls: 0 };
     const claim = await this.claim(mode, userId);
@@ -245,7 +261,7 @@ export class RadarRanking {
           const candidate = batch.find(item => item.article.id === score.articleId)!;
           const qualifies = score.score >= this.config.radar.threshold;
           grades.set(this.evaluationKey(candidate, input), qualifies);
-          if (qualifies) scored.set(score.articleId, { result: score, method: this.config.ai.mode === 'mock' ? 'mock' : 'ai', model: result.model });
+          if (qualifies) scored.set(score.articleId, { result: score, method: result.model.provider === 'mock' ? 'mock' : 'ai', model: result.model });
           else rejected.add(score.articleId);
         }
         await this.finishEvaluation(claim, requestId, grades);

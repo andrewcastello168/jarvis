@@ -14,6 +14,8 @@
     }
   },
   "scripts": {
+    "dev:admin": "pnpm --filter @jarvis/admin dev",
+    "build:admin": "pnpm --filter @jarvis/admin build",
     "dev:api": "pnpm --filter @jarvis/api start:dev",
     "dev:mobile": "pnpm --filter @jarvis/mobile start",
     "typecheck": "pnpm -r run typecheck",
@@ -21,11 +23,13 @@
     "db:up": "docker compose up -d --wait postgres",
     "db:check": "pnpm --filter @jarvis/api db:check",
     "db:stop": "docker compose stop postgres",
-    "lint": "eslint apps/api/src apps/api/test apps/api/migrations apps/mobile/app apps/mobile/src",
-    "test": "pnpm --filter @jarvis/api test"
+    "test:interfaces": "node ops/tests/interfaces.cjs",
+    "lint": "eslint ops/tests apps/api/scripts/provision-owner.cjs apps/admin/src apps/admin/*.cjs apps/api/src apps/api/test apps/api/migrations apps/mobile/app apps/mobile/src",
+    "test": "pnpm --filter @jarvis/api test && node --test apps/mobile/test/*.test.cjs"
   },
   "devDependencies": {
     "eslint": "^10.15.0",
+    "playwright-core": "1.57.0",
     "typescript-eslint": "^8.74.0"
   }
 }

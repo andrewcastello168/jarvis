@@ -3,8 +3,8 @@ import { useIsFocused, useRouter } from 'expo-router';
 import { ArrowLeft, ArrowUpRight, ChevronRight, CircleAlert, type LucideIcon, WifiOff } from './icons';
 import { type ComponentRef, type PropsWithChildren, type ReactNode, useCallback, useRef, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet,
-  Text, TextInput, type TextInputProps, type TextProps, View, type ViewStyle,
+  ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet,
+  Text, TextInput, useWindowDimensions, type TextInputProps, type TextProps, View, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useJarvis } from './state';
@@ -31,9 +31,10 @@ export function Display({ children, size = 46, italic = false, accent = false, s
   size?: number; italic?: boolean; accent?: boolean; style?: TextProps['style'];
 }>) {
   const { colors } = useJarvis();
+  const headingSize = Math.min(34, Math.round(size * 0.7));
   return <Text accessibilityRole="header" style={[{
     fontFamily: italic ? font.italic : font.display, color: accent ? colors.accent : colors.ink,
-    fontSize: size, lineHeight: size * 1.05, includeFontPadding: false,
+    fontSize: headingSize, lineHeight: Math.ceil(headingSize * 1.26), letterSpacing: -0.6, includeFontPadding: false,
   }, style]}>{children}</Text>;
 }
 
@@ -42,8 +43,8 @@ export function Rule() {
   return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border }} />;
 }
 
-export function Button({ label, accessibilityLabel, selected, onPress, icon: Icon, kind = 'primary', disabled = false, style }: {
-  label: string; accessibilityLabel?: string; selected?: boolean; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'outline' | 'quiet';
+export function Button({ label, accessibilityLabel, expanded, selected, onPress, icon: Icon, kind = 'primary', disabled = false, style }: {
+  label: string; accessibilityLabel?: string; expanded?: boolean; selected?: boolean; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'outline' | 'quiet' | 'danger';
   disabled?: boolean; style?: ViewStyle;
 }) {
   const { colors } = useJarvis();
@@ -51,21 +52,21 @@ export function Button({ label, accessibilityLabel, selected, onPress, icon: Ico
   const [focused, setFocused] = useState(false);
   const primary = kind === 'primary';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected }} disabled={disabled} onFocus={() => setFocused(true)}
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected, expanded }} disabled={disabled} onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)} onPress={() => { tactile(); onPress(); }}
       style={({ pressed }) => [styles.button, {
         backgroundColor: primary ? colors.accent : pressed ? colors.raised : 'transparent',
-        borderColor: focused ? colors.accent : primary ? colors.accent : kind === 'outline' ? colors.border : 'transparent',
+        borderColor: kind === 'danger' ? colors.danger : focused ? primary ? colors.ink : colors.accent : primary ? colors.accent : kind === 'outline' ? colors.border : 'transparent',
         opacity: disabled ? 0.53 : pressed && primary ? 0.82 : 1,
       }, style]}>
-      <Text style={{ color: primary ? colors.onAccent : colors.ink, fontFamily: font.bold, fontSize: 14, flexShrink: 1 }}>{label}</Text>
+      <Text style={{ color: primary ? colors.onAccent : kind === 'danger' ? colors.danger : colors.ink, fontFamily: font.bold, fontSize: 14, flexShrink: 1 }}>{label}</Text>
       {Icon && <Icon size={17} strokeWidth={1.8} color={primary ? colors.onAccent : colors.accent} />}
     </Pressable>
   );
 }
 
-export function IconButton({ icon: Icon, label, onPress, selected, filled = false, disabled = false }: {
-  icon: LucideIcon; label: string; onPress: () => void; selected?: boolean; filled?: boolean; disabled?: boolean;
+export function IconButton({ icon: Icon, label, onPress, selected, filled = false, disabled = false, plain = false }: {
+  icon: LucideIcon; label: string; onPress: () => void; selected?: boolean; filled?: boolean; disabled?: boolean; plain?: boolean;
 }) {
   const { colors } = useJarvis();
   const tactile = useTactile();
@@ -76,8 +77,8 @@ export function IconButton({ icon: Icon, label, onPress, selected, filled = fals
       disabled={disabled} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       onPress={() => { tactile(); onPress(); }}
       style={({ pressed }) => [styles.icon, {
-        borderColor: focused ? colors.accent : colors.border,
-        backgroundColor: filled ? colors.accent : pressed || selected ? colors.accentWash : colors.surface,
+        borderColor: focused ? colors.accent : plain ? 'transparent' : colors.border,
+        backgroundColor: filled ? colors.accent : pressed || selected ? colors.accentWash : plain ? 'transparent' : colors.surface,
         opacity: disabled ? 0.5 : pressed && filled ? 0.8 : 1,
       }]}>
       <Icon size={19} strokeWidth={1.75} color={filled ? colors.onAccent : selected ? colors.accent : colors.ink} />
@@ -90,10 +91,10 @@ export function BackButton({ fallback = '/home' }: { fallback?: '/home' | '/welc
   return <IconButton icon={ArrowLeft} label="Go back" onPress={() => router.canGoBack() ? router.back() : router.replace(fallback)} />;
 }
 
-export function Screen({ children, footer, full = false, followContent = false }: PropsWithChildren<{
-  footer?: ReactNode; full?: boolean; followContent?: boolean;
+export function Screen({ children, footer, full = false, followContent = false, background, onRefresh, refreshing = false }: PropsWithChildren<{
+  footer?: ReactNode; full?: boolean; followContent?: boolean; background?: string; onRefresh?: () => void; refreshing?: boolean;
 }>) {
-  const { colors, online, storageError, reducedMotion } = useJarvis();
+  const { colors, online, reducedMotion } = useJarvis();
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
   const focused = useIsFocused();
   const setScreenRef = useCallback((node: ComponentRef<typeof SafeAreaView> | null) => {
@@ -101,17 +102,17 @@ export function Screen({ children, footer, full = false, followContent = false }
   }, [focused]);
   const content = (
     <>
-      {!online && <Notice icon={WifiOff} text="You’re offline. Saved previews are available here." />}
-      {storageError && <Notice icon={CircleAlert} text="Local storage is unavailable. Changes may be lost when you leave." />}
+      {!online && <Notice icon={WifiOff} text="You’re offline. Reconnect to load updates and save changes." />}
       {children}
     </>
   );
   return (
     <SafeAreaView ref={setScreenRef} aria-hidden={Platform.OS === 'web' ? !focused : undefined}
       accessibilityElementsHidden={!focused} importantForAccessibility={focused ? 'auto' : 'no-hide-descendants'}
-      edges={full ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']} style={[styles.screen, { backgroundColor: colors.background }]}>
+      edges={full ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']} style={[styles.screen, { backgroundColor: background ?? colors.background }]}>
       <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView ref={scrollView} onContentSizeChange={followContent ? () => scrollView.current?.scrollToEnd({ animated: !reducedMotion }) : undefined}
+        <ScrollView ref={scrollView} refreshControl={onRefresh ? <RefreshControl
+          refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} /> : undefined} onContentSizeChange={followContent ? () => scrollView.current?.scrollToEnd({ animated: !reducedMotion }) : undefined}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent} style={styles.screen}>
           <View style={styles.content}>{content}</View>
@@ -175,13 +176,16 @@ export function Segments<T extends string>({ values, current, onChange, compact 
   const { colors } = useJarvis();
   const tactile = useTactile();
   const [focused, setFocused] = useState<T | null>(null);
+  const { width, fontScale } = useWindowDimensions();
   const tight = compact && values.length > 4;
+  const wrap = tight && values.length === 6 && width < 44 + 340 * fontScale;
   return <View accessibilityRole="tablist" style={[styles.segments, tight && { gap: 0 }, { borderBottomColor: colors.border }]}>
     {values.map(value => (
       <Pressable key={value} accessibilityRole="tab" aria-selected={Platform.OS === 'web' ? value === current : undefined}
         accessibilityState={{ selected: Platform.OS === 'web' ? undefined : value === current }}
         onFocus={() => setFocused(value)} onBlur={() => setFocused(null)} onPress={() => { tactile(); onChange(value); }}
-        style={({ pressed }) => [styles.segment, compact && { paddingHorizontal: tight ? 3 : 6 }, {
+        style={({ pressed }) => [styles.segment, compact && { flexGrow: 1, paddingHorizontal: 3 },
+          tight && { flexGrow: 1 }, wrap && { flexBasis: fontScale > 1.35 ? '50%' : '33.33%' }, {
           borderBottomColor: value === current ? colors.accent : 'transparent',
           backgroundColor: pressed || focused === value ? colors.surface : 'transparent',
         }]}>

@@ -10,7 +10,7 @@ export type Evidence =
   | { kind: 'goal'; id: string; target: string }
   | { kind: 'project'; id: string; articleId: string }
   | { kind: 'watchlist'; id: string; articleId: string };
-export type BriefingContent = { articles: { id: string; excerpt: string }[]; insight?: Evidence; pluginExecutionId?: string };
+export type BriefingContent = { scheduledTime?: string; articles: { id: string; excerpt: string }[]; insight?: Evidence; lapseStatus?: 'empty' | 'unavailable'; pluginExecutionId?: string };
 export type Briefing = {
   id: string; user_id: string; kind: 'daily' | 'manual'; local_date: Date | string; timezone: string;
   status: 'queued' | 'generating' | 'ready' | 'failed'; content: BriefingContent;
@@ -33,6 +33,13 @@ export type State = {
   last_radar_at: Date | null; last_insight_at: Date | null;
 };
 
+export async function briefingTime(db: Knex, notifications: { briefingTime?: string }) {
+  if (notifications.briefingTime) return notifications.briefingTime;
+  if (!(await db.raw("select to_regclass('jarvis_proactive_policy') as policy")).rows[0].policy) return notificationDefaults.briefingTime;
+  const global = await db('jarvis_proactive_policy').where({ singleton: true }).first('briefing_local_time');
+  return global?.briefing_local_time.slice(0, 5) ?? notificationDefaults.briefingTime;
+}
+
 export async function settings(db: Knex, userId: string, lock = false) {
   const query = db('jarvis_profiles as pr').join('jarvis_preferences as p', 'p.user_id', 'pr.user_id')
     .join('jarvis_users as u', 'u.id', 'pr.user_id').where({ 'u.id': userId, 'u.status': 'active' })
@@ -40,9 +47,8 @@ export async function settings(db: Knex, userId: string, lock = false) {
   if (lock) query.forShare('u', 'pr', 'p');
   const row = await query.first('pr.timezone', 'pr.channel_model', 'p.notifications', 'p.privacy');
   if (!row) return null;
-  const global = await db('jarvis_proactive_policy').where({ singleton: true }).first('briefing_local_time');
   return { zone: row.timezone as string, prefs: { ...notificationDefaults, ...row.notifications,
-    briefingTime: global?.briefing_local_time.slice(0, 5) ?? notificationDefaults.briefingTime } as typeof notificationDefaults,
+    briefingTime: await briefingTime(db, row.notifications) } as typeof notificationDefaults,
     channels: row.channel_model === true, personalized: row.privacy?.personalization !== false };
 }
 

@@ -1,5 +1,3 @@
-import { InstrumentSerif_400Regular } from '@expo-google-fonts/instrument-serif/400Regular';
-import { InstrumentSerif_400Regular_Italic } from '@expo-google-fonts/instrument-serif/400Regular_Italic';
 import { Manrope_400Regular } from '@expo-google-fonts/manrope/400Regular';
 import { Manrope_500Medium } from '@expo-google-fonts/manrope/500Medium';
 import { Manrope_600SemiBold } from '@expo-google-fonts/manrope/600SemiBold';
@@ -19,7 +17,6 @@ function Navigation() {
   const { colors, mode, reducedMotion, ready, account } = useJarvis();
   const [loaded, fontError] = useFonts({
     Manrope_400Regular, Manrope_500Medium, Manrope_600SemiBold, Manrope_700Bold,
-    InstrumentSerif_400Regular, InstrumentSerif_400Regular_Italic,
   });
 
   useEffect(() => {
@@ -52,7 +49,6 @@ function Navigation() {
         <Stack.Screen name="article/[id]" />
         <Stack.Screen name="channel/[id]" />
         <Stack.Screen name="plugins" />
-        <Stack.Screen name="briefing" />
         <Stack.Screen name="briefing-history" />
         <Stack.Screen name="briefing-detail/[id]" />
         <Stack.Screen name="notifications/index" />
@@ -61,7 +57,6 @@ function Navigation() {
         <Stack.Screen name="integration/[id]" />
         <Stack.Screen name="plugin-action/[id]" />
         <Stack.Screen name="preference/[id]" />
-        <Stack.Screen name="settings" />
         <Stack.Screen name="ai-usage" />
         <Stack.Screen name="profile-edit" />
         <Stack.Screen name="interests" />

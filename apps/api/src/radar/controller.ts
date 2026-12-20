@@ -10,8 +10,8 @@ import type { ArticleRow } from '../discovery/types';
 import { ApiError, type AuthenticatedRequest, validate, withinRequest } from '../http';
 import { calendarDate, uuid, watchTopic } from '../schemas';
 import { normalized } from './candidates';
-import { exactTopic } from '../topics/catalog';
-import { subscriptionArticles } from '../topics/signals';
+import { exactTopic, requireFollowSlot } from '../topics/catalog';
+import { channelMatches, subscriptionArticles } from '../topics/signals';
 import { RadarRanking } from './ranking';
 import { utcDay, type Feedback, type Method, type RadarState, type RecommendationType, type Watchlist } from './types';
 
@@ -54,7 +54,7 @@ export class RadarController {
     const { limit, offset } = validate(page, raw);
     const userId = identity.userId;
     // Join privacy in the same statement as the feed read for immediate opt-out.
-    const rows = await this.db('jarvis_feed as r').join('jarvis_articles as a', 'a.id', 'r.article_id')
+    const ranked = this.db('jarvis_feed as r').join('jarvis_articles as a', 'a.id', 'r.article_id')
       .join('jarvis_preferences as p', 'p.user_id', 'r.user_id')
       .leftJoin('jarvis_feedback as f', function match() {
         this.on('f.user_id', '=', 'r.user_id').andOn('f.article_id', '=', 'r.article_id');
@@ -62,15 +62,23 @@ export class RadarController {
       .where({ 'r.user_id': userId, 'r.policy_version': this.ranking.policyVersion }).where('r.expires_at', '>', new Date())
       .whereNull('f.dismissed_at').whereRaw("p.privacy->'personalization' is distinct from 'false'::jsonb")
       .whereRaw("(r.method = 'heuristic' or p.privacy->'radarAiConsent' = 'true'::jsonb)")
-      .whereRaw(`${feedbackRank} >= ?`, [this.config.radar.threshold])
-      .select('a.*', 'r.score', 'r.explanation', 'r.recommendation_type', 'r.method', 'r.seen_at')
+      .whereRaw(`${feedbackRank} >= ?`, [this.config.radar.threshold]);
+    const rows = await ranked.clone().select('a.*', 'r.score', 'r.explanation', 'r.recommendation_type', 'r.method', 'r.seen_at')
       .orderByRaw(feedbackRank + ' desc').orderBy('r.ranked_at', 'desc').orderBy('r.article_id').offset(offset).limit(limit + 1) as
       (ArticleRow & { score: number; explanation: string; recommendation_type: RecommendationType; method: Method; seen_at: Date | null })[];
+    if (!rows.length && (!offset || !await ranked.clone().first('r.article_id'))) {
+      const matches = await channelMatches(this.db, userId, new Date(), this.config.radar.maxCandidates);
+      rows.push(...matches.filter(item => item.score >= this.config.radar.threshold).slice(offset));
+    }
     const selected = rows.slice(0, limit);
-    const items = await presentArticles(this.db, selected);
+    const [items, saved] = await Promise.all([
+      presentArticles(this.db, selected),
+      this.db('jarvis_feedback').where({ user_id: userId }).whereNotNull('bookmarked_at')
+        .whereIn('article_id', selected.map(row => row.id)).pluck<string[]>('article_id'),
+    ]);
     return { items: items.map((item, index) => {
       const row = selected[index];
-      return { ...item, relevance: { score: row.score, explanation: row.explanation, recommendationType: row.recommendation_type,
+      return { ...item, bookmarked: saved.includes(item.id), relevance: { score: row.score, explanation: row.explanation, recommendationType: row.recommendation_type,
         method: row.method, seenAt: row.seen_at } };
     }), hasMore: rows.length > limit };
   }
@@ -92,7 +100,8 @@ export class RadarController {
       runs >= this.config.radar.runsPerDay ? resetAt : 0);
     return {
       personalized: settings.personalized, consent: settings.consent, scoringAvailable: this.ranking.configured(),
-      schedulerEnabled: this.config.radar.enabled || !!this.config.cronSecret, running: !!row?.lease_until && +row.lease_until > now,
+      schedulerEnabled: (this.config.radar.enabled || !!this.config.cronSecret) &&
+        (!this.config.management.available || !!await this.db('jarvis_job_schedules').where({ name: 'radar', enabled: true }).first('name')), running: !!row?.lease_until && +row.lease_until > now,
       queued: !!row?.requested_at && (!row.last_ranked_at || +row.requested_at > +row.last_ranked_at),
       lastOutcome: row?.last_outcome ?? null, lastRankedAt: row?.last_ranked_at ?? null,
       nextRefreshAt: nextRequest > now ? new Date(nextRequest) : null,
@@ -156,6 +165,8 @@ export class RadarController {
         if (id && !prior) throw missing();
         const changedLabel = data.sourceId || (topic && normalized(topic) !== prior?.normalized_topic);
         const canonicalId = changedLabel ? topic ? await exactTopic(tx, topic) : null : undefined;
+        if ((changedLabel ? canonicalId : prior?.topic_id) && (data.enabled ?? prior?.enabled ?? true) &&
+          !(prior?.enabled && prior.topic_id)) await requireFollowSlot(tx, userId, this.config.interests.followLimit);
         const changes = {
           topic, normalized_topic: topic ? normalized(topic) : topic, source_id: data.sourceId ?? (topic ? null : undefined),
           topic_id: canonicalId, discovery_key: changedLabel ? null : undefined,

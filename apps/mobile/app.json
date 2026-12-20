@@ -9,9 +9,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#111310",
+          "backgroundColor": "#0C111C",
           "dark": {
-            "backgroundColor": "#111310"
+            "backgroundColor": "#0C111C"
           },
           "image": "./assets/splash-mark.png",
           "imageWidth": 92,
@@ -20,7 +20,7 @@
       ],
       "expo-secure-store",
       ["expo-speech-recognition", { "microphonePermission": "Allow JARVIS to listen when you start a voice turn.", "speechRecognitionPermission": "Allow your device to convert speech into text in JARVIS." }],
-      ["expo-notifications", { "defaultChannel": "jarvis-updates", "color": "#718D42" }]
+      ["expo-notifications", { "defaultChannel": "jarvis-updates", "color": "#4353BA" }]
     ],
     "web": {
       "bundler": "metro"

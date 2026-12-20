@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Enter a local time in HH:MM format.');
+export const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Enter a local time in HH:MM format.');
 export const notificationPreferencesPatch = z.strictObject({
   briefing: z.boolean(), reminders: z.boolean(), briefingTime: clock, quietStart: clock, quietEnd: clock,
   radarAlerts: z.boolean(), personalInsights: z.boolean(), push: z.boolean(), maxDailyAlerts: z.number().int().min(0).max(4),
@@ -16,6 +16,7 @@ export type NotificationPreferences = typeof notificationDefaults;
 const envSchema = z.object({
   JARVIS_PROACTIVE_SCHEDULER: z.enum(['true', 'false']).default('false'),
   JARVIS_PROACTIVE_TICK_MS: z.coerce.number().int().min(1000).max(300_000).default(30_000),
+  JARVIS_AUTO_BRIEFINGS_PER_DAY: z.coerce.number().int().min(0).max(1).default(1),
   JARVIS_PROACTIVE_BATCH: z.coerce.number().int().min(1).max(20).default(5),
   JARVIS_PROACTIVE_ALERT_THRESHOLD: z.coerce.number().int().min(75).max(100).default(90),
   JARVIS_BRIEFING_AI_ENABLED: z.enum(['true', 'false']).default('false'),
@@ -29,6 +30,7 @@ export function readProactiveConfig(env: NodeJS.ProcessEnv) {
   const value = result.data;
   return {
     enabled: value.JARVIS_PROACTIVE_SCHEDULER === 'true', tickMs: value.JARVIS_PROACTIVE_TICK_MS, batch: value.JARVIS_PROACTIVE_BATCH,
+    automaticPerDay: value.JARVIS_AUTO_BRIEFINGS_PER_DAY,
     briefingAiEnabled: value.JARVIS_BRIEFING_AI_ENABLED === 'true',
     threshold: value.JARVIS_PROACTIVE_ALERT_THRESHOLD, pushMode: value.JARVIS_PUSH_MODE,
     pushKey: value.JARVIS_PUSH_KEY ? Buffer.from(value.JARVIS_PUSH_KEY, 'hex') : null, expoAccessToken: value.JARVIS_EXPO_PUSH_ACCESS_TOKEN,

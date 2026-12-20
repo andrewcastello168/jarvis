@@ -5,10 +5,13 @@ export const uuid = z.uuid();
 const label = (max: number) => z.string().trim().min(1).max(max);
 const priority = z.number().int().min(1).max(5);
 export const languages = ['English', 'Bahasa Indonesia', 'Español', 'Français', '日本語'] as const;
-const timezone = label(80).refine(value => {
+export const occupationStatus = z.enum(['working', 'student', 'self_employed', 'seeking', 'other']);
+export const timezone = label(80).refine(value => {
+  if (/^[+-]/.test(value)) return false;
   try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; }
   catch { return false; }
-}, 'Enter a valid timezone.').transform(value => new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone);
+}, 'Enter a valid timezone.').transform(value => value.includes('/') ? value
+  : new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone);
 export const credentials = z.strictObject({
   email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
   password: z.string().min(8).max(128),
@@ -16,7 +19,11 @@ export const credentials = z.strictObject({
 });
 export const registration = credentials.extend({ displayName: label(64) });
 export const refreshBody = z.strictObject({ refreshToken: z.string().max(100).optional() });
+export const otherInterests = z.array(label(80)).max(12).transform(items =>
+  [...new Map(items.map(item => [normalizeTopic(item), item])).values()]);
 export const profilePatch = z.strictObject({
+  otherInterests: otherInterests.optional(), deviceSync: z.literal(true).optional(),
+  timezoneAuto: z.boolean().optional(), occupationStatus: occupationStatus.nullable().optional(),
   displayName: label(64).optional(), occupation: label(120).nullable().optional(),
   industry: label(120).nullable().optional(), description: label(1000).nullable().optional(), language: z.enum(languages).optional(), timezone: timezone.optional(),
 });
@@ -36,6 +43,7 @@ export const onboarding = z.strictObject({
   path: ['interests'], message: 'Each interest must be unique.',
 });
 export const preferencesPatch = z.strictObject({
+  deliveryZone: timezone.optional(),
   theme: z.enum(['dark', 'light', 'system']).optional(),
   notifications: notificationPreferencesPatch.optional(),
   discovery: z.strictObject({ explore: z.boolean().optional() }).optional(),

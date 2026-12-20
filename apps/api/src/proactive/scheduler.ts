@@ -1,3 +1,4 @@
+import { cleanup, scheduled } from '../internal/schedules';
 import { Inject, Injectable, Logger, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
@@ -22,7 +23,7 @@ export class ProactiveScheduler implements OnModuleInit, OnModuleDestroy {
       if (this.active || this.stop.signal.aborted) return;
       this.active = this.cycle(this.stop.signal).catch(() => { this.logger.warn('A proactive worker cycle failed.'); })
         .finally(() => { this.active = undefined; });
-    }, this.config.proactive.tickMs);
+    }, Math.min(this.config.proactive.tickMs, 60_000));
     this.timer.unref();
   }
 
@@ -55,10 +56,15 @@ export class ProactiveScheduler implements OnModuleInit, OnModuleDestroy {
   }
 
   private async cycle(signal: AbortSignal) {
-    await this.run('briefings', signal);
-    await this.run('alerts', signal);
-    await this.delivery.process(signal);
-    await this.delivery.receipts(signal);
-    if (!signal.aborted) await this.prune();
+    await scheduled(this.db, this.config, 'proactive', async () => ({
+      briefings: await this.run('briefings', signal), alerts: await this.run('alerts', signal),
+    }));
+    await scheduled(this.db, this.config, 'notifications', async () => ({
+      delivery: await this.delivery.process(signal), receipts: await this.delivery.receipts(signal),
+    }));
+    if (!signal.aborted) await scheduled(this.db, this.config, 'cleanup', async () => {
+      await this.prune();
+      if (this.config.management.available) await cleanup(this.db);
+    });
   }
 }

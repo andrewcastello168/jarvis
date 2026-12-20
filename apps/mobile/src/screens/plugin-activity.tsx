@@ -17,9 +17,28 @@ export function PluginCard({ entry, brief = false }: { entry: PluginActivity; br
   const router = useRouter();
   const { colors } = useJarvis();
   const { result } = entry;
+  if (brief && entry.state === 'succeeded' && result) return <View style={{ gap: 12 }}>
+    <View style={styles.kicker}>
+      <Clock3 size={20} color={colors.warning} />
+      <Copy weight="bold" style={{ flex: 1 }}>Upcoming expirations</Copy>
+      <Copy tone="muted">Lapse</Copy>
+    </View>
+    <View style={{ paddingHorizontal: 12, backgroundColor: colors.raised, borderRadius: 14 }}>
+      {result.items.map(item => {
+        const date = item.effectiveExpiryDate;
+        const days = date && result.from ? Math.round((Date.parse(date) - Date.parse(result.from)) / 86400000) : null;
+        const timing = days === 0 ? 'Expires today' : days === 1 ? 'Expires tomorrow' :
+          days && days > 0 ? 'Expires in ' + days + ' days' : item.category;
+        return <Row key={item.id} title={item.name} subtitle={date ? timing + ' · ' + readableDate(date) : timing} />;
+      })}
+      {!result.items.length && <Row title="No upcoming expirations" />}
+    </View>
+    {entry.mode === 'mock' ? <Copy tone="muted" style={{ fontSize: 12 }}>Simulated Lapse connection</Copy>
+      : <Copy tone="muted">Manage these items and reminders in Lapse.</Copy>}
+  </View>;
   return <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-    <View style={styles.kicker}><Clock3 size={16} color={colors.accent} /><Label accent>MOCK LAPSE</Label></View>
-    <SectionHeading title={brief ? 'Upcoming expirations' : entry.label} />
+    <View style={styles.kicker}><Clock3 size={16} color={colors.accent} /><Label accent>{entry.mode === 'mock' ? 'MOCK LAPSE' : 'LAPSE'}</Label></View>
+    <SectionHeading title={entry.label} />
     {entry.state !== 'succeeded' && <Copy tone="muted">{pluginState[entry.state]}</Copy>}
     {entry.state === 'succeeded' && entry.mutation && <Tag>Verified mock change</Tag>}
     {!result && entry.state === 'succeeded' && <Copy tone="muted">The item details are no longer available to this connection.</Copy>}
@@ -62,7 +81,7 @@ export function PluginAction() {
     <View style={styles.stack}>
       {response.error ? <DataError message={response.error} retry={response.retry} /> : !entry ? <LoadingView /> :
         entry.canConfirm && entry.change ? <>
-          <Tag>Mock Lapse</Tag>
+          <Tag>{entry.mode === 'mock' ? 'Mock Lapse' : 'Lapse'}</Tag>
           <SectionHeading title="Proposed change" />
           {Object.entries(entry.change).map(([key, value]) => <Row key={key} title={fieldNames[key] ?? key} subtitle={changeValue(key, value)} />)}
           <Notice text="This confirmation is single-use and expires five minutes after the request." />

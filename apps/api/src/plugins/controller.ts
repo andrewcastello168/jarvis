@@ -33,7 +33,8 @@ export class PluginController {
   @Post('plugins/:slug/connect')
   @HttpCode(200)
   connect(@Req() { identity }: AuthenticatedRequest, @Param('slug') slug: string, @Body() body: unknown) {
-    validate(z.strictObject({ mode: z.literal('mock') }), body);
+    const input = validate(z.strictObject({ mode: z.enum(['live','mock']) }), body);
+    if (this.plugins.live !== (input.mode === 'live')) validate(z.never(), body);
     return this.plugins.connect(identity.userId, slug);
   }
 
@@ -72,5 +73,30 @@ export class PluginController {
   decide(@Req() { identity }: AuthenticatedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
     const { decision } = validate(z.strictObject({ decision: z.enum(['confirm', 'cancel']) }), body);
     return cancellable(response, signal => this.plugins.decide(identity.userId, validate(z.uuid(), id), decision, signal));
+  }
+}
+
+
+// A callback has no mobile bearer token. The one-use server-side state
+// binds the grant to the authenticated account that initiated linking.
+@Controller('plugins/lapse')
+export class LapseCallback {
+  constructor(private readonly plugins: PluginService) {}
+
+  @Get('callback')
+  async callback(@Query() query: unknown, @Res() response: Response) {
+    const input = z.object({ state:z.string().regex(/^[a-zA-Z0-9_-]{43}$/),
+      code:z.string().min(1).max(2048).optional(),error:z.string().optional() }).safeParse(query);
+    let linked = false;
+    if (input.success) {
+      try { linked = await this.plugins.callback(input.data.state, input.data.error ? undefined : input.data.code); }
+      catch { /* No provider error, identity, state or credential reaches the response. */ }
+    }
+    response.setHeader('Cache-Control','no-store');
+    response.setHeader('Referrer-Policy','no-referrer');
+    response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    response.status(linked ? 200 : 400).type('text/plain').send(linked ?
+      'Lapse connected. Return to JARVIS to manage briefing access.' :
+      'Lapse was not connected. Return to JARVIS to try again.');
   }
 }

@@ -1,6 +1,8 @@
 # JARVIS
 
-JARVIS is an independent pnpm workspace with a NestJS API and an Expo Router mobile app. Both use TypeScript.
+JARVIS is a pnpm workspace with a NestJS API, an Expo Router mobile app and a responsive TypeScript admin console. The two clients share the existing authentication, PostgreSQL database and AI ledger.
+
+See [Admin Console](docs/ADMIN_CONSOLE.md) for secure owner setup, API permissions, model routing, browser checks and deployment. For local development, start the API and use `pnpm dev:admin` on `http://127.0.0.1:8092`. The console requires a provisioned owner or administrator.
 
 ## Development tools
 
@@ -71,7 +73,7 @@ Store migration files in `apps/api/migrations`. `pnpm db:stop` retains the datab
 
 ## Phase 1B mobile access
 
-Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and create a local account. Complete onboarding to access the four main tabs (Home, Radar, Assistant, and You). Account settings can sign out the current device or all devices. Phase 1A browser screenshots remain in `docs/screenshots/`.
+Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and create a local account. Complete onboarding to access Radar, Briefing, Assistant and Settings. Settings includes the dashboard, personal workspace, appearance, integrations, sign-out and password-confirmed account deletion. Phase 1A browser screenshots remain in `docs/screenshots/`.
 
 | Setting | Development value |
 | --- | --- |
@@ -100,7 +102,7 @@ For live InferHub, configure the server-only key, the approved model list, price
 
 Apply the new migration with `pnpm --filter @jarvis/api db:migrate`. The mock routes support chat and memory with `JARVIS_AI_MODE=mock`. If using explicitly configured model routes, add a `memory_extraction` route to an approved model with structured output enabled. `JARVIS_CONTEXT_TOKENS` defaults to 2400.
 
-Assistant saves chats to your account. Open its history to search, rename, archive, or delete them. You manages memory and projects. Settings → Privacy and security controls context, extraction consent, optional automatic confirmation, and conversation retention. Existing device-only memory and project previews stay on the original device. Phase 3 screens read account data and do not import preview entries. See [Memory Engine](docs/MEMORY_ENGINE.md) and [Context Engine](docs/CONTEXT_ENGINE.md).
+Assistant saves chats to your account. Open its history to search, rename, archive, or delete them. Settings → Memory, projects & timeline opens the personal workspace. Settings → Privacy and security controls context, extraction consent, optional automatic confirmation, and conversation retention. Existing device-only memory and project previews stay on the original device. Phase 3 screens read account data and do not import preview entries. See [Memory Engine](docs/MEMORY_ENGINE.md) and [Context Engine](docs/CONTEXT_ENGINE.md).
 
 ## Phase 4A public discovery
 
@@ -112,7 +114,7 @@ Run `pnpm --filter @jarvis/api db:migrate`, collect articles, and follow topics 
 
 ## Phase 4C topic discovery
 
-Follow topics in Radar → Explore or You → My Interests. Both screens manage the same channels. With consent, the existing Topic Engine prepares missing public coverage. See [V1 Personalization](docs/PERSONALIZATION.md) for the current business flow.
+Follow topics in Radar → Explore or You → My Interests. Both screens manage the same channels. With consent, the existing Topic Engine prepares missing public coverage. See [V1 Personalization](docs/PERSONALIZATION.md) for API contracts and limits, and the [onboarding review](docs/ONBOARDING_VERIFICATION.md) for the three screens, verification results and deployment checklist.
 
 ## Phase 5 briefings and notifications
 
@@ -120,11 +122,11 @@ Apply local migrations and enable the daily briefing in notification settings. R
 
 ## Phase 6A plugins
 
-Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in You → Connected Apps. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Live linking requires the future delegated Lapse API. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)
+Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in Settings → Lapse. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Live linking requires the future delegated Lapse API. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)
 
 ## Voice Mode
 
-Open Voice Mode from Assistant or Home. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. Live Lapse Phase 6B is postponed. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)
+Open Voice Mode from Assistant, Radar or the dashboard. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. Live Lapse Phase 6B is postponed. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)
 
 ## Production V1
 

@@ -9,11 +9,11 @@ export function words(value: string, limit = 24) {
 }
 const documentSql = "to_tsvector('simple', normalize(lower(title || ' ' || excerpt), NFKC))";
 
-export function articleQuery(db: Knex, signals: Signal[]) {
+export function articleQuery(db: Knex, signals: Signal[], now = new Date()) {
   const terms = [...new Set(signals.flatMap(signal => words(signal.text, 8)))].slice(0, 120);
-  const topics = [...new Set(signals.map(signal => normalized(signal.text)).filter(Boolean))].slice(0, 64);
+  const topics = [...new Set(signals.map(signal => normalized(signal.text)).filter(Boolean))];
   const sourceIds = [...new Set(signals.flatMap(signal => signal.sourceId ? [signal.sourceId] : signal.mappedSourceIds ?? []))];
-  const base = db<ArticleRow>('jarvis_articles').whereRaw('coalesce(published_at, fetched_at) >= ?', [new Date(Date.now() - recentMs)]);
+  const base = db<ArticleRow>('jarvis_articles').whereRaw('coalesce(published_at, fetched_at) >= ?', [new Date(+now - recentMs)]);
   if (!terms.length && !topics.length && !sourceIds.length) return base.whereRaw('false');
   return base.where(builder => {
     if (terms.length) builder.orWhereRaw(`${documentSql} @@ to_tsquery('simple', ?)`, [terms.join(' | ')]);
@@ -22,15 +22,28 @@ export function articleQuery(db: Knex, signals: Signal[]) {
   });
 }
 
-export function matching(signal: Signal, article: Pick<ArticleRow, 'attribution_ids' | 'topics' | 'title' | 'excerpt'>) {
-  if (signal.sourceId) return article.attribution_ids.includes(signal.sourceId) ? 'exact' : null;
-  const target = words(signal.text, 8);
-  if (!target.length) return null;
+type MatchArticle = Pick<ArticleRow, 'attribution_ids' | 'topics' | 'title' | 'excerpt'>;
+
+function articleTerms(article: MatchArticle) {
   const metadata = article.topics.map(normalized);
-  const tokens = new Set(words([article.title, article.excerpt, ...metadata].join(' '), 180));
+  return { metadata, tokens: new Set(words([article.title, article.excerpt, ...metadata].join(' '), 180)) };
+}
+
+function signalTerms(signal: Signal) {
+  return { signal, name: normalized(signal.text), target: words(signal.text, 8) };
+}
+
+function strength({ signal, target, name }: ReturnType<typeof signalTerms>, article: MatchArticle,
+  { metadata, tokens }: ReturnType<typeof articleTerms>) {
+  if (signal.sourceId) return article.attribution_ids.includes(signal.sourceId) ? 'exact' : null;
+  if (!target.length) return null;
   const common = target.filter(word => tokens.has(word)).length;
-  if (metadata.includes(normalized(signal.text)) || common === target.length) return 'exact';
+  if (metadata.includes(name) || common === target.length) return 'exact';
   return common > 0 && (common >= 2 || target.length === 2 && target.some(word => word.length >= 4 && tokens.has(word))) ? 'partial' : null;
+}
+
+export function matching(signal: Signal, article: MatchArticle) {
+  return strength(signalTerms(signal), article, articleTerms(article));
 }
 
 const reasons: Record<SignalKind, string> = {
@@ -47,9 +60,12 @@ const reasons: Record<SignalKind, string> = {
 export function shortlist(articles: ArticleRow[], signals: Signal[], options: {
   count: number; explore: boolean; channels?: boolean; language?: string; votes: Map<string, number>; dismissed: Set<string>;
 }) {
+  // Tokenize each subscription and article once even when many topics have aliases.
+  const prepared = signals.map(signalTerms);
   const candidates = articles.flatMap((article): Candidate[] => {
     if (options.dismissed.has(article.id)) return [];
-    const matches = signals.map(signal => ({ signal, strength: matching(signal, article) })).filter(item => item.strength);
+    const terms = articleTerms(article);
+    const matches = prepared.map(item => ({ signal: item.signal, strength: strength(item, article, terms) })).filter(item => item.strength);
     if (!matches.length) return [];
     const exact = matches.filter(item => item.strength === 'exact').map(item => item.signal);
     const direct = exact.some(item => ['interest', 'watchlist', 'source'].includes(item.kind));

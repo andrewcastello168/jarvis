@@ -1,14 +1,6 @@
 # JARVIS mobile design system
 
-JARVIS is a calm personal briefing room. Headlines have the cadence of an editorial publication. Controls are quiet and direct. Content earns attention through scale, position, and whitespace. The orb is the one expressive brand element.
-
-## Direction explored
-
-| Direction | Considered treatment | Design decision |
-| --- | --- | --- |
-| Editorial intelligence | Ink and parchment, serif headlines, green signal, one dominant story | Selected. It gives briefs, reading, and conversation a shared visual language. |
-| Precision instrument | Cool graphite, blue glass, compact technical labels | The dense hierarchy made discovery feel like a monitoring interface. |
-| Personal journal | Warm paper, clay accents, notebook-like spacing | The warmer palette fit reflection. The green signal carried better from editorial content into Voice Mode. |
+The final mobile prototype defines the current visual direction. Use deep navy surfaces, a periwinkle accent, compact topic chips and simple Manrope headings. Keep the JARVIS orbit mark, animated orb and native Voice controls. The four primary destinations are Radar, Briefing, Assistant and Settings. The dashboard and personal workspace remain accessible in Settings.
 
 ## Tokens
 
@@ -16,21 +8,28 @@ Source of truth is `apps/mobile/src/theme.ts`.
 
 | Role | Dark | Light |
 | --- | --- | --- |
-| Background | `#111310` | `#F7F6EF` |
-| Surface | `#1B1E19` | `#F0F0E7` |
-| Raised | `#242822` | `#E7EBDD` |
-| Ink | `#F2F0E8` | `#1B251C` |
-| Muted | `#B2B8AB` | `#4D594B` |
-| Faint | `#969E91` | `#586653` |
-| Border | `#353C33` | `#CDD4C5` |
-| Accent | `#D4EEA1` | `#426321` |
-| On accent | `#172015` | `#FFFFFF` |
-| Accent wash | `#253323` | `#E3EDCF` |
-| Danger | `#FFB0A8` | `#9E392F` |
+| Appearance canvas | `#0B0B0C` | `#FFFFFF` |
+| Appearance separator | `#212124` | `#E6E6E8` |
+| Selected check | `#89D7BC` | `#116B55` |
+| Background | `#0C111C` | `#F6F8FD` |
+| Surface | `#111722` | `#FFFFFF` |
+| Raised | `#192334` | `#ECF0FA` |
+| Ink | `#EEF2F8` | `#151C30` |
+| Muted | `#A4B2CB` | `#485875` |
+| Faint | `#92A1BC` | `#556485` |
+| Border | `#2A3549` | `#D1DBED` |
+| Accent | `#A4ADFF` | `#4353BA` |
+| On accent | `#101632` | `#FFFFFF` |
+| Accent wash | `#222C4B` | `#E8EBFF` |
+| Danger | `#FFA8A2` | `#AD3029` |
 
-Use Manrope 400 for body, 500 for input, 600 for secondary controls, and 700 for actions. Instrument Serif regular leads display headlines. Italic is reserved for the greeting name and welcome emphasis. Body text starts at 14/21. Editorial headings range from 30 to 64. Use display size conservatively for long strings and narrow widths.
+Use Manrope 400 for body, 500 for input, 600 for secondary controls and 700 for actions and headings. Body text starts at 14/21. Scale titles for narrow screens and allow text to wrap.
 
-The spacing scale is 4, 8, 12, 16, 24, 32, and 40. Screen padding starts at 22 on either side. Content is centered and capped at 640. Options and small controls use modest corners. Larger feature surfaces use 18–24. Use the Lucide family at 17–21 with a 1.6–1.8 stroke for controls.
+The spacing scale is 4, 8, 12, 16, 24, 32, and 40. Screen padding starts at 18 on either side. Content is centered and capped at 640. Options and small controls use modest corners. Larger feature surfaces use 18–24. Use the Lucide family at 17–21 with a 1.6–1.8 stroke for controls.
+
+## Settings
+
+Group related rows under short headings. Use one Integrations entry. Keep the back control at the leading edge and the subpage title centered. Appearance uses three full-width radio rows with hairlines, a check for the selected mode and a chevron for the other modes. System follows the device. Keep Daily briefing separate from general notification controls.
 
 ## Components
 
@@ -42,8 +41,10 @@ The spacing scale is 4, 8, 12, 16, 24, 32, and 40. Screen padding starts at 22 o
 | Row and Segments | Rows are separated with hairlines. Segments identify selection with the accent underline and accessibility state. Both wrap where required. |
 | Notice and StateView | Name the issue, explain its impact, and provide a recovery action when one exists. Do not rely on color alone. |
 | LoadingView | A static skeleton preserves layout. An activity indicator runs only when motion is enabled. |
-| Orb and OrbitMark | Vector identity with a soft radial glow, precise orbit lines, and a slow breath. The orb sits on an evergreen surface in both themes. Motion is decorative. |
-| Voice waveform | The visual demonstration responds to the scripted stage and mute controls. Keep the spoken-state equivalent visible as text. |
+| Orb and OrbitMark | Vector identity with a soft radial glow, precise orbit lines, and a slow breath. The orb sits on a navy surface in both themes. Motion is decorative. |
+| Voice waveform | Respond to device voice state and microphone controls. Keep the spoken-state equivalent visible as text. |
+
+Use the shared background and time zone pickers for onboarding and account edits. Keep the current selection visible when collapsed. The shared toggle exposes switch state, and topic chips expose selection and removal actions. Use the screen footer for the primary onboarding action. A page replacement fades in only when motion is allowed. Keep the four Radar sections visible. Latest and Sources are inside Explore. Users can type an HH:MM value or pick any individual hour and minute.
 
 ## Accessibility and review
 
@@ -54,7 +55,7 @@ The spacing scale is 4, 8, 12, 16, 24, 32, and 40. Screen padding starts at 22 o
 - Confirm navigation, status changes, empty states, unavailable routes, and offline behavior. Label all sample or local states near their relevant actions.
 - Review actual screenshots before submitting. Record measured viewport coverage and gaps in native testing.
 
-## Phase 1A browser review
+## Historical Phase 1A browser review
 
 Expo Web was reviewed in Chromium at 320 × 740, 390 × 844, and 430 × 932. The contact sheets show browser captures.
 

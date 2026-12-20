@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
 import type { Knex } from 'knex';
+import { refreshManagement } from './admin/runtime';
 import { AppModule } from './app.module';
 import type { Config } from './config';
 import type { AiProvider } from './ai/contracts';
@@ -14,6 +15,16 @@ export async function createApp(db: Knex, config: Config, quiet = false, provide
     response.setHeader('Cache-Control', 'no-store');
     next();
   });
+  const current = await db.raw("select to_regclass('jarvis_system') as management");
+  if (current.rows[0].management) {
+    config.management.available = true;
+    app.use(async (request: Request, _response: Response, next: NextFunction) => {
+      try {
+        if (request.headers.authorization || request.path.startsWith('/internal/jobs/')) await refreshManagement(db, config);
+        next();
+      } catch { next(new Error('Runtime policy unavailable.')); }
+    });
+  }
   app.enableCors({ origin: config.webOrigins, credentials: true, allowedHeaders: ['Authorization', 'Content-Type'] });
   app.useGlobalFilters(new ErrorResponseFilter());
   return app;

@@ -7,8 +7,8 @@ export type Purpose = typeof purposes[number];
 
 const modelId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*(\/[a-zA-Z0-9][a-zA-Z0-9._-]*)+$/);
 const money = z.number().int().min(0).max(1_000_000_000);
-const modelSchema = z.strictObject({
-  id: modelId,
+export const modelSchema = z.strictObject({
+  id: z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/),
   name: z.string().trim().min(1).max(80),
   enabled: z.boolean(),
   streaming: z.boolean(),
@@ -39,6 +39,7 @@ const envSchema = z.object({
   JARVIS_AI_USER_MONTHLY_MICROS: z.coerce.number().int().min(0).max(1_000_000_000).default(10_000_000),
   JARVIS_AI_APP_DAILY_MICROS: z.coerce.number().int().min(0).max(1_000_000_000).default(10_000_000),
   JARVIS_AI_APP_MONTHLY_MICROS: z.coerce.number().int().min(0).max(1_000_000_000).default(100_000_000),
+  JARVIS_INTEREST_AI_DAILY: z.coerce.number().int().min(0).max(100).default(5),
   JARVIS_AI_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(8),
   JARVIS_AI_USER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(1),
   JARVIS_AI_APP_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(8),
@@ -58,7 +59,7 @@ export function readAiConfig(env: NodeJS.ProcessEnv) {
   const value = parsed.data;
   const mode = value.JARVIS_AI_MODE;
   const models = value.JARVIS_AI_MODELS_JSON?.trim()
-    ? parseJson(z.array(modelSchema).max(50), value.JARVIS_AI_MODELS_JSON, 'JARVIS_AI_MODELS_JSON')
+    ? parseJson(z.array(modelSchema.refine(model => modelId.safeParse(model.id).success)).max(50), value.JARVIS_AI_MODELS_JSON, 'JARVIS_AI_MODELS_JSON')
     : mode === 'mock' ? [mockModel] : [];
   const routes: Partial<Record<Purpose, string>> = value.JARVIS_AI_ROUTES_JSON?.trim()
     ? parseJson(z.partialRecord(z.enum(purposes), modelId), value.JARVIS_AI_ROUTES_JSON, 'JARVIS_AI_ROUTES_JSON')
@@ -82,6 +83,7 @@ export function readAiConfig(env: NodeJS.ProcessEnv) {
     mode, models, routes, key: value.JARVIS_INFERHUB_API_KEY || undefined,
     userDaily: value.JARVIS_AI_USER_DAILY_MICROS, userMonthly: value.JARVIS_AI_USER_MONTHLY_MICROS,
     appDaily: value.JARVIS_AI_APP_DAILY_MICROS, appMonthly: value.JARVIS_AI_APP_MONTHLY_MICROS,
+    recommendationDaily: value.JARVIS_INTEREST_AI_DAILY,
     requestsPerMinute: value.JARVIS_AI_REQUESTS_PER_MINUTE,
     userConcurrency: value.JARVIS_AI_USER_CONCURRENCY, appConcurrency: value.JARVIS_AI_APP_CONCURRENCY,
   };

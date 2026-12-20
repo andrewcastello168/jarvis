@@ -5,6 +5,7 @@ import { syncPush, type PushRegistration } from '../push-platform';
 import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
 import { Button, Copy, Field, Notice, Option, SectionHeading } from '../ui';
+import { DeliveryFields, validTime, Toggle } from './profile-fields';
 import { useAiResource } from './ai';
 
 type Preferences = AccountPreferences['notifications'];
@@ -16,10 +17,9 @@ const deliveryLabels = {
   queued: 'Queued', submitted: 'Submitted to the provider', accepted: 'Accepted by the push provider',
   failed: 'Delivery failed', ambiguous: 'Delivery could not be confirmed', cancelled: 'Delivery cancelled',
 };
-const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 type Times = Pick<Preferences, 'quietStart' | 'quietEnd'>;
 
-export function NotificationSettings() {
+export function NotificationSettings({ schedule = false }: {schedule?: boolean}) {
   const { account, client, online, savePreferences } = useJarvis();
   const action = useAction();
   const [registration, setRegistration] = useState<PushRegistration>();
@@ -37,15 +37,26 @@ export function NotificationSettings() {
   });
   const canEnable = Platform.OS !== 'web' && push && online && status.data?.mode !== 'disabled';
   const latestAttempt = status.data?.latestAttempt;
-  const briefingTime = status.data?.briefingLocalTime ?? '07:00';
-  const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
-    .format(new Date('2000-01-01T' + briefingTime + ':00Z'));
-
-  return <View style={styles.stack}>
+  if (schedule) return <View style={styles.stack}>
     <SectionHeading title="Schedule" />
-    <Option label="Daily briefing" selected={prefs.briefing} onPress={() => save({ briefing: !prefs.briefing })} />
+    <BriefingSchedule retry={retry} />
+    <SectionHeading title="Delivery" />
+    <Toggle label="Push notifications" value={prefs.push} onChange={value => {
+      action.run(async () => {
+        await savePreferences({notifications:{push:value}});
+        if (value && Platform.OS !== 'web') setRegistration(await syncPush({client,owner,enabled:true},true));
+        retry();
+      });
+    }} />
+    <Copy tone="muted">Briefings stay in the app when push is off.</Copy>
+    {Platform.OS === 'web' && <Copy tone="muted">Push delivery requires a supported phone.</Copy>}
+    {registration === 'denied' && <Notice text="Allow notifications in device settings to receive push." />}
+    {registration === 'unavailable' && <Notice text="Push is unavailable on this device or server." />}
+    {!!action.error && <Notice text={action.error} danger />}
+  </View>;
+  return <View style={styles.stack}>
+    <SectionHeading title="Quiet hours" />
     <Option label="Skip notifications for quiet briefings" selected={prefs.skipQuietBriefing} onPress={() => save({ skipQuietBriefing: !prefs.skipQuietBriefing })} />
-    <Copy tone="muted">Briefings are prepared around {clock} local time ({account.profile.timezone}). Enter quiet hours in 24-hour format.</Copy>
     <Schedule initial={prefs} save={save} busy={action.busy || !online} />
     <Copy tone="muted">Give quiet hours the same start and end time to turn them off.</Copy>
     <SectionHeading title="Alerts" />
@@ -62,7 +73,7 @@ export function NotificationSettings() {
       <Copy tone="muted">The configured AI provider receives public snippets and match categories. Personal notes and project titles stay in JARVIS.</Copy>
     </>}
     <SectionHeading title="Device delivery" />
-    <Option label="Push notifications" selected={prefs.push} onPress={() => {
+    <Toggle label="Push notifications" value={prefs.push} onChange={() => {
       setRegistration(undefined);
       save({ push: !prefs.push });
     }} />
@@ -85,17 +96,51 @@ export function NotificationSettings() {
   </View>;
 }
 
+function BriefingSchedule({ retry }: { retry: () => void }) {
+  const { account, online, savePreferences } = useJarvis();
+  const action = useAction();
+  const current = account!.preferences.notifications.briefingTime;
+  const { timezone, timezoneAuto } = account!.profile;
+  const enabled = account!.preferences.notifications.briefing;
+  const [active, setActive] = useState(enabled);
+  const [time, setTime] = useState(current);
+  const { client } = useJarvis();
+  const latest = useAiResource(useCallback(() => client.request<{ nextAt: string | null; schedulerEnabled: boolean }>('/briefings/latest'), [client]));
+  const cancel = () => { setActive(enabled); setZone({ timezone, timezoneAuto }); setTime(current); };
+  const [zone, setZone] = useState({ timezone, timezoneAuto });
+  const changedZone = zone.timezone !== timezone || zone.timezoneAuto !== timezoneAuto;
+  return <View style={styles.stack}>
+    <Toggle label="Daily briefing" value={active} onChange={setActive} />
+    {active && <DeliveryFields time={time} setTime={setTime} zone={zone} change={setZone} />}
+    {active && enabled && latest.data?.nextAt && !changedZone && time === current &&
+      <Copy tone="accent" weight="semibold">{latest.data.schedulerEnabled ? 'Next scheduled' : 'Preferred time'} · {new Intl.DateTimeFormat(undefined, {
+        month: 'short', day: 'numeric', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', timeZone: timezone,
+      }).format(new Date(latest.data.nextAt))} · {timezone.replaceAll('_', ' ')}</Copy>}
+    <Button label={action.busy ? 'Saving…' : !active ? 'Disable daily briefing' : 'Save delivery time'} kind={active !== enabled || changedZone || current !== time ? 'primary' : 'outline'}
+      disabled={!online || action.busy || active && !validTime(time) || active === enabled && (!active || !changedZone && current === time)}
+      onPress={() => action.run(async () => {
+        await savePreferences({ ...(active && {deliveryZone:zone.timezone}), notifications: { briefing: active, briefingTime: active ? time : current } });
+        if (!active) { setTime(current); setZone({ timezone, timezoneAuto }); }
+        else setZone({ ...zone, timezoneAuto:false });
+        latest.retry();
+        retry();
+      })} />
+    {(active !== enabled || changedZone || current !== time) && <Button label="Cancel" kind="quiet" disabled={action.busy} onPress={cancel} />}
+    {!!action.error && <Notice danger text={action.error} />}
+  </View>;
+}
+
 function Schedule({ initial, save, busy }: { initial: Times; save: (value: Times) => void; busy: boolean }) {
   const [start, setStart] = useState(initial.quietStart);
   const [end, setEnd] = useState(initial.quietEnd);
   const changed = start !== initial.quietStart || end !== initial.quietEnd;
-  const valid = [start, end].every(value => timePattern.test(value));
+  const valid = [start, end].every(value => validTime(value));
   return <View style={styles.stack}>
     <View style={styles.choices}>
       <View style={styles.input}><Field label="Quiet hours start" value={start} onChangeText={setStart} maxLength={5} autoCorrect={false} /></View>
       <View style={styles.input}><Field label="Quiet hours end" value={end} onChangeText={setEnd} maxLength={5} autoCorrect={false} /></View>
     </View>
-    <Button label="Save schedule" kind="outline" disabled={!valid || !changed || busy}
+    <Button label="Save quiet hours" kind="outline" disabled={!valid || !changed || busy}
       onPress={() => save({ quietStart: start, quietEnd: end })} />
   </View>;
 }

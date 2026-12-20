@@ -1,0 +1,573 @@
+const assert = require('node:assert/strict');
+const { randomBytes, randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { after, before, test } = require('node:test');
+const knex = require('knex');
+const { createApp } = require('../dist/app');
+const { readConfig } = require('../dist/config');
+const { BrainService } = require('../dist/ai/service');
+const { provisionOwner } = require('../dist/admin/security');
+const { scheduled } = require('../dist/internal/schedules');
+const local = require('../knexfile.cjs');
+const schema = 'jarvis_admin_test_' + randomBytes(6).toString('hex');
+const secret = () => randomBytes(32).toString('hex');
+const config = readConfig({ JARVIS_JWT_SECRET: secret(), JARVIS_CREDENTIAL_KEY: secret(), JARVIS_AI_MODE: 'mock' });
+const password = secret();
+let root, db, app, origin, owner, admin, member;
+const localFetch = fetch;
+async function request(account, path, method = 'GET', body, status = 200) {
+  const res = await localFetch(origin + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(account && { Authorization: 'Bearer ' + account.accessToken }) },
+    body: JSON.stringify(body),
+  });
+  assert.equal(res.status, status, method + ' ' + path);
+  return status === 204 ? null : res.json();
+}
+const signup = (name, status = 201) =>
+  request(null, '/auth/register', 'POST', { displayName: name, email: name + '@example.test', password }, status);
+const login = (name) => request(null, '/auth/login', 'POST', { email: name + '@example.test', password });
+const change = (actor, target, body, status) => request(actor, '/admin/users/' + target.userId, 'PATCH', body, status);
+const complete = (user) =>
+  app.get(BrainService).complete(
+    {
+      purpose: 'daily_briefing',
+      userId: user.userId,
+      requestId: randomUUID(),
+      messages: [{ role: 'user', content: 'Private test input' }],
+    },
+    AbortSignal.timeout(3000),
+  );
+
+before(async () => {
+  assert.equal(local.connection.host, '127.0.0.1');
+  assert.equal(local.connection.database, 'jarvis_dev');
+  root = knex(local);
+  await root.raw('create schema ??', [schema]);
+  db = knex({ ...local, searchPath: [schema], migrations: { ...local.migrations, schemaName: schema } });
+  await db.migrate.latest();
+  app = await createApp(db, config, true);
+  await app.listen(0, '127.0.0.1');
+  origin = await app.getUrl();
+  owner = await signup('owner');
+  member = await signup('member');
+  admin = await signup('staff');
+});
+after(async () => {
+  await app?.close();
+  await db?.destroy();
+  await root?.raw('drop schema if exists ?? cascade', [schema]);
+  await root?.destroy();
+});
+
+test('no privileged registration, one verified bootstrap even with simultaneous attempts, revocation and owner protection', async () => {
+  await request(owner, '/admin/users', 'GET', undefined, 403);
+  await assert.rejects(provisionOwner(db, owner.userId, 'owner@example.test', secret()));
+  await assert.rejects(provisionOwner(db, member.userId, 'owner@example.test', password));
+  await assert.rejects(
+    db('jarvis_users').where({ id: member.userId }).update({ role: 'owner' }),
+    /Owner provisioning required/,
+  );
+  const attempts = await Promise.allSettled(
+    [1, 2].map(() => provisionOwner(db, owner.userId, 'owner@example.test', password)),
+  );
+  assert.equal(attempts.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.equal((await db('jarvis_admin_audit').where({ action: 'owner.provisioned' })).length, 1);
+  await request(owner, '/admin/users', 'GET', undefined, 401);
+  owner = await login('owner');
+  await change(owner, owner, { role: 'user' }, 403);
+  await change(owner, admin, { role: 'owner' }, 403);
+  await request(owner, '/account', 'DELETE', { password, confirm: 'DELETE' }, 403);
+  await assert.rejects(
+    db('jarvis_users').where({ id: owner.userId }).update({ status: 'disabled' }),
+    /Protected owner/,
+  );
+});
+
+test('RBAC applies on every request and role changes, suspension and revocation invalidate existing sessions', async () => {
+  for (const path of ['overview', 'users', 'topics', 'sources', 'ai', 'system', 'jobs', 'audit', 'usage', 'integrations']) {
+    await request(member, '/admin/' + path, 'GET', undefined, 403);
+    await request(owner, '/admin/' + path);
+  }
+  await change(owner, admin, { role: 'admin' });
+  await request(admin, '/admin/overview', 'GET', undefined, 401);
+  admin = await login('staff');
+  await change(admin, member, { role: 'admin' }, 403);
+  await change(admin, owner, { status: 'disabled' }, 403);
+  await change(admin, admin, { ai_tokens: null }, 403);
+  await change(admin, member, { status: 'disabled' });
+  await request(member, '/auth/me', 'GET', undefined, 401);
+  await change(admin, member, { status: 'active' });
+  member = await login('member');
+  await change(admin, member, { revoke: true });
+  await request(member, '/auth/me', 'GET', undefined, 401);
+  member = await login('member');
+  assert.equal((await request(admin, '/admin/users?q=member')).length, 1);
+  const refused = (await request(owner, '/admin/audit?q=user.updated')).find(
+    row => row.actor_id === admin.userId && row.target === owner.userId,
+  );
+  assert.deepEqual(refused.detail, { result: 'denied' });
+  await change(owner, admin, { role: 'user' });
+  await request(admin, '/admin/overview', 'GET', undefined, 401);
+  admin = await login('staff');
+  await request(admin, '/admin/overview', 'GET', undefined, 403);
+  await change(owner, admin, { role: 'admin' });
+  admin = await login('staff');
+});
+
+test('system policy is owner-only, affects new schedules and gates registration and managed reservations', async () => {
+  const { settings } = await request(owner, '/admin/system');
+  const input = {
+    ...settings,
+    allowByok: true,
+    briefingTime: '07:13',
+    recommendations: 9,
+    registration: false,
+    retention: 15,
+  };
+  await request(admin, '/admin/system', 'PUT', input, 403);
+  await request(owner, '/admin/system', 'PUT', input);
+  await signup('closed', 403);
+  await request(owner, '/admin/system', 'PUT', { ...input, registration: true });
+  const fresh = await signup('fresh');
+  assert.equal((await request(fresh, '/preferences')).notifications.briefingTime, '07:13');
+  assert.equal(config.interests.target, 9);
+  await change(admin, member, { ai_requests: 0 });
+  await assert.rejects(complete(member), { code: 'AI_RATE_LIMITED' });
+  await change(admin, member, { ai_requests: null, ai_tokens: 1 });
+  await assert.rejects(complete(member), { code: 'AI_RATE_LIMITED' });
+  await change(admin, member, { ai_tokens: null, ai_access: 'disabled' });
+  assert.equal((await request(member, '/ai/config')).available, false);
+  await assert.rejects(complete(member), { code: 'PROVIDER_UNAVAILABLE' });
+});
+
+test('provider keys are scoped, write-only and encrypted, routing selects managed or personal credentials and accounts for each', async (t) => {
+  const key = secret(),
+    personal = secret();
+  const model = {
+    id: 'test-structured',
+    name: 'Structured',
+    enabled: true,
+    streaming: true,
+    structuredOutput: true,
+    maxInputTokens: 4096,
+    maxOutputTokens: 512,
+    timeoutMs: 3000,
+    inputMicrosPerMillion: 1000,
+    outputMicrosPerMillion: 2000,
+  };
+  const input = { name: 'OpenAI', enabled: true, key, models: [model] };
+  const route = { provider: 'openai', model: model.id };
+  const path = '/admin/ai/providers/openai';
+  const edit = (purpose, value) => request(owner, '/admin/ai/routes/' + purpose, 'PUT', { route: value });
+  const calls = [];
+  t.mock.method(global, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+    assert.equal(options.redirect, 'error');
+    calls.push(options.headers.Authorization);
+    return Response.json({
+      choices: [{ message: { content: 'Private test response' } }],
+      usage: { prompt_tokens: 12, completion_tokens: 3 },
+    });
+  });
+  await request(admin, path, 'PUT', input, 403);
+  await request(owner, path, 'PUT', input);
+  await edit('default', route);
+  await edit('daily_briefing', 'off');
+  await assert.rejects(complete(owner), { code: 'PROVIDER_UNAVAILABLE' });
+  await edit('daily_briefing', 'inherit');
+  await request(owner, path, 'PUT', { ...input, enabled: false }, 409);
+  await complete(owner);
+  await change(owner, member, { ai_access: 'byok' });
+  await assert.rejects(complete(member), { code: 'PROVIDER_UNAVAILABLE' });
+  await request(member, '/account/credential', 'PUT', { provider: route.provider, key: personal });
+  assert.equal((await request(member, '/ai/config')).available, true);
+  await complete(member);
+  assert.deepEqual(calls, ['Bearer ' + key, 'Bearer ' + personal]);
+  const [today] = (await request(member, '/ai/usage')).windows;
+  assert.ok(today.personalMicros > 0);
+  assert.equal(today.limitMicros, today.remainingMicros);
+  const usage = await request(owner, '/admin/usage');
+  assert.deepEqual(usage.features.map((x) => x.access_mode).sort(), ['byok', 'managed']);
+  for (const record of [
+    await request(owner, '/admin/ai'),
+    await request(member, '/ai/config'),
+    await request(owner, '/admin/audit'),
+    await db('jarvis_providers'),
+    await db('jarvis_users').select('personal_key'),
+    usage,
+  ]) {
+    assert.doesNotMatch(JSON.stringify(record), new RegExp([key, personal, 'Private test'].join('|')));
+  }
+  await request(member, '/account/credential', 'PUT', { remove: true });
+  await assert.rejects(complete(member), { code: 'PROVIDER_UNAVAILABLE' });
+  await edit('default', 'inherit');
+});
+
+test('shared catalog handles aliases, pause and discovery without duplicate coverage jobs', async () => {
+  const body = { name: 'Marine Engineering', aliases: ['Ocean Engineering'], paused: false };
+  const { id } = await request(admin, '/admin/topics', 'POST', body, 201);
+  await request(admin, '/admin/topics', 'POST', { ...body, name: body.aliases[0], aliases: [] }, 409);
+  await request(admin, '/admin/topics', 'POST', { ...body, id, paused: true }, 201);
+  await request(admin, '/admin/topics/' + id + '/discover', 'POST', {}, 409);
+  await request(admin, '/admin/topics', 'POST', { ...body, id }, 201);
+  await request(admin, '/admin/topics/' + id + '/discover', 'POST', {}, 201);
+  assert.equal((await db('jarvis_topic_jobs').where({ topic_id: id })).length, 1);
+});
+
+test('feed validation precedes registration and an approved source is shared across channels', async (t) => {
+  const { SecureFeedHttp } = require('../dist/discovery/http');
+  const transport = t.mock.method(SecureFeedHttp.prototype, 'fetch', async (url) => ({
+    status: 200,
+    url: new URL(url),
+    body:
+      '<rss version="2.0"><channel><title>Journal</title><description>News</description>' +
+      '<link>https://journal.example/</link><item><title>Shared report</title><link>https://journal.example/one</link></item></channel></rss>',
+  }));
+  const [first, second] = await db('jarvis_topics').orderBy('name').limit(2).pluck('id');
+  const post = (topicId, endpoint, status = 201) =>
+    request(admin, '/admin/sources', 'POST', { topicId, endpoint, name: 'Journal' }, status);
+  await post(first, 'http://localhost/feed', 409);
+  assert.equal(transport.mock.callCount(), 0);
+  const { id } = await post(first, 'https://journal.example/rss');
+  assert.equal((await post(second, 'https://journal.example/rss')).id, id);
+  assert.equal((await post(first, 'https://journal.example/rss')).id, id);
+  assert.equal((await db('jarvis_topic_sources').where({ source_id: id })).length, 2);
+  await request(admin, '/admin/sources/' + id, 'PATCH', { enabled: false });
+  assert.equal((await request(admin, '/admin/sources?filter=disabled'))[0].id, id);
+});
+
+test('07:13 in Kathmandu becomes due at exactly 01:28 UTC and a change later that day cannot repeat it', async () => {
+  const { ProactiveEngine } = require('../dist/proactive/engine');
+  const user = await signup('minute');
+  await request(user, '/profile', 'PATCH', { timezone: 'Asia/Kathmandu', timezoneAuto: false });
+  await request(user, '/preferences', 'PATCH', {
+    notifications: { briefing: true, briefingTime: '07:13', push: false },
+  });
+  await request(user, '/channels/onboarding/complete', 'POST');
+  const due = new Date(Date.now() + 2 * 86400000);
+  due.setUTCHours(1, 28, 0, 0);
+  const run = (offset) =>
+    app.get(ProactiveEngine).runOne('briefings', AbortSignal.timeout(5000), new Date(+due + offset), user.userId);
+  assert.equal(await run(-60000), 'idle');
+  assert.equal(
+    +new Date((await db('jarvis_proactive_state').where({ user_id: user.userId }).first()).next_briefing_at),
+    +due,
+  );
+  assert.equal(await run(0), 'ready');
+  await request(user, '/preferences', 'PATCH', { notifications: { briefingTime: '07:14' } });
+  assert.equal(await run(60000), 'idle');
+  assert.equal((await db('jarvis_briefings').where({ user_id: user.userId, kind: 'daily' })).length, 1);
+});
+
+test('one-minute hosted schedules, concurrency fencing, paused jobs and recoverable worker errors', async () => {
+  const sql = readFileSync('../../ops/supabase/cron.sql', 'utf8');
+  assert.equal(sql.match(/cron\.schedule\('jarvis-v1-\w+', '\* \* \* \* \*'/g).length, 6);
+  await request(admin, '/admin/jobs/proactive', 'PUT', { minutes: 5, enabled: true }, 400);
+  const started = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const run = scheduled(db, config, 'proactive', async () => {
+    started.resolve();
+    await release.promise;
+    return { outcomes: ['idle'] };
+  });
+  await started.promise;
+  try {
+    await request(admin, '/admin/jobs/proactive/run', 'POST', {}, 409);
+    await scheduled(db, config, 'proactive', () => assert.fail('overlap'));
+  } finally {
+    release.resolve();
+    await run;
+  }
+  await scheduled(db, config, 'proactive', () => assert.fail('duplicate'));
+  await request(admin, '/admin/jobs/proactive', 'PUT', { minutes: 1, enabled: false });
+  await request(admin, '/admin/jobs/proactive/run', 'POST', {}, 409);
+  await assert.rejects(
+    scheduled(db, config, 'cleanup', async () => {
+      throw Error('private');
+    }),
+  );
+  const failed = await db('jarvis_job_runs').where({ name: 'cleanup' }).first();
+  assert.equal(failed.status, 'failed');
+  assert.deepEqual(failed.details, {});
+  await request(admin, '/admin/jobs/cleanup/run', 'POST', {});
+});
+
+test('deletion requires password and explicit confirmation, removes profile, sessions and preserves anonymous totals', async () => {
+  await request(member, '/account', 'DELETE', { password }, 400);
+  await request(member, '/account', 'DELETE', { password: secret(), confirm: 'DELETE' }, 403);
+  await request(member, '/account', 'DELETE', { password, confirm: 'DELETE' }, 204);
+  await request(member, '/auth/me', 'GET', undefined, 401);
+  assert.equal(await db('jarvis_profiles').where({ user_id: member.userId }).first(), undefined);
+  assert.equal((await db('jarvis_token_usage').where({ access_mode: 'byok' }).first()).user_id, null);
+  assert.equal((await request(owner, '/admin/audit?q=account.deleted')).length, 1);
+});
+
+test('V2 manual requests coalesce, survive the request and never count as an automatic heartbeat', async () => {
+  const enqueue = () => request(admin, '/admin/jobs/radar/run', 'POST', {});
+  const [one, two] = await Promise.all([enqueue(), enqueue()]);
+  assert.equal(one.id, two.id);
+  const job = async () => (await request(owner, '/admin/jobs')).schedules.find((row) => row.name === 'radar');
+  assert.ok((await job()).requested_at);
+  assert.equal((await job()).success_at, null);
+  await scheduled(db, config, 'radar', async (manual) => {
+    assert.equal(manual, true);
+    return { outcomes: ['idle'] };
+  });
+  const result = await job();
+  assert.equal(result.requested_at, null);
+  assert.equal(result.last.actor_id, admin.userId);
+  assert.equal(result.success_at, null);
+  assert.equal(result.heartbeat_at, null);
+  await scheduled(db, config, 'radar', async () => ({ outcomes: ['idle'] }));
+  assert.ok((await job()).success_at);
+  assert.ok((await job()).heartbeat_at);
+  assert.equal((await job()).samples.length, 1);
+  await db('jarvis_job_runs').insert(
+    [1, 2, 3].map((remaining, index) => ({
+      id: randomUUID(),
+      name: 'radar',
+      status: 'completed',
+      started_at: new Date(Date.now() + 1000 * (index + 1)),
+      details: { remaining },
+      finished_at: new Date(Date.now() + 1000 * (index + 1)),
+    })),
+  );
+  assert.equal((await job()).growing, true);
+});
+
+test('V2 preview fences concurrent catalog merges and preserves follows, aliases, sources and stable bookmarks', async () => {
+  const create = async (name, aliases = []) =>
+    (await request(admin, '/admin/topics', 'POST', { name, aliases, paused: false }, 201)).id;
+  const from = await create('Woodland Photography', ['Forest cameras']);
+  const into = await create('Forest Photography');
+  const merge = (data, status = 201) => request(admin, '/admin/topics/merge', 'POST', data, status);
+  await merge({ from, into: from }, 409);
+  const old = await merge({ from, into });
+  for (const topicId of [from, into]) await request(owner, '/channels', 'POST', { topicId }, 200);
+  await request(admin, '/channels', 'POST', { topicId: from }, 200);
+  await merge({ from, into, digest: old.digest }, 409);
+  const source = await db('jarvis_sources').first();
+  await db('jarvis_sources').where({ id: source.id }).update({ status: 'active' });
+  await db('jarvis_topic_sources').insert(
+    [from, into].map((topic_id) => ({
+      topic_id,
+      source_id: source.id,
+      score: 100,
+      facets: [],
+      evidence: ['operator'],
+      origin: 'operator',
+      validated_at: new Date(),
+    })),
+  );
+  const [article] = await db('jarvis_articles')
+    .insert({
+      source_id: source.id,
+      canonical_url: 'https://journal.example/forest',
+      title: 'Woodland Photography',
+      topics: ['woodland photography'],
+      attribution_ids: [source.id],
+      identity_keys: [secret()],
+      published_at: new Date(),
+      fetched_at: new Date(),
+    })
+    .returning('id');
+  await request(owner, '/radar/feedback/' + article.id, 'PATCH', { bookmarked: true });
+  const preview = await merge({ from, into });
+  assert.equal(preview.duplicates, 1);
+  assert.equal(preview.sources, 1);
+  const pair = { from, into, digest: preview.digest };
+  await merge(pair);
+  await merge(pair, 409);
+  assert.equal((await db('jarvis_topic_sources').where({ topic_id: into })).length, 1);
+  assert.equal((await db('jarvis_watchlists').where({ topic_id: into, enabled: true })).length, 2);
+  assert.equal((await db('jarvis_topic_aliases').where({ normalized_alias: 'forest cameras' }).first()).topic_id, into);
+  assert.equal((await request(owner, '/radar/saved')).items[0].id, article.id);
+  assert.equal((await request(admin, '/admin/topics?q=woodland'))[0].id, into);
+});
+
+test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates grants and honors global disable', async () => {
+  const { LapseOAuth } = require('../dist/plugins/oauth');
+  const { PluginService } = require('../dist/plugins/service');
+  const { action } = require('../dist/plugins/contracts');
+  const { createHash } = require('node:crypto');
+  const settings = readConfig({
+    JARVIS_JWT_SECRET: secret(),
+    JARVIS_PLUGIN_KEY: secret(),
+    JARVIS_LAPSE_MODE: 'live',
+    JARVIS_LAPSE_ORIGIN: 'https://lapse.example',
+    JARVIS_LAPSE_REDIRECT_URI: 'https://jarvis.example/plugins/lapse/callback',
+    JARVIS_LAPSE_CLIENT_ID: 'fixture',
+    JARVIS_LAPSE_CLIENT_SECRET: secret(),
+  });
+  let calls = 0,
+    challenge,
+    revoked = false,
+    expired = false;
+  const access = secret(), refresh = secret(), rotated = secret();
+  let rotations = 0, temporaryFailure = true;
+  const adapter = new LapseOAuth(
+    settings.plugins.oauth,
+    settings.plugins.key,
+    async (issuer, path, _signal, bearer, body) => {
+      calls++;
+      assert.equal(issuer, 'https://lapse.example');
+      if (path === '/oauth/token') {
+        const rotate = body.get('grant_type') === 'refresh_token';
+        if (rotate) {
+          rotations++;
+          assert.equal(body.get('refresh_token'), refresh);
+        } else {
+          assert.equal(createHash('sha256').update(body.get('code_verifier')).digest('base64url'), challenge);
+        }
+        return {
+          status: 200,
+          data: {
+            access_token: access,
+            refresh_token: rotate ? rotated : refresh,
+            expires_in: rotate || rotations ? 600 : 1,
+            token_type: 'Bearer',
+            scope: 'items:read',
+          },
+        };
+      }
+      if (path === '/oauth/revoke') {
+        assert.equal(body.get('token'), rotated);
+        revoked = true;
+        return { status: 200 };
+      }
+      assert.equal(bearer, access);
+      if (path === '/integrations/v1/identity')
+        return {
+          status: 200,
+          data: { sub: 'private-subject', iss: issuer, aud: 'urn:lapse:integrations:v1', scope: 'items:read' },
+        };
+      if (expired) return { status: 401 };
+      if (temporaryFailure) {
+        temporaryFailure = false;
+        return { status: 503 };
+      }
+      return { status: 200, data: { items: [], total: 0, hasMore: false } };
+    },
+  );
+  const service = new PluginService(db, settings, adapter);
+  const link = async () => {
+    const url = new URL((await service.connect(owner.userId, 'lapse')).authorizationUrl);
+    assert.equal(url.searchParams.get('scope'), 'items:read');
+    challenge = url.searchParams.get('code_challenge');
+    return url.searchParams.get('state');
+  };
+  const denied = await link();
+  assert.equal(await service.callback(denied), false);
+  assert.equal(await service.callback(denied, 'code'), false);
+  assert.equal(calls, 0);
+  const cancelled = await link();
+  await service.disconnect(owner.userId, 'lapse');
+  assert.equal(await service.callback(cancelled, 'code'), false);
+  assert.equal(calls, 0);
+  const state = await link();
+  const results = await Promise.all([service.callback(state, 'code'), service.callback(state, 'code')]);
+  assert.deepEqual(results.sort(), [false, true]);
+  assert.equal(await service.callback(state, 'code'), false);
+  assert.equal(await service.canRead(admin.userId), false);
+  assert.ok(await service.canRead(owner.userId));
+  assert.equal(
+    (await service.detail(owner.userId, 'lapse')).permissions.find((x) => x.scope === 'briefing:read').granted,
+    false,
+  );
+  await service.changeScope(owner.userId, 'lapse', 'briefing:read', true);
+  const read = () =>
+    service.run(
+      owner.userId,
+      randomUUID(),
+      action('lapse.items.list', {}),
+      { origin: 'manual' },
+      AbortSignal.timeout(3000),
+    );
+  assert.equal((await read()).state, 'failed');
+  assert.equal((await read()).state, 'succeeded');
+  assert.equal(rotations, 1);
+  const toggle = (who, enabled, status) => request(who, '/admin/integrations/lapse', 'PUT', { enabled }, status);
+  await toggle(admin, false, 403);
+  await toggle(owner, false);
+  const before = calls;
+  await assert.rejects(read());
+  assert.equal(calls, before);
+  const views = JSON.stringify([
+    await request(admin, '/admin/integrations'),
+    await request(admin, '/admin/audit'),
+    await service.detail(owner.userId, 'lapse'),
+    await db('jarvis_plugin_connections').where({ user_id: owner.userId }),
+  ]);
+  for (const text of [access, refresh, rotated, 'private-subject']) assert.ok(!views.includes(text));
+  await toggle(owner, true);
+  await service.disconnect(owner.userId, 'lapse');
+  assert.ok(revoked);
+  assert.equal(
+    (await db('jarvis_plugin_connections').where({ user_id: owner.userId }).first()).credential_ciphertext,
+    null,
+  );
+  assert.ok(await service.callback(await link(), 'code'));
+  expired = true;
+  assert.equal((await read()).state, 'failed');
+  assert.equal(await service.canRead(owner.userId), false);
+});
+
+test('V2 actual scheduler timer dispatches 07:13 in Jakarta and New York with controlled dates, no manual request', async (t) => {
+  const { ProactiveScheduler } = require('../dist/proactive/scheduler');
+  const { localInstant } = require('../dist/proactive/time');
+  const { setTimeout: sleep } = require('node:timers/promises');
+  const zones = ['Asia/Jakarta', 'America/New_York'];
+  const day = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  const users = [];
+  for (const [index, zone] of zones.entries()) {
+    const user = await signup('timer' + index);
+    users.push(user.userId);
+    const topic = await db('jarvis_topics').first('id');
+    await request(user, '/channels/onboarding/complete', 'POST', {
+      occupation: 'SWE',
+      occupationStatus: 'working',
+      briefing: true,
+      briefingTime: '07:13',
+      timezone: zone,
+      timezoneAuto: false,
+      push: false,
+      selections: [{ topicId: topic.id }],
+    });
+    assert.equal((await request(user, '/profile')).backgroundName, 'Software Engineer');
+  }
+  const due = zones.map((zone) => localInstant(day, '07:13', zone));
+  const scheduler = app.get(ProactiveScheduler);
+  await db('jarvis_job_schedules').where({ name: 'proactive' }).update({ enabled: true, next_at: new Date() });
+  config.proactive.enabled = true;
+  config.proactive.tickMs = 1000;
+  config.proactive.batch = 12;
+  t.mock.timers.enable({ apis: ['Date'], now: +due[0] - 60000 });
+  scheduler.onModuleInit();
+  const wait = async (test) => {
+    for (let i = 0; i < 80; i++) {
+      if (await test()) return;
+      await sleep(100);
+    }
+    assert.fail('timer did not dispatch');
+  };
+  try {
+    const automatic = () => db('jarvis_job_runs').where({ name: 'proactive', actor_id: null, status: 'completed' });
+    const ready = () =>
+      db('jarvis_briefings').whereIn('user_id', users).where({ kind: 'daily', status: 'ready', local_date: day });
+    await wait(() => automatic().where('finished_at', new Date()).first());
+    assert.equal((await ready()).length, 0);
+    for (const [i, date] of due.entries()) {
+      t.mock.timers.setTime(+date);
+      await wait(() => automatic().where('finished_at', date).first());
+      const rows = await ready();
+      assert.equal(rows.length, i + 1);
+      assert.equal(+rows.find((r) => r.user_id === users[i]).generated_at, +date);
+    }
+    assert.equal((await db('jarvis_notification_history').whereIn('user_id', users)).length, 0);
+  } finally {
+    await scheduler.onModuleDestroy();
+    config.proactive.enabled = false;
+    t.mock.timers.reset();
+  }
+});

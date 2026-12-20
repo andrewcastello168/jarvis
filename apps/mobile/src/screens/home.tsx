@@ -28,14 +28,14 @@ function BriefingFeature({ title, onPress }: { title: string; onPress: () => voi
         <Orb size={width < 360 ? 135 : 180} />
       </View>
       <View style={styles.heroTop}>
-        <Sparkles size={13} strokeWidth={1.7} color="#D4EEA1" />
+        <Sparkles size={13} strokeWidth={1.7} color="#A4ADFF" />
         <Text style={styles.heroLabel}>DAILY BRIEFING</Text>
       </View>
       <View style={styles.heroContent}>
         <Text style={[styles.heroTitle, width < 360 && { fontSize: 34, lineHeight: 35 }]}>{title}</Text>
         <View style={styles.heroLink}>
           <Text style={styles.heroLinkText}>Open briefing</Text>
-          <ArrowRight size={15} strokeWidth={1.8} color="#D4EEA1" />
+          <ArrowRight size={15} strokeWidth={1.8} color="#A4ADFF" />
         </View>
       </View>
     </Pressable>
@@ -163,15 +163,15 @@ const styles = StyleSheet.create({
   greeting: { gap: 0, alignItems: 'flex-start' },
   badge: { position: 'absolute', right: -3, top: -3, minWidth: 17, borderRadius: 12, paddingHorizontal: 4, minHeight: 17, alignItems: 'center', justifyContent: 'center' },
   badgeText: { fontSize: 10, fontFamily: font.bold },
-  briefing: { backgroundColor: '#1C2A20', overflow: 'hidden', borderColor: '#405442', borderWidth: 1, borderRadius: 23, minHeight: 205, justifyContent: 'space-between', padding: 20, gap: 30 },
+  briefing: { backgroundColor: '#192338', overflow: 'hidden', borderColor: '#344363', borderWidth: 1, borderRadius: 23, minHeight: 205, justifyContent: 'space-between', padding: 20, gap: 30 },
   briefingArt: { position: 'absolute', right: -3, top: 9, bottom: 0, justifyContent: 'center', alignItems: 'center' },
-  orbitGuide: { position: 'absolute', width: 186, height: 186, borderRadius: 125, borderWidth: StyleSheet.hairlineWidth, borderColor: '#536750', opacity: 0.65 },
+  orbitGuide: { position: 'absolute', width: 186, height: 186, borderRadius: 125, borderWidth: StyleSheet.hairlineWidth, borderColor: '#506597', opacity: 0.65 },
   heroTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  heroLabel: { color: '#D4EEA1', fontFamily: font.bold, fontSize: 10, letterSpacing: 1.65 },
+  heroLabel: { color: '#A4ADFF', fontFamily: font.bold, fontSize: 10, letterSpacing: 1.65 },
   heroContent: { alignSelf: 'flex-start', gap: 12, maxWidth: '76%' },
-  heroTitle: { color: '#F2F0E8', fontFamily: font.display, fontSize: 38, lineHeight: 38, includeFontPadding: false },
+  heroTitle: { color: '#EEF2F8', fontFamily: font.display, fontSize: 28, lineHeight: 36, includeFontPadding: false },
   heroLink: { alignItems: 'center', flexDirection: 'row', gap: 7 },
-  heroLinkText: { color: '#D4EEA1', fontFamily: font.bold, fontSize: 12 },
+  heroLinkText: { color: '#A4ADFF', fontFamily: font.bold, fontSize: 12 },
   shortcuts: { flexDirection: 'row', gap: 9, marginTop: 12 },
   shortcut: { flex: 1, minHeight: 52, borderWidth: 1, borderRadius: 13, paddingHorizontal: 11, paddingVertical: 8, gap: 8, flexDirection: 'row', alignItems: 'center' },
   section: { marginTop: 24 },

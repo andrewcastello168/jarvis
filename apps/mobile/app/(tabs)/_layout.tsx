@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { House, Orbit, Radar, UserRound, type LucideIcon } from '../../src/icons';
+import { BookOpen, Orbit, Radar, Settings2, type LucideIcon } from '../../src/icons';
 import { StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useJarvis } from '../../src/state';
@@ -7,10 +7,10 @@ import { font } from '../../src/theme';
 import { useTactile } from '../../src/ui';
 
 const tabs: { name: string; title: string; icon: LucideIcon }[] = [
-  { name: 'home', title: 'Home', icon: House },
-  { name: 'assistant', title: 'Assistant', icon: Orbit },
   { name: 'radar', title: 'Radar', icon: Radar },
-  { name: 'personal', title: 'You', icon: UserRound },
+  { name: 'briefing', title: 'Briefing', icon: BookOpen },
+  { name: 'assistant', title: 'Assistant', icon: Orbit },
+  { name: 'settings', title: 'Settings', icon: Settings2 },
 ];
 
 export default function TabLayout() {
@@ -25,14 +25,14 @@ export default function TabLayout() {
       tabBarInactiveTintColor: colors.muted,
       tabBarHideOnKeyboard: true,
       tabBarLabelPosition: 'below-icon',
-      tabBarLabelStyle: { fontFamily: font.bold, fontSize: 10, lineHeight: 15 },
+      tabBarLabelStyle: { fontFamily: font.bold, fontSize: 11, lineHeight: 15 },
       tabBarItemStyle: { paddingTop: 2 },
       tabBarStyle: {
         height: 65 + insets.bottom,
         paddingTop: 5,
         paddingBottom: Math.max(insets.bottom, 7),
         backgroundColor: colors.background,
-        borderColor: colors.border,
+        borderTopColor: colors.border,
         borderTopWidth: StyleSheet.hairlineWidth,
         elevation: 0,
       },
@@ -42,6 +42,8 @@ export default function TabLayout() {
         tabBarAccessibilityLabel: title,
         tabBarIcon: ({ color, focused }) => <Icon color={color} size={21} strokeWidth={focused ? 2 : 1.6} />,
       }} />)}
+      <Tabs.Screen name="home" options={{ href: null }} />
+      <Tabs.Screen name="personal" options={{ href: null }} />
     </Tabs>
   );
 }

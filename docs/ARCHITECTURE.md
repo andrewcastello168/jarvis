@@ -2,7 +2,7 @@
 
 The current mobile app uses three-step onboarding and four tabs. [V1 Personalization](PERSONALIZATION.md) defines the profile, recommendations, and subscription flow. Earlier phase endpoints remain available for legacy clients.
 
-The pnpm workspace contains Expo in `apps/mobile` and NestJS in `apps/api`. PostgreSQL and Knex persist accounts and personal preferences. Development uses the local JARVIS Compose database. [Database design](DATABASE.md) describes the current and planned schemas. [Lapse reference](LAPSE_REFERENCE.md) records the source review.
+The pnpm workspace contains Expo in `apps/mobile`, a separate [management console](ADMIN_CONSOLE.md) in `apps/admin` and NestJS in `apps/api`. Both clients use the same session and role checks. PostgreSQL and Knex persist accounts and personal preferences. Development uses the local JARVIS Compose database. [Database design](DATABASE.md) describes the current and planned schemas. [Lapse reference](LAPSE_REFERENCE.md) records the source review.
 
 ## API
 
@@ -93,8 +93,8 @@ V1 adds a TLS-enabled hosted connection, signed bounded job endpoints and databa
 
 ## V1 personalized experience
 
-Onboarding saves four lightweight steps in the existing account tables. Profile-informed topic suggestions use `POST /topics/suggestions` and match the local public catalog. Profile fields stay inside JARVIS during catalog matching. Known canonical names and aliases link immediately. Unknown labels remain private until the user requests discovery and confirms that each label is public.
+The three screens collect background, topics and briefing preferences. The client caches draft topic batches. The server validates selections and atomically updates profiles, preferences and canonical watchlists on completion. See [V1 Personalization](PERSONALIZATION.md) for the API contract and limits.
 
-Onboarding and known-topic follow can warm one due registered source and attempt local Radar ranking within the request budget. `POST /topics/watchlists/:id/collect` lets an owner check a known topic again using the same bounded path. The ordinary poller still owns host safeguards, polling claims and backoff. New public coverage uses the existing durable discovery job and Supabase Cron.
+The first screen after completion is Radar. It can read existing matching articles while a personalized ranking is pending. Missing coverage uses shared topic jobs. Source polling remains account-independent. Legacy clients retain their bounded collection and onboarding endpoints.
 
 Home uses ranked items, briefings, important alerts, topic status and active goals from the account APIs. Assistant opens with local suggestions drawn from the account’s profile, goals, and followed channels. Personal links to the existing editing and consent controls. The experience reuses the existing schema.

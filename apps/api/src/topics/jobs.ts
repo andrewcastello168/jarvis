@@ -1,25 +1,30 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import type { Config } from '../config';
-import { consentSql, topicDemand } from './catalog';
+import { consentSql, localCoverageSql, topicDemand } from './catalog';
 import { endpointUrl } from '../discovery/urls';
 import type { WebSearchProvider } from './search';
 import type { Job } from './types';
 
-export type Lease = Job & { token: string; actor: string };
+export type Lease = Job & { token: string; actor: string; localOnly?: boolean };
 export class Deferred extends Error {}
 export class Fenced extends Error {}
 
-export function eligibleTopicJobs(db: Knex, now: Date, review = false) {
+export function eligibleTopicJobs(db: Knex, now: Date, review = false, minutes = 120) {
   return db<Job>('jarvis_topic_jobs as j').select<Job[]>('j.*').where('j.next_at', '<=', now)
     .where(builder => builder.whereIn('j.state', review ? ['review'] : ['pending', 'retry'])
+      .modify(group => {
+        if (!review) group.orWhere(q => q.where('j.kind', 'coverage').whereIn('j.state', ['complete', 'unavailable'])
+          .whereNot('j.coverage', 'covered').where('j.updated_at', '<=', new Date(+now - minutes * 60_000)));
+      })
       .orWhere(inner => inner.where('j.state', 'running').where('j.lease_until', '<=', now)))
     .whereExists(db('jarvis_watchlists as w').join('jarvis_preferences as p', 'p.user_id', 'w.user_id')
       .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true)
-      .whereNotNull('w.discovery_key').whereRaw(consentSql).whereRaw(`(
+      .whereNotNull('w.discovery_key').whereRaw(review ? consentSql : `(${consentSql} or (j.kind='coverage' and ${localCoverageSql}))`).whereRaw(`(
         (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key
           and not exists (select 1 from jarvis_profiles pr where pr.user_id = w.user_id and to_jsonb(pr)->>'channel_model' = 'true'))
-        or (j.kind = 'coverage' and j.topic_id = w.topic_id)
+        or (j.kind = 'coverage' and j.topic_id = w.topic_id and not exists
+          (select 1 from jarvis_topics t where t.id = j.topic_id and to_jsonb(t)->>'paused' = 'true'))
       )`).select(1));
 }
 
@@ -29,21 +34,36 @@ export class TopicJobs {
   async claim(key?: string, review = false): Promise<Lease | null> {
     return this.db.transaction(async tx => {
       const now = new Date();
-      const query = eligibleTopicJobs(tx, now, review);
+      const schedule = this.config.management.available ? await tx('jarvis_job_schedules').where({ name: 'topics' }).first() : null;
+      if (schedule && !schedule.enabled && !review) return null;
+      const query = eligibleTopicJobs(tx, now, review, schedule?.minutes);
       if (key) query.where('j.key', key);
-      const job = await query.orderBy('j.next_at').orderBy('j.key').forUpdate('j').skipLocked().first();
+      // Give first attempts priority, but let aged retries catch up.
+      const job = await query.orderByRaw(`case when j.state in ('complete', 'unavailable') then 2
+        when j.state = 'pending' or j.next_at < ? then 0 else 1 end`, [new Date(+now - 30 * 60_000)])
+        .orderBy('j.next_at').orderBy('j.key').forUpdate('j').skipLocked().first();
       if (!job) return null;
       const eligible = topicDemand(tx, job).select('w.user_id');
       const actor = (job.requested_by ? await eligible.clone().where('w.user_id', job.requested_by).first() : undefined)
         ?? await eligible.orderBy('w.created_at').orderBy('w.id').first();
-      if (!actor) return null;
+      const local = !actor && !review && job.kind === 'coverage' ?
+        await topicDemand(tx, job, true).first('w.user_id') : undefined;
+      if (!actor && !local) return null;
       const token = randomUUID();
+      // A new scheduled cycle may refresh a completed search. Preserve unfinished
+      // reservations and every checkpoint on retries, pauses and lease recovery.
+      const periodic = job.state === 'complete' || job.state === 'unavailable';
+      if (periodic) {
+        job.checkpoints = Object.fromEntries(Object.entries(job.checkpoints).filter(([step, checkpoint]) =>
+          checkpoint.result === undefined || !(step.startsWith('search:') || step.startsWith('feed:'))));
+      }
       const recovered = job.state === 'running' ? [{ state: 'lease_expired', at: now.toISOString() }] : [];
       await tx('jarvis_topic_jobs').where({ key: job.key }).update({
         state: 'running', lease_token: token, lease_until: new Date(+now + 180_000), updated_at: now,
-        history: JSON.stringify([...job.history, ...recovered].slice(-12)),
+        ...(periodic && { checkpoints: JSON.stringify(job.checkpoints) }),
+        history: JSON.stringify([...job.history, ...recovered, ...(periodic ? [{ state: 'scheduled', at: now.toISOString() }] : [])].slice(-12)),
       });
-      return { ...job, token, actor: actor.user_id };
+      return { ...job, token, actor: (actor ?? local)!.user_id, localOnly: !!local };
     });
   }
 
@@ -60,12 +80,13 @@ export class TopicJobs {
   async fenced<T>(lease: Lease, task: (tx: Knex.Transaction, job: Job) => Promise<T>) {
     return this.db.transaction(async tx => {
       const job = await this.owned(tx, lease).forUpdate().first();
-      if (!job || !await topicDemand(tx, lease).where('w.user_id', lease.actor).forShare('p').first('w.id')) throw new Fenced();
+      if (!job || !await topicDemand(tx, lease, lease.localOnly).where('w.user_id', lease.actor).forShare('p').first('w.id')) throw new Fenced();
       return task(tx, job);
     });
   }
 
   async reserve(lease: Lease, step: string, provider?: WebSearchProvider['kind']) {
+    if (lease.localOnly) throw new Fenced();
     return this.fenced(lease, async (tx, job) => {
       const prior = job.checkpoints[step];
       if (prior) return { id: prior.id, result: prior.result, replay: true };
@@ -137,7 +158,7 @@ export class TopicJobs {
       const job = await this.owned(tx, lease).forUpdate().first();
       if (!job) return false;
       const now = new Date();
-      if (!await topicDemand(tx, lease).where('w.user_id', lease.actor).first('w.id') && state !== 'complete') {
+      if (!await topicDemand(tx, lease, lease.localOnly).where('w.user_id', lease.actor).first('w.id') && state !== 'complete') {
         state = 'retry';
         changes = {};
       }

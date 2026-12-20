@@ -7,7 +7,7 @@ export type Outcome = 'completed' | 'failed' | 'cancelled' | 'timed_out';
 type CostKind = 'estimated' | 'confirmed' | 'held' | 'none';
 type Totals = {
   requests: string; input_tokens: string; output_tokens: string; cached_tokens: string;
-  missing_usage: string; estimated: string; confirmed: string; held: string; reserved: string;
+  personal?: string; missing_usage: string; estimated: string; confirmed: string; held: string; reserved: string;
 };
 
 const periods = ['daily', 'monthly'] as const;
@@ -34,6 +34,8 @@ export class AiLedger {
   async syncCatalog(provider: AiProvider, models: Model[]) {
     await this.transaction(async trx => {
       const now = new Date();
+      const existing = await trx('jarvis_providers').where({ key: provider.key }).first();
+      if (existing?.managed) return;
       await trx('jarvis_providers').insert({
         key: provider.key, name: provider.name, enabled: provider.available,
         secret_ref: provider.key === 'inferhub' ? 'env:JARVIS_INFERHUB_API_KEY' : null, updated_at: now,
@@ -78,14 +80,15 @@ export class AiLedger {
     return period === 'daily' ? this.config.userDaily : this.config.userMonthly;
   }
 
-  private async charged(db: Knex, simulated: boolean, start: Date, userId?: string) {
+  private async charged(db: Knex, simulated: boolean, start: Date, access?: string, userId?: string) {
     const query = db('jarvis_token_usage').where({ simulated }).where('created_at', '>=', start);
+    if (access) query.where({ access_mode: 'managed' });
     if (userId) query.where({ user_id: userId });
     const item = await query.sum({ total: 'charged_micros' }).first();
     return Number(item?.total ?? 0);
   }
 
-  async reserve(userId: string, requestId: string, purpose: Purpose, provider: AiProvider, model: Model) {
+  async reserve(userId: string, requestId: string, purpose: Purpose, provider: AiProvider, model: Model, access?: string) {
     const minimum = provider.simulated ? 0 : 10;
     const reserved = price(model, model.maxInputTokens, model.maxOutputTokens, minimum);
     return this.transaction(async trx => {
@@ -94,6 +97,25 @@ export class AiLedger {
       const records = trx('jarvis_token_usage');
       if (await records.clone().where({ user_id: userId, request_id: requestId }).first('id')) {
         throw new AiFailure('AI_DUPLICATE_REQUEST', true);
+      }
+      if (access) {
+        const owner = await trx('jarvis_users').where({ id: userId, status: 'active' }).forShare().first('ai_access', 'ai_tokens', 'ai_requests');
+        if (!owner || owner.ai_access !== access || access === 'disabled') throw new AiFailure('PROVIDER_UNAVAILABLE', true);
+        if (access === 'managed' && (owner.ai_tokens != null || owner.ai_requests != null)) {
+          const daily = await records.clone().where({ user_id: userId, access_mode: access })
+            .where('created_at', '>=', since('daily', now)).first(trx.raw(`count(*) as requests,
+              coalesce(sum(case when status in ('reserved','unknown') or cost_kind = 'held' then token_reservation
+              else coalesce(input_tokens,0)+coalesce(output_tokens,0) end),0) as tokens`));
+          if ((owner.ai_requests != null && Number(daily.requests) >= owner.ai_requests) ||
+              (owner.ai_tokens != null && Number(daily.tokens) + model.maxInputTokens + model.maxOutputTokens > owner.ai_tokens)) {
+            throw new AiFailure('AI_RATE_LIMITED', true);
+          }
+        }
+      }
+      if (purpose === 'interest_recommendation') {
+        const usage = await records.clone().where({ user_id: userId, purpose })
+          .where('created_at', '>=', since('daily', now)).count('* as count').first();
+        if (Number(usage?.count) >= this.config.recommendationDaily) throw new AiFailure('AI_RATE_LIMITED', true);
       }
       const recent = await records.clone().where({ user_id: userId }).where('created_at', '>=', new Date(+now - 60000)).count('* as count').first();
       if (Number(recent?.count) >= this.config.requestsPerMinute) throw new AiFailure('AI_RATE_LIMITED', true);
@@ -112,10 +134,10 @@ export class AiLedger {
         }
       }
       const limits = await this.limits(trx, userId);
-      for (const period of periods) {
+      if (access !== 'byok') for (const period of periods) {
         const start = since(period, now);
-        const personal = await this.charged(trx, provider.simulated, start, userId);
-        const application = await this.charged(trx, provider.simulated, start);
+        const personal = await this.charged(trx, provider.simulated, start, access, userId);
+        const application = await this.charged(trx, provider.simulated, start, access);
         if (personal + reserved > this.limit(limits, userId, period) ||
           application + reserved > this.limit(limits, 'application', period)) {
           throw new AiFailure('AI_BUDGET_EXCEEDED', true);
@@ -123,6 +145,7 @@ export class AiLedger {
       }
 
       const [row] = await trx('jarvis_token_usage').insert({
+        ...(access && { access_mode: access, token_reservation: model.maxInputTokens + model.maxOutputTokens }),
         request_id: requestId, user_id: userId, purpose, provider_key: provider.key, model_id: model.id, simulated: provider.simulated,
         reserved_micros: reserved, charged_micros: reserved, cost_kind: 'reserved', status: 'reserved',
         created_at: now, lease_until: new Date(+now + model.timeoutMs + 10000),
@@ -155,12 +178,13 @@ export class AiLedger {
     return { costKind, chargedMicros, ...usage };
   }
 
-  async summary(userId: string) {
+  async summary(userId: string, managed = false) {
     return this.transaction(async trx => {
       const now = new Date();
       await this.closeExpired(trx, now);
       const limits = await this.limits(trx, userId);
-      const simulated = this.config.mode === 'mock';
+      const simulated = this.config.mode === 'mock' && !(managed && await trx('jarvis_token_usage')
+        .where({ user_id: userId, simulated: false }).where('created_at', '>=', since('monthly', now)).first('id'));
       const windows = await Promise.all(periods.map(async period => {
         const start = since(period, now);
         const rows = await trx.raw<{ rows: Totals[] }>(`
@@ -171,6 +195,7 @@ export class AiLedger {
             coalesce(sum(charged_micros) filter (where cost_kind = 'confirmed'), 0) as confirmed,
             coalesce(sum(charged_micros) filter (where cost_kind = 'held'), 0) as held,
             coalesce(sum(charged_micros) filter (where cost_kind = 'reserved'), 0) as reserved
+            ${managed ? ", coalesce(sum(charged_micros) filter (where access_mode = 'byok'), 0) as personal" : ''}
           from jarvis_token_usage where user_id = ? and simulated = ? and created_at >= ?
         `, [userId, simulated, start]);
         const row = rows.rows[0];
@@ -181,7 +206,8 @@ export class AiLedger {
           outputTokens: Number(row.output_tokens), cachedTokens: Number(row.cached_tokens), missingUsage: Number(row.missing_usage),
           estimatedMicros: Number(row.estimated), confirmedMicros: Number(row.confirmed),
           heldMicros: Number(row.held), reservedMicros: Number(row.reserved),
-          limitMicros, remainingMicros: Math.max(0, limitMicros - total),
+          ...(managed && { personalMicros: Number(row.personal ?? 0) }),
+          limitMicros, remainingMicros: Math.max(0, limitMicros - total + Number(row.personal ?? 0)),
         };
       }));
       return { simulated, currency: 'USD' as const, windows };

@@ -158,8 +158,8 @@ export class DiscoveryPoller {
       .select('id').where('completed_at', '<', expiry).orderBy('completed_at').limit(1000)).delete();
   }
 
-  async changeStatus(sourceId: string, enabled: boolean) {
-    return this.db.transaction(async tx => {
+  async changeStatus(sourceId: string, enabled: boolean, db: Knex = this.db) {
+    return db.transaction(async tx => {
       const source = await tx<Source>('jarvis_sources').where({ id: sourceId }).forUpdate().first();
       if (!source) return false;
       if (source.status === (enabled ? 'active' : 'disabled')) return true;

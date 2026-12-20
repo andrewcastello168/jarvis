@@ -1,3 +1,7 @@
+import { AdminGuard, AccountController } from './admin/access';
+import { AdminController } from './admin/controller';
+import { ProviderController } from './admin/providers';
+import { CatalogController } from './admin/catalog';
 import { ChannelsController } from './personalization/controller';
 import { InterestRecommendations } from './personalization/recommendations';
 import { ChannelSubscriptions } from './personalization/subscriptions';
@@ -17,7 +21,7 @@ import { MemoryWorker } from './assistant/memory-worker';
 import { DiscoveryController } from './discovery/controller';
 import { DiscoveryPoller } from './discovery/poller';
 import { SecureFeedHttp } from './discovery/http';
-import { InternalJobs } from './internal/jobs';
+import { InternalJobs, JobRunner } from './internal/jobs';
 import { DiscoveryScheduler } from './discovery/scheduler';
 import { RadarController } from './radar/controller';
 import { RadarRanking } from './radar/ranking';
@@ -31,7 +35,7 @@ import { ProactiveEngine } from './proactive/engine';
 import { DeviceService } from './proactive/devices';
 import { DELIVERY_PROVIDER_OVERRIDE, PushDelivery } from './proactive/delivery';
 import { ProactiveScheduler } from './proactive/scheduler';
-import { PluginController } from './plugins/controller';
+import { PluginController, LapseCallback } from './plugins/controller';
 import { PluginRouting } from './plugins/routing';
 import { PLUGIN_ADAPTER_OVERRIDE, PluginService } from './plugins/service';
 import type { AiProvider } from './ai/contracts';
@@ -47,8 +51,8 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ChannelsController, ProactiveController, PluginController, InternalJobs],
-      providers: [AuthService, AuthRateLimit, AccessGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicCollection, TopicWorker, InterestRecommendations, ChannelSubscriptions, InterestValidation,
+      controllers: [HealthController, AdminController, AccountController, CatalogController, ProviderController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ChannelsController, ProactiveController, PluginController, LapseCallback, InternalJobs],
+      providers: [JobRunner, AuthService, AuthRateLimit, AccessGuard, AdminGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicCollection, TopicWorker, InterestRecommendations, ChannelSubscriptions, InterestValidation,
         PluginService, PluginRouting, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
         ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },
         { provide: DiscoveryPoller, inject: [DB, CONFIG],
