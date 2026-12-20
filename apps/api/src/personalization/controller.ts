@@ -4,13 +4,18 @@ import { z } from 'zod';
 import { AccessGuard } from '../auth';
 import { type AuthenticatedRequest, validate, withinRequest } from '../http';
 import { PersonalService } from '../personal';
+import { clock } from '../proactive/config';
 import { ProactiveEngine } from '../proactive/engine';
 import { RadarRanking } from '../radar/ranking';
-import { uuid } from '../schemas';
-import { InterestRecommendations } from './recommendations';
+import { occupationStatus, timezone, uuid } from '../schemas';
+import { InterestRecommendations, maxExclusions } from './recommendations';
 import { ChannelSubscriptions } from './subscriptions';
 import { InterestValidation } from './validation';
 
+const batch = z.strictObject({
+  batch: z.literal(true), occupationStatus: occupationStatus.optional(),
+  occupation: z.string().trim().max(120).optional(), exclude: z.array(z.string().trim().min(1).max(80)).max(maxExclusions).default([]),
+});
 const selection = z.union([z.strictObject({ topicId: uuid }), z.strictObject({ candidate: z.string().max(512) })]);
 
 @Controller('channels')
@@ -32,8 +37,9 @@ export class ChannelsController {
 
   @Post('recommendations')
   @HttpCode(200)
-  recommend(@Req() { identity }: AuthenticatedRequest, @Res({ passthrough: true }) response: Response) {
-    return withinRequest(response, 4500, signal => this.recommendations.get(identity.userId, signal, true));
+  recommend(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    const input = validate(z.union([batch, z.strictObject({}).transform(() => undefined)]), body ?? {});
+    return withinRequest(response, 4500, signal => this.recommendations.get(identity.userId, signal, true, input));
   }
 
   @Post('validate')
@@ -84,23 +90,34 @@ export class ChannelsController {
   @Post('onboarding/selections')
   @HttpCode(200)
   reconcile(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown) {
-    const { selections } = validate(z.strictObject({ selections: z.array(selection).max(30) }), body);
+    const { selections } = validate(z.strictObject({ selections: z.array(selection).max(this.subscriptions.followLimit) }), body);
     return this.subscriptions.reconcile(identity.userId, selections);
   }
 
   @Post('onboarding/complete')
   @HttpCode(200)
-  async complete(@Req() { identity }: AuthenticatedRequest, @Res({ passthrough: true }) response: Response) {
+  async complete(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
     const owner = identity.userId;
+    const input = validate(z.union([z.strictObject({
+      occupationStatus, timezoneAuto: z.boolean().default(false), occupation: z.string().trim().max(120), timezone,
+      briefing: z.boolean(), briefingTime: clock, push: z.boolean(),
+      sourceDiscoveryConsent: z.boolean(), selections: z.array(selection).max(this.subscriptions.followLimit),
+    }), z.strictObject({}).transform(() => undefined)]), body ?? {});
+    if (input) {
+      await this.subscriptions.complete(owner, input);
+      const [profile, preferences] = await Promise.all([this.personal.profile(owner), this.personal.preferences(owner)]);
+      return { ...profile, preferences };
+    }
+    // Older clients have already persisted their draft and still expect an initial briefing.
     const complete = await this.subscriptions.complete(owner);
     if (complete) {
       await withinRequest(response, 2500, async signal => {
         const prefs = await this.personal.preferences(owner);
         if (prefs.privacy.personalization === false) return;
         if (!(await this.subscriptions.list(owner)).some(channel => channel.readiness === 'ready')) return;
-        if (prefs.notifications.briefing) await this.proactive.enqueue(owner);
+        if (this.proactive.automaticEnabled && prefs.notifications.briefing) await this.proactive.enqueue(owner);
         await this.radar.runOne(signal, owner, 'local');
-        if (prefs.notifications.briefing && !signal.aborted) await this.proactive.runOne('briefings', signal, undefined, owner);
+        if (this.proactive.automaticEnabled && prefs.notifications.briefing && !signal.aborted) await this.proactive.runOne('briefings', signal, undefined, owner);
       }).catch(() => { /* A scheduled pass can recover a queued briefing. */ });
     }
     return this.personal.profile(owner);

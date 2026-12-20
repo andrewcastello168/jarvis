@@ -13,6 +13,10 @@ export class Fenced extends Error {}
 export function eligibleTopicJobs(db: Knex, now: Date, review = false) {
   return db<Job>('jarvis_topic_jobs as j').select<Job[]>('j.*').where('j.next_at', '<=', now)
     .where(builder => builder.whereIn('j.state', review ? ['review'] : ['pending', 'retry'])
+      .modify(group => {
+        if (!review) group.orWhere(q => q.where('j.kind', 'coverage').whereIn('j.state', ['complete', 'unavailable'])
+          .whereNot('j.coverage', 'covered').where('j.updated_at', '<=', new Date(+now - 2 * 3_600_000)));
+      })
       .orWhere(inner => inner.where('j.state', 'running').where('j.lease_until', '<=', now)))
     .whereExists(db('jarvis_watchlists as w').join('jarvis_preferences as p', 'p.user_id', 'w.user_id')
       .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true)
@@ -31,17 +35,28 @@ export class TopicJobs {
       const now = new Date();
       const query = eligibleTopicJobs(tx, now, review);
       if (key) query.where('j.key', key);
-      const job = await query.orderBy('j.next_at').orderBy('j.key').forUpdate('j').skipLocked().first();
+      // Give first attempts priority, but let aged retries catch up.
+      const job = await query.orderByRaw(`case when j.state in ('complete', 'unavailable') then 2
+        when j.state = 'pending' or j.next_at < ? then 0 else 1 end`, [new Date(+now - 30 * 60_000)])
+        .orderBy('j.next_at').orderBy('j.key').forUpdate('j').skipLocked().first();
       if (!job) return null;
       const eligible = topicDemand(tx, job).select('w.user_id');
       const actor = (job.requested_by ? await eligible.clone().where('w.user_id', job.requested_by).first() : undefined)
         ?? await eligible.orderBy('w.created_at').orderBy('w.id').first();
       if (!actor) return null;
       const token = randomUUID();
+      // A new scheduled cycle may refresh a completed search. Preserve unfinished
+      // reservations and every checkpoint on retries, pauses and lease recovery.
+      const periodic = job.state === 'complete' || job.state === 'unavailable';
+      if (periodic) {
+        job.checkpoints = Object.fromEntries(Object.entries(job.checkpoints).filter(([step, checkpoint]) =>
+          checkpoint.result === undefined || !(step.startsWith('search:') || step.startsWith('feed:'))));
+      }
       const recovered = job.state === 'running' ? [{ state: 'lease_expired', at: now.toISOString() }] : [];
       await tx('jarvis_topic_jobs').where({ key: job.key }).update({
         state: 'running', lease_token: token, lease_until: new Date(+now + 180_000), updated_at: now,
-        history: JSON.stringify([...job.history, ...recovered].slice(-12)),
+        ...(periodic && { checkpoints: JSON.stringify(job.checkpoints) }),
+        history: JSON.stringify([...job.history, ...recovered, ...(periodic ? [{ state: 'scheduled', at: now.toISOString() }] : [])].slice(-12)),
       });
       return { ...job, token, actor: actor.user_id };
     });

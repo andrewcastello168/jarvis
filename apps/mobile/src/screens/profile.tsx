@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import type { Goal } from '../account';
+import { BackgroundFields, TimezonePicker } from './profile-fields';
+import type { Goal, OccupationStatus } from '../account';
 import { languages } from '../data';
 import { Target } from '../icons';
 import { useAction, useJarvis } from '../state';
@@ -13,25 +14,26 @@ export function ProfileEditor() {
   const action = useAction();
   const profile = account?.profile;
   const [name, setName] = useState(profile?.displayName ?? '');
+  const [status, setStatus] = useState<OccupationStatus>(profile?.occupationStatus ?? 'working');
   const [occupation, setOccupation] = useState(profile?.occupation ?? '');
   const [industry, setIndustry] = useState(profile?.industry ?? '');
   const [description, setDescription] = useState(profile?.description ?? '');
-  const [timezone, setTimezone] = useState(profile?.timezone ?? 'UTC');
+  const [zone, setZone] = useState({ timezone: profile?.timezone ?? 'UTC', timezoneAuto: profile?.timezoneAuto ?? true });
   const [language, setLanguage] = useState(profile?.language ?? 'English');
   return <Screen full>
     <PageHeading title="Edit profile" back={<BackButton />} />
     <View style={styles.form}>
       <Field label="Preferred name" value={name} onChangeText={setName} maxLength={64} />
-      <Field label="Occupation" value={occupation} onChangeText={setOccupation} maxLength={120} />
+      <BackgroundFields status={status} setStatus={setStatus} detail={occupation} setDetail={setOccupation} />
       <Field label="Industry or field" value={industry} onChangeText={setIndustry} maxLength={120} />
       <Field label="About you" value={description} onChangeText={setDescription} maxLength={1000} multiline />
-      <Field label="Timezone" value={timezone} onChangeText={setTimezone} autoCapitalize="none" autoCorrect={false} />
+      <TimezonePicker zone={zone} change={setZone} />
       <Copy weight="bold">Preferred language</Copy>
       <View style={styles.options}>{languages.map(label => <Option key={label} label={label} selected={language === label} onPress={() => setLanguage(label)} />)}</View>
       {!!action.error && <Notice danger text={action.error} />}
-      <Button label={action.busy ? 'Saving…' : 'Save profile'} disabled={action.busy || !name.trim() || !timezone.trim()}
+      <Button label={action.busy ? 'Saving…' : 'Save profile'} disabled={action.busy || !name.trim()}
         onPress={() => action.run(async () => {
-          await saveProfile({ displayName: name, occupation: occupation.trim() || null, industry: industry.trim() || null, description: description.trim() || null, language, timezone });
+          await saveProfile({ displayName: name, occupation: occupation.trim() || null, industry: industry.trim() || null, description: description.trim() || null, language, occupationStatus: status, ...zone });
           if (router.canGoBack()) router.back();
           else router.replace('/personal');
         })} />

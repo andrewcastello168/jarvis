@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import type { ArticleRow } from '../discovery/types';
-import { matching } from '../radar/candidates';
+import { matching, words } from '../radar/candidates';
 import type { Watchlist } from '../radar/types';
 import { subscriptionSignals } from '../topics/signals';
 import { calendarDate } from '../schemas';
@@ -33,6 +33,23 @@ export async function followed(db: Knex, owner: string, stories: Ranked[], chann
       .map(signal => signal.priority));
     return { article, priority };
   }).sort((a, b) => b.priority - a.priority || b.article.score - a.article.score);
+}
+
+// Collapse syndication, headline punctuation changes and minor rewordings.
+// Require several common terms before merging non-identical headlines.
+export function distinctStories(ranked: Ranked[]) {
+  const accepted: { id: string; url: string; terms: Set<string> }[] = [];
+  return ranked.filter(article => {
+    const terms = new Set(words(article.title, 40));
+    for (const earlier of accepted) {
+      if (earlier.id === article.id || earlier.url === article.canonical_url) return false;
+      const overlap = [...terms].filter(word => earlier.terms.has(word)).length;
+      const longest = Math.max(terms.size, earlier.terms.size);
+      if (overlap && (overlap === longest || (overlap >= 4 && overlap / longest >= 0.8))) return false;
+    }
+    accepted.push({ id: article.id, url: article.canonical_url, terms });
+    return true;
+  });
 }
 
 export async function findInsight(db: Knex, owner: string, localDay: string, stories: Ranked[]): Promise<Evidence | undefined> {

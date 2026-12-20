@@ -10,7 +10,8 @@ import { PluginService } from '../plugins/service';
 import { matching, normalized } from '../radar/candidates';
 import { fingerprint } from '../radar/types';
 import { briefingInput } from './briefing';
-import { completedFeed, findInsight, followed, insightView, rankedArticles } from './candidates';
+import { channelMatches } from '../topics/signals';
+import { completedFeed, distinctStories, findInsight, followed, insightView, rankedArticles } from './candidates';
 import { addEvent } from './events';
 import { daysAfter, localInstant, localTime, quietUntil } from './time';
 import { day, hour, policy, settings, type Briefing, type BriefingContent, type Scope, type State } from './types';
@@ -32,6 +33,8 @@ export class ProactiveEngine {
 
   constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
     private readonly brain: BrainService, private readonly context: ContextService, @Optional() private readonly plugins?: PluginService) {}
+
+  get automaticEnabled() { return this.config.proactive.automaticPerDay > 0; }
 
   async enqueue(user: string, now = new Date()) {
     return this.db.transaction(async tx => {
@@ -139,10 +142,16 @@ export class ProactiveEngine {
       const rows = tx<Briefing>('jarvis_briefings').where({ user_id: user, local_date: date });
       let briefing = await rows.clone().whereIn('status', ['queued', 'generating']).orderBy('kind').first();
       if (!briefing) {
+        if (!this.automaticEnabled) { await schedule(tomorrow); return null; }
         if (await rows.clone().where({ kind: 'daily' }).first('id')) { await schedule(tomorrow); return null; }
         if (+now < +due) { await schedule(due); return null; }
         const id = await this.insert(tx, user, date, current.zone, 'daily', now);
         briefing = (await rows.clone().where({ id }).first())!;
+      }
+      // Respect a later delivery time if an interrupted automatic run was rescheduled.
+      if (briefing.kind === 'daily' && briefing.generation_attempts > 0 && +now < +due) {
+        await schedule(due);
+        return null;
       }
       if (briefing.generation_attempts >= 3) {
         await tx('jarvis_briefings').where({ id: briefing.id }).update({ status: 'failed', updated_at: now });
@@ -158,12 +167,17 @@ export class ProactiveEngine {
     if (!work) return 'idle';
     const { current, briefing, date, tomorrow } = work;
     const candidates = current.personalized ? await rankedArticles(this.db, user, now, 3, 70) : [];
+    if (current.personalized && current.channels) {
+      const recent = await channelMatches(this.db, user, now, 12);
+      candidates.push(...recent.filter(item => +(item.published_at ?? item.fetched_at) >= +now - 3 * day &&
+        !candidates.some(row => row.id === item.id)));
+    }
     const matches = await followed(this.db, user, candidates, current.channels);
     const localContext = candidates.length && !current.channels ? await this.context.forRadar(user) : [];
     const contextMatch = (article: typeof candidates[number]) => localContext.some(entry => matching(entry, article) === 'exact');
-    const selected = matches.filter(row => !current.channels || row.priority > 0).sort((a, b) => Number(b.priority > 0) - Number(a.priority > 0)
+    const selected = distinctStories(matches.filter(row => !current.channels || row.priority > 0).sort((a, b) => Number(b.priority > 0) - Number(a.priority > 0)
       || Number(contextMatch(b.article)) - Number(contextMatch(a.article)) || b.article.score - a.article.score)
-      .slice(0, 4).map(row => row.article);
+      .map(row => row.article)).slice(0, 4);
     const input = briefingInput(selected, new Set(matches.filter(row => row.priority).map(row => row.article.id)));
     const insight = current.personalized && current.prefs.personalInsights ? await findInsight(this.db, user, date, selected) : undefined;
     const pluginExecutionId = current.personalized && briefing.kind === 'daily'
@@ -203,7 +217,11 @@ export class ProactiveEngine {
       const content: BriefingContent = { articles: [] };
       if (latest.personalized) {
         if (articles.length) {
-          const eligible = new Set(await completedFeed(tx, user, finished).whereIn('a.id', articles.map(article => article.id)).pluck('a.id'));
+          const ids = articles.map(article => article.id);
+          const eligible = new Set(await completedFeed(tx, user, finished).whereIn('a.id', ids).pluck('a.id'));
+          if (latest.channels && eligible.size < ids.length) {
+            for (const item of await channelMatches(tx, user, finished, 12)) eligible.add(item.id);
+          }
           content.articles = articles.filter(article => eligible.has(article.id));
         }
         if (pluginExecutionId) content.pluginExecutionId = pluginExecutionId;

@@ -6,7 +6,7 @@ import { StyleSheet, View } from 'react-native';
 import { Bell, BookOpen, CalendarClock, CircleDot, Radio, Sparkles } from '../icons';
 import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
-import { BackButton, Button, Copy, Display, Label, LoadingView, Notice, PageHeading, Row, Screen, SectionHeading, StateView, Tag } from '../ui';
+import { BackButton, Button, Copy, Display, ExternalButton, Label, LoadingView, Notice, PageHeading, Row, Screen, SectionHeading, StateView, Tag } from '../ui';
 import { useAiResource } from './ai';
 import { DataError, type Article, type Page } from './discovery';
 import { listenForPushChanges, listenForPushTap } from '../push-platform';
@@ -104,8 +104,10 @@ function BriefingBody({ data }: { data: BriefingData }) {
     {hasUpdates ? <>
       {data.articles.length > 0 && <View style={styles.stack}>
         <SectionHeading title="From Radar" />
-        {data.articles.map(article => <Row key={article.id} icon={Radio} title={article.title}
-          subtitle={[article.source?.name, article.excerpt].filter(Boolean).join('\n')} onPress={() => go({ kind: 'article', id: article.id })} />)}
+        {data.articles.map(article => <View key={article.id}><Row icon={Radio} title={article.title}
+          subtitle={[article.source?.name, article.excerpt].filter(Boolean).join('\n')} onPress={() => go({ kind: 'article', id: article.id })} />
+          {article.url && <ExternalButton label={`Read at ${article.source?.name ?? 'original source'}`} url={article.url} />}
+        </View>)}
       </View>}
       {data.insight && <InsightNote insight={data.insight} />}
       {data.pluginActivity && <PluginCard entry={data.pluginActivity} brief />}

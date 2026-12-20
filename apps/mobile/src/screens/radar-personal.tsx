@@ -6,6 +6,7 @@ import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
 import { Button, Copy, Display, Label, LoadingView, Notice, SectionHeading, StateView, Tag } from '../ui';
 import { useAiResource } from './ai';
+import { useChannels, usePreparingUpdates } from './channels';
 import { ArticleRow, DataError, type Article, type Page } from './discovery';
 
 type Recommendation = { score: number; explanation: string; recommendationType: 'direct' | 'related' | 'exploration'; method: 'ai' | 'mock' | 'heuristic'; seenAt: string | null };
@@ -35,6 +36,26 @@ function Pages({ offset, hasMore, change }: { offset: number; hasMore?: boolean;
     {offset > 0 && <Button label="Previous articles" kind="quiet" onPress={() => change(Math.max(0, offset - perPage))} />}
     {hasMore && <Button label="More articles" kind="quiet" onPress={() => change(offset + perPage)} />}
   </View>;
+}
+
+function EmptyFeed({ explore, refresh }: { explore: () => void; refresh: () => void }) {
+  const { account } = useJarvis();
+  const router = useRouter();
+  const { data, retry, error } = useChannels();
+  const preparing = data?.some(row => row.readiness === 'preparing');
+  const needsPermission = data?.length && !preparing && !account?.preferences.privacy.sourceDiscoveryConsent;
+  usePreparingUpdates(!!preparing, useCallback(() => { retry(); refresh(); }, [retry, refresh]));
+  if (error) return <DataError message={error} retry={retry} />;
+  if (!data) return <LoadingView />;
+  if (preparing) return <StateView icon={Sparkles} title="Preparing your updates"
+    description="Your topics are saved. Stories will appear here as sources are collected."
+    action="Check for updates" onPress={() => { retry(); refresh(); }} />;
+  if (needsPermission) return <StateView icon={Sparkles} title="Your topics are saved."
+    description="No matching stories yet. You can allow JARVIS to find new public sources."
+    action="Discovery settings" onPress={() => router.push('/preference/discovery')} />;
+  return <StateView icon={Sparkles} title={data.length ? 'No new stories yet.' : 'Choose your first topic.'}
+    description={data.length ? 'Your topics are saved. Check back when more stories are available.' : 'Follow topics to see relevant stories here.'}
+    action="Explore interests" onPress={explore} />;
 }
 
 export function ForYou({ latest, explore }: { latest: () => void; explore: () => void }) {
@@ -77,8 +98,7 @@ export function ForYou({ latest, explore }: { latest: () => void; explore: () =>
       {status.queued && !status.schedulerEnabled && <Button label="Check for updates" kind="quiet" onPress={() => { refreshStatus(); refreshFeed(); }} />}
     </View>
     {!feed.data.items.length && !feed.offset && <>
-      <StateView icon={Sparkles} title="Nothing on your Radar yet."
-        description="Updates appear when we find stories from channels you follow." action="Explore interests" onPress={explore} />
+      <EmptyFeed explore={explore} refresh={refreshFeed} />
       <Button label="Browse latest articles" kind="quiet" onPress={latest} />
     </>}
     {feed.data.items.map((article, index) => index === 0 && !feed.offset ? (

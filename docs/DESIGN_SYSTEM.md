@@ -45,6 +45,8 @@ The spacing scale is 4, 8, 12, 16, 24, 32, and 40. Screen padding starts at 22 o
 | Orb and OrbitMark | Vector identity with a soft radial glow, precise orbit lines, and a slow breath. The orb sits on an evergreen surface in both themes. Motion is decorative. |
 | Voice waveform | The visual demonstration responds to the scripted stage and mute controls. Keep the spoken-state equivalent visible as text. |
 
+Use the shared background and time zone pickers for onboarding and account edits. Keep the current selection visible when collapsed. The shared toggle exposes switch state, and topic chips expose selection and removal actions. Use the screen footer for the primary onboarding action. A page replacement fades in only when motion is allowed. On narrow screens the six Radar tabs wrap into equal rows.
+
 ## Accessibility and review
 
 - Validate 4.5:1 contrast for normal text and 3:1 for large text and meaningful icon strokes. Dividers provide structure. Active controls also use labels, shape, or selected state.

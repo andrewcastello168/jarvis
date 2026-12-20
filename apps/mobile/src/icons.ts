@@ -50,3 +50,5 @@ export { default as VolumeX } from 'lucide-react-native/icons/volume-x';
 export { default as WifiOff } from 'lucide-react-native/icons/wifi-off';
 export { default as X } from 'lucide-react-native/icons/x';
 export type { LucideIcon } from 'lucide-react-native';
+export { default as ChevronDown } from 'lucide-react-native/icons/chevron-down';
+export { default as ChevronUp } from 'lucide-react-native/icons/chevron-up';

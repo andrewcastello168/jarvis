@@ -1,5 +1,5 @@
 import type { Knex } from 'knex';
-import { articleQuery, matching } from '../radar/candidates';
+import { articleQuery, matching, shortlist } from '../radar/candidates';
 import type { Signal, Watchlist } from '../radar/types';
 import type { Topic } from './types';
 
@@ -40,4 +40,23 @@ export async function hasSubscriptionArticles(db: Knex, row: ArticleSubscription
   const signals = await subscriptionSignals(db, [row]);
   const recent = await recentSubscriptionArticles(db, signals).select('title', 'excerpt', 'topics', 'attribution_ids');
   return recent.some(item => signals.some(signal => (!strict || signal.kind !== 'related_topic') && matching(signal, item) === 'exact'));
+}
+
+// Read already collected articles between scheduled rankings, including the
+// first Radar visit. No provider, polling, discovery or ranking lease is needed.
+export async function channelMatches(db: Knex, owner: string, now: Date, count: number) {
+  const watches = await db('jarvis_watchlists as w').join('jarvis_profiles as p', 'p.user_id', 'w.user_id')
+    .join('jarvis_preferences as f', 'f.user_id', 'w.user_id')
+    .where({ 'w.user_id': owner, 'w.enabled': true }).whereNotNull('p.onboarded_at')
+    .whereRaw("to_jsonb(p)->>'channel_model' = 'true' and f.privacy->'personalization' is distinct from 'false'::jsonb")
+    .whereNotNull('w.topic_id').select<Watchlist[]>('w.*');
+  if (!watches.length) return [];
+  const signals = (await subscriptionSignals(db, watches)).filter(signal => signal.kind === 'watchlist');
+  const articles = await articleQuery(db, signals, now).whereRaw('coalesce(published_at, fetched_at) <= ?', [now])
+    .whereNotExists(db('jarvis_feedback as b').where({ 'b.user_id': owner })
+      .whereRaw('b.article_id = jarvis_articles.id').where(q => q.whereNotNull('b.dismissed_at').orWhere('b.vote', -1)))
+    .orderByRaw('coalesce(published_at, fetched_at) desc').orderBy('id').limit(600);
+  return shortlist(articles, signals, { count, channels: true, explore: false, votes: new Map(), dismissed: new Set() })
+    .map(({ article, score, reasons, type }) => ({ ...article, score, explanation: reasons[0], recommendation_type: type,
+      method: 'heuristic' as const, seen_at: null }));
 }

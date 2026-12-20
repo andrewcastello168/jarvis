@@ -95,6 +95,11 @@ export class AiLedger {
       if (await records.clone().where({ user_id: userId, request_id: requestId }).first('id')) {
         throw new AiFailure('AI_DUPLICATE_REQUEST', true);
       }
+      if (purpose === 'interest_recommendation') {
+        const usage = await records.clone().where({ user_id: userId, purpose })
+          .where('created_at', '>=', since('daily', now)).count('* as count').first();
+        if (Number(usage?.count) >= this.config.recommendationDaily) throw new AiFailure('AI_RATE_LIMITED', true);
+      }
       const recent = await records.clone().where({ user_id: userId }).where('created_at', '>=', new Date(+now - 60000)).count('* as count').first();
       if (Number(recent?.count) >= this.config.requestsPerMinute) throw new AiFailure('AI_RATE_LIMITED', true);
 

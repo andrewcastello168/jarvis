@@ -69,13 +69,13 @@ export class InterestValidation {
     return row?.privacy?.interestAiConsent === true && row.privacy.personalization !== false;
   }
 
-  async byName(label: string) {
-    const id = await exactTopic(this.db, label) ??
-      (await this.db('jarvis_topics').where({ normalized_name: normalized(label) }).first('id'))?.id;
-    if (id) return this.db<TopicOption>('jarvis_topics').where({ id }).first('id', 'name', 'description');
+  async byName(label: string, db: Knex = this.db) {
+    const id = await exactTopic(db, label) ??
+      (await db('jarvis_topics').where({ normalized_name: normalized(label) }).first('id'))?.id;
+    if (id) return db<TopicOption>('jarvis_topics').where({ id }).first('id', 'name', 'description');
     // Spacing aliases are exact only when the compact spelling is unique.
     const compact = normalized(label).replace(/[ -]/gu, '');
-    const options = await this.db('jarvis_topic_aliases as a').join('jarvis_topics as t', 't.id', 'a.topic_id')
+    const options = await db('jarvis_topic_aliases as a').join('jarvis_topics as t', 't.id', 'a.topic_id')
       .whereRaw("regexp_replace(a.normalized_alias, '[ -]', '', 'g') = ?", [compact])
       .distinct<TopicOption[]>('t.id', 't.name', 't.description').limit(2);
     return options.length === 1 ? options[0] : undefined;
@@ -131,12 +131,14 @@ export class InterestValidation {
     const terms = words(key, 6);
     if (!terms.length) return [];
     const prefix = key.replace(/[\\%_]/g, '\\$&') + '%';
-    return this.db('jarvis_topic_aliases as a').join('jarvis_topics as t', 'a.topic_id', 't.id')
+    const query = terms.map(term => term + ':*').join(' & ');
+    return this.db('jarvis_topics as t').leftJoin('jarvis_topic_aliases as a', 'a.topic_id', 't.id')
       .where(builder => {
-        builder.whereLike('a.normalized_alias', prefix)
-          .orWhereRaw("to_tsvector('simple', a.normalized_alias) @@ to_tsquery('simple', ?)", [terms.map(term => term + ':*').join(' & ')]);
+        builder.whereLike('a.normalized_alias', prefix).orWhereLike('t.normalized_name', prefix)
+          .orWhereRaw("to_tsvector('simple', a.normalized_alias) @@ to_tsquery('simple', ?)", [query])
+          .orWhereRaw("to_tsvector('simple', t.normalized_name) @@ to_tsquery('simple', ?)", [query]);
       }).select<TopicOption[]>('t.id', 't.name', 't.description').groupBy('t.id')
-      .orderByRaw('bool_or(a.normalized_alias like ?) desc', [prefix]).orderBy('t.name').limit(8);
+      .orderByRaw('bool_or(a.normalized_alias like ?) desc nulls last', [prefix]).orderBy('t.name').limit(8);
   }
 
   async validate(owner: string, input: string, signal: AbortSignal) {

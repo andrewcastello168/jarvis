@@ -55,8 +55,9 @@ export class InternalJobs {
         .whereRaw("f.privacy->'personalization' is distinct from 'false'::jsonb").where('r.next_run_at', '<=', now)) };
       case 'proactive': return { due: await this.count(this.db('jarvis_proactive_state').where(q =>
         q.where('next_briefing_at', '<=', now).orWhere('next_alert_at', '<=', now))) };
-      case 'notifications': return { due: await this.count(this.db('jarvis_notification_history').whereIn('state', ['queued', 'submitted'])
-        .where('provider', this.push.mode).where('next_at', '<=', now)) };
+      case 'notifications': return { due: await this.count(this.db('jarvis_notification_history')
+        .where('provider', this.push.mode).where(q => q.whereIn('state', ['queued', 'submitted']).where('next_at', '<=', now)
+          .orWhere(inner => inner.where('state', 'sending').where('lease_until', '<=', now)))) };
     }
   }
 

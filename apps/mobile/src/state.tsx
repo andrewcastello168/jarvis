@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, AppState as NativeAppState, Platform } from 'react-native';
-import { type Account, type AccountPreferences, type Goal, loadAccount, type PreferenceInput, type Profile } from './account';
+import { type Account, type AccountPreferences, type Goal, loadAccount, type PreferenceInput, type Profile, type OnboardingInput } from './account';
 import { errorMessage, SessionClient } from './session';
 import type { AiMetadata, AiUsage } from './brain';
 import { useAppTheme } from './theme';
@@ -32,7 +32,8 @@ type AppState = ReturnType<typeof useAppTheme> & {
   authenticate: (mode: 'login' | 'register', data: { email: string; password: string; displayName?: string }) => Promise<void>;
   logout: (allDevices: boolean) => Promise<void>;
   saveProfile: (input: Partial<Omit<Profile, 'onboardedAt'>>) => Promise<void>;
-  completeOnboarding: () => Promise<void>;
+  justOnboarded: boolean;
+  completeOnboarding: (input: OnboardingInput) => Promise<void>;
   savePreferences: (input: PreferenceInput) => Promise<void>;
   saveGoal: (input: Omit<Goal, 'id'>, id?: string) => Promise<void>;
   removeGoal: (id: string) => Promise<void>;
@@ -62,6 +63,7 @@ export function useAction() {
 }
 
 export function AppProvider({ children }: PropsWithChildren) {
+  const [newOwner, setNewOwner] = useState<string>();
   const [account, setAccount] = useState<Account | null>(null);
   const [client] = useState(() => new SessionClient(() => setAccount(null)));
   const [authReady, setAuthReady] = useState(false);
@@ -90,19 +92,20 @@ export function AppProvider({ children }: PropsWithChildren) {
 
   useEffect(() => { void restore(); }, []);
 
+  const autoZone = account?.profile.timezoneAuto && !!account.profile.onboardedAt;
   const savedZone = account?.profile.timezone;
   useEffect(() => {
-    if (!owner || !online) return;
+    if (!owner || !online || !autoZone) return;
     let active = true;
     let pending = false;
     function syncZone() {
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (!owner || !timezone || timezone === savedZone || pending) return;
       pending = true;
-      void client.requestForUser<Profile>(owner, '/profile', { method: 'PATCH', body: { timezone } })
+      void client.requestForUser<Profile>(owner, '/profile', { method: 'PATCH', body: { timezone, deviceSync: true } })
         .then(profile => {
           if (active) setAccount(current => current?.user.id === owner
-            ? { ...current, profile: { ...current.profile, timezone: profile.timezone } } : current);
+            ? { ...current, profile: { ...current.profile, timezone: profile.timezone, timezoneAuto: profile.timezoneAuto } } : current);
         }).catch(() => { /* Try again on foreground or reconnect. */ }).finally(() => { pending = false; });
     }
     const listener = NativeAppState.addEventListener('change', state => { if (state === 'active') syncZone(); });
@@ -114,7 +117,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       listener.remove();
       if (Platform.OS === 'web' && typeof document !== 'undefined') document.removeEventListener('visibilitychange', visible);
     };
-  }, [client, owner, online, savedZone]);
+  }, [client, owner, online, savedZone, autoZone]);
 
   useEffect(() => {
     let active = true;
@@ -192,15 +195,20 @@ export function AppProvider({ children }: PropsWithChildren) {
     },
     update: recipe => setLocal(current => current && current.owner === owner ? { owner, preview: recipe(current.preview) } : current),
     authenticate: async (mode, data) => {
+      setNewOwner(undefined);
       await client.signIn(mode, data);
       setAccount(await loadAccount(client));
       setRestoreError('');
     },
     logout: allDevices => client.logout(allDevices),
     saveProfile: input => mutate<Profile>('/profile', 'PATCH', input, (current, profile) => ({ ...current, profile })),
-    completeOnboarding: async () => {
-      await client.request('/channels/onboarding/complete', { method: 'POST' });
-      setAccount(await loadAccount(client));
+    justOnboarded: !!owner && newOwner === owner,
+    completeOnboarding: async body => {
+      if (!owner) return;
+      const { preferences, ...profile } = await client.requestForUser<Profile & { preferences: AccountPreferences }>(
+        owner, '/channels/onboarding/complete', { method: 'POST', body });
+      setNewOwner(owner);
+      setAccount(current => current?.user.id === owner ? { ...current, profile, preferences } : current);
     },
     savePreferences: input => mutate<AccountPreferences>('/preferences', 'PATCH', input,
       (current, preferences) => ({ ...current, preferences })),

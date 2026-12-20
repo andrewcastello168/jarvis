@@ -8,10 +8,11 @@ import { ApiError, validate, type AuthenticatedRequest } from '../http';
 import { calendarDate, uuid } from '../schemas';
 import { PluginService } from '../plugins/service';
 import { completedFeed, insightView } from './candidates';
+import { notificationDefaults } from './config';
 import { PushDelivery } from './delivery';
 import { DeviceService, deviceInput } from './devices';
 import { ProactiveEngine } from './engine';
-import { localInstant, localTime } from './time';
+import { daysAfter, localInstant, localTime } from './time';
 import { activeFamily, day, settings, type Briefing, type Event } from './types';
 
 const pageSchema = z.strictObject({ offset: z.coerce.number().int().min(0).max(1000).default(0), limit: z.coerce.number().int().min(1).max(30).default(20) });
@@ -55,10 +56,10 @@ export class ProactiveController {
   async latest(@Req() { identity }: AuthenticatedRequest) {
     const current = await settings(this.db, identity.userId);
     const now = new Date();
-    const schedulerEnabled = this.config.proactive.enabled || !!this.config.cronSecret;
+    const schedulerEnabled = this.config.proactive.automaticPerDay > 0 && (this.config.proactive.enabled || !!this.config.cronSecret);
     const insight = current?.personalized && current.prefs.personalInsights ? await this.latestInsight(identity.userId) : null;
     if (!current?.prefs.briefing) return { state: 'disabled', briefing: null, nextAt: null, insight, schedulerEnabled,
-      briefingLocalTime: current?.prefs.briefingTime ?? '07:00' };
+      briefingLocalTime: current?.prefs.briefingTime ?? notificationDefaults.briefingTime };
     const { day: date } = localTime(now, current.zone);
     const row = await this.briefings(identity.userId, now).where({ local_date: date }).orderBy('created_at', 'desc').orderBy('kind', 'desc').first();
     const previous = row?.status !== 'ready' ? await this.briefings(identity.userId, now)
@@ -66,7 +67,7 @@ export class ProactiveController {
     return {
       previous: previous ? summary(previous) : null,
       state: row?.status ?? 'waiting', briefing: row ? await this.briefingView(row, current.personalized) : null, insight,
-      nextAt: localInstant(date, current.prefs.briefingTime, current.zone), schedulerEnabled, briefingLocalTime: current.prefs.briefingTime,
+      nextAt: localInstant(row?.status === 'ready' ? daysAfter(date, 1) : date, current.prefs.briefingTime, current.zone), schedulerEnabled, briefingLocalTime: current.prefs.briefingTime,
     };
   }
 
@@ -151,7 +152,7 @@ export class ProactiveController {
         .orderBy('created_at', 'desc').first('state', 'provider', 'updated_at'),
       settings(this.db, identity.userId),
     ]);
-    return { mode: this.delivery.mode, briefingLocalTime: current?.prefs.briefingTime ?? '07:00',
+    return { mode: this.delivery.mode, briefingLocalTime: current?.prefs.briefingTime ?? notificationDefaults.briefingTime,
       briefingAiAvailable: this.config.proactive.briefingAiEnabled, activeDevices: Number(count?.total ?? 0),
       latestAttempt: last ? { state: last.state === 'sending' ? 'queued' : last.state, mode: last.provider, updatedAt: last.updated_at } : null };
   }

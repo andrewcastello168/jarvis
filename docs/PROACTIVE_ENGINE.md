@@ -1,15 +1,15 @@
 # Proactive Engine
 
-V1 briefings filter eligible Radar articles by canonical channel and support an initial briefing for opted-in users when content is already available. The selection, local scheduling, and delivery path are described in [V1 Personalization](PERSONALIZATION.md).
+V1 briefings filter eligible Radar articles by canonical channel and include eligible collected stories while ranking is pending. The selection, local scheduling, and delivery path are described in [V1 Personalization](PERSONALIZATION.md).
 
 The worker reads existing, qualified Radar recommendations, profile timezone, watchlists, preferences, goals and project data. It reuses the Context Engine's local Radar projection for interests and eligible confirmed memory. It performs no RSS polling, topic expansion or Radar rescoring.
 
 ## Daily generation
 
-- Daily briefings are disabled until a user enables them. The default local time is 07:00. The profile timezone controls scheduling. A spring-forward gap runs at the first valid minute after the gap. The first occurrence of a repeated time governs fall-back. Uniqueness on owner, local date and kind also protects repeated runs and timezone changes.
+- Daily briefings are disabled until a user enables them. The default local time is 07:00. A saved notification time overrides the installation default. The profile IANA timezone controls scheduling. Manual time zones survive device changes. A spring-forward gap runs at the first valid minute after the gap. The first occurrence of a repeated time governs fall-back. Uniqueness on owner, local date and kind also protects repeated runs and timezone changes.
 - Durable PostgreSQL state holds the next eligible times, an input revision, a 90-second lease and a request ID. Workers claim with `FOR UPDATE SKIP LOCKED`. Before applying output, the worker checks the revision, consent and active account again. A stale generation can recover locally without replaying inference.
 - The schedule processes the current local day. A missed day does not generate old notifications. Manual refresh enqueues work, uses a separate request when regenerating, and permits one regeneration per local day with a six-hour cooldown. The initial manual request can fill an ungenerated day before its scheduled time. A regeneration creates no additional daily notification.
-- Selection takes at most four owned, non-expired recommendations from the last three days. It excludes exploration, dismissed articles and downvotes. Exact watchlist and eligible local context matches inform ordering. Article links resolve against the shared public collection at read time. A quiet briefing is persisted even when the account suppresses its notification.
+- Selection takes at most four qualifying articles from the last three days. Channel accounts use exact subscription matches. Matching URLs, repeated IDs and substantially overlapping headlines are collapsed before selection. It excludes exploration, dismissed articles and downvotes. Exact watchlist and eligible local context matches inform ordering. Article links resolve against the shared public collection at read time. A quiet briefing is persisted even when the account suppresses its notification.
 - A personal insight may reference a goal with a recorded target date in the next three days, an exact article match to an active project, or multiple recent matches to a high-priority watchlist topic. References are checked again when rendered. The server never infers a deadline. The app can suggest a next step without changing external or personal data.
 
 ## AI and cost

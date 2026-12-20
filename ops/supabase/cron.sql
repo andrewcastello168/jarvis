@@ -37,7 +37,9 @@ $$;
 revoke all on function jarvis.dispatch_v1_job(text) from public;
 
 -- Check only queue eligibility here. The API still validates demand and claims leases itself.
-select cron.schedule('jarvis-v1-topics', '45 * * * *', $job$
+-- A cheap SQL check every five minutes prioritizes new demand and lease recovery.
+-- Incomplete coverage becomes eligible two hours after a completed pass. Retries retain checkpoints.
+select cron.schedule('jarvis-v1-topics', '*/5 * * * *', $job$
   select jarvis.dispatch_v1_job('topics') where exists (
     select 1 from jarvis.jarvis_topic_jobs j
     join jarvis.jarvis_watchlists w on w.enabled and w.discovery_key is not null
@@ -46,13 +48,26 @@ select cron.schedule('jarvis-v1-topics', '45 * * * *', $job$
     join jarvis.jarvis_users u on u.id = w.user_id and u.status = 'active'
     join jarvis.jarvis_preferences p on p.user_id = w.user_id and p.privacy->'sourceDiscoveryConsent' = 'true'::jsonb
     where j.next_at <= now()
-      and (j.state in ('pending', 'retry') or (j.state = 'running' and j.lease_until <= now()))
+      and (j.kind <> 'resolve' or not exists (
+        select 1 from jarvis.jarvis_profiles pr where pr.user_id = w.user_id and pr.channel_model))
+      and (j.state in ('pending', 'retry') or (j.state = 'running' and j.lease_until <= now())
+        or (j.kind = 'coverage' and j.state in ('complete', 'unavailable') and j.coverage <> 'covered'
+          and j.updated_at <= now() - interval '2 hours'))
   )
 $job$);
 select cron.schedule('jarvis-v1-discovery', '0 * * * *', $$select jarvis.dispatch_v1_job('discovery')$$);
 select cron.schedule('jarvis-v1-radar', '10 * * * *', $$select jarvis.dispatch_v1_job('radar')$$);
-select cron.schedule('jarvis-v1-proactive', '20 * * * *', $$select jarvis.dispatch_v1_job('proactive')$$);
-select cron.schedule('jarvis-v1-notifications', '30 * * * *', $$select jarvis.dispatch_v1_job('notifications')$$);
+select cron.schedule('jarvis-v1-proactive', '*/5 * * * *', $job$
+  select jarvis.dispatch_v1_job('proactive') where exists (
+    select 1 from jarvis.jarvis_proactive_state where next_briefing_at <= now() or next_alert_at <= now()
+  )
+$job$);
+select cron.schedule('jarvis-v1-notifications', '2-59/5 * * * *', $job$
+  select jarvis.dispatch_v1_job('notifications') where exists (
+    select 1 from jarvis.jarvis_notification_history where (state in ('queued', 'submitted') and next_at <= now())
+      or (state = 'sending' and lease_until <= now())
+  )
+$job$);
 select cron.schedule('jarvis-v1-cleanup', '0 20 * * *', $job$
   do $cleanup$
   declare report jsonb;

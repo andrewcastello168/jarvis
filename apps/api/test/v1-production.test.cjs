@@ -284,14 +284,14 @@ test('only a verified source can update article metadata, and prune protects sav
   assert.equal(await db('jarvis_articles').where({ canonical_url: undated.canonicalUrl }).first(), undefined);
 });
 
-test('global time follows the current IANA timezone and transient briefing failure retries the daily row', async () => {
+test('personal time follows the current IANA timezone and transient briefing failure retries the daily row', async () => {
   const now = new Date(Date.now() + day);
   now.setUTCHours(14, 0, 0, 0);
   await mine('/profile', 'PATCH', { timezone: 'Asia/Jakarta' });
   await mine('/preferences', 'PATCH', { notifications: { briefing: true, briefingTime: '05:23', skipQuietBriefing: false } });
   const profile = await (await mine('/profile')).json();
   assert.equal(profile.timezone, 'Asia/Jakarta');
-  assert.equal((await (await mine('/briefings/latest')).json()).briefingLocalTime, '07:00');
+  assert.equal((await (await mine('/briefings/latest')).json()).briefingLocalTime, '05:23');
   await db.raw("alter table jarvis_notifications add constraint fixture_failure check (kind <> 'briefing') not valid");
   const engine = app.get(ProactiveEngine);
   try {

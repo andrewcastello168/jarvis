@@ -21,7 +21,7 @@ All six tables have non-null `created_at` and `updated_at` as `timestamptz`, def
 | --- | --- | --- |
 | `jarvis_users` | `id uuid`, `email varchar(254)`, `password_hash text`, `status varchar(12)` | PK `id`. Unique normalized email with lowercase/trim check. Status is active or disabled. Password hash is required. |
 | `jarvis_sessions` | `id uuid`, `user_id`, `family_id uuid`, `refresh_token_hash varchar(64)`, `device_label varchar(80)?`, `expires_at timestamptz`, `rotated_at timestamptz?`, `revoked_at timestamptz?` | PK `id`. Unique SHA-256 token digest. Index `(user_id, family_id)` and expiration index. Partial unique index allows only one unrotated, unrevoked generation per user and family. |
-| `jarvis_profiles` | `user_id`, `display_name varchar(64)`, `occupation varchar(120)?`, `description varchar(1000)?`, `language varchar(32)`, `timezone varchar(80)`, `onboarded_at timestamptz?` | PK/FK `user_id`. Display name must be nonblank. API validates supported language and IANA timezone. A completion timestamp is the authoritative onboarding state. |
+| `jarvis_profiles` | `user_id`, `display_name varchar(64)`, `occupation varchar(120)?`, `occupation_status varchar(20)?`, `timezone_auto boolean`, `description varchar(1000)?`, `language varchar(32)`, `timezone varchar(80)`, `onboarded_at timestamptz?` | PK/FK `user_id`. Display name must be nonblank. API validates supported language and IANA timezone. A completion timestamp is the authoritative onboarding state. |
 | `jarvis_interests` | `id uuid`, `user_id`, `topic varchar(80)`, `normalized_topic varchar(240)`, `priority smallint`, `origin varchar(12)`, `active boolean` | PK `id`. Unique `(user_id, normalized_topic)` after NFKC, whitespace normalization, and lowercasing in the API. Priority 1–5. Origin onboarding, manual, or AI. Creation APIs assign the first two origins. |
 | `jarvis_goals` | `id uuid`, `user_id`, `title varchar(120)`, `description varchar(1000)?`, `priority smallint`, `status varchar(12)`, `target_date date?` | PK `id`. Nonblank title, priority 1–5, active/paused/completed status. Index `(user_id, status)`. A user can reuse goal titles. |
 | `jarvis_preferences` | `user_id`, `theme varchar(12)`, `notifications jsonb`, `discovery jsonb`, `privacy jsonb`, `voice jsonb` | PK/FK `user_id`. Theme dark/light/system. Each preferences value is an object. API accepts documented keys and merges changes under a row lock. |
@@ -218,3 +218,8 @@ Lapse remains an independent service. Phase 6A uses a mock while the proposed de
 ## Production V1
 
 The V1 forward migration adds global briefing policy, bounded generation retry and AI ranking counters, and reference-safe article cleanup. Prepare the isolated schema and database roles before running migrations. [Production operation](PRODUCTION_V1.md)
+
+
+Migration 13 adds canonical catalog data and channel onboarding support. Migration 14 adds nullable `jarvis_profiles.occupation_status` and `timezone_auto` (default true to retain device sync). The public `jarvis_backgrounds` dictionary has a name primary key and a text array of aliases. The API reads this dictionary and keeps manual entries on their owner's profile. No PostgreSQL search extension is required.
+
+The per-account wall time lives in `jarvis_preferences.notifications.briefingTime`. Older rows inherit the global policy. Existing unique indexes protect channel subscriptions, shared work keys, and briefing history. The new experience reuses the same queues, data ownership and retention policies.

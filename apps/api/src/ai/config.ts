@@ -39,6 +39,7 @@ const envSchema = z.object({
   JARVIS_AI_USER_MONTHLY_MICROS: z.coerce.number().int().min(0).max(1_000_000_000).default(10_000_000),
   JARVIS_AI_APP_DAILY_MICROS: z.coerce.number().int().min(0).max(1_000_000_000).default(10_000_000),
   JARVIS_AI_APP_MONTHLY_MICROS: z.coerce.number().int().min(0).max(1_000_000_000).default(100_000_000),
+  JARVIS_INTEREST_AI_DAILY: z.coerce.number().int().min(0).max(100).default(5),
   JARVIS_AI_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(8),
   JARVIS_AI_USER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(1),
   JARVIS_AI_APP_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(8),
@@ -82,6 +83,7 @@ export function readAiConfig(env: NodeJS.ProcessEnv) {
     mode, models, routes, key: value.JARVIS_INFERHUB_API_KEY || undefined,
     userDaily: value.JARVIS_AI_USER_DAILY_MICROS, userMonthly: value.JARVIS_AI_USER_MONTHLY_MICROS,
     appDaily: value.JARVIS_AI_APP_DAILY_MICROS, appMonthly: value.JARVIS_AI_APP_MONTHLY_MICROS,
+    recommendationDaily: value.JARVIS_INTEREST_AI_DAILY,
     requestsPerMinute: value.JARVIS_AI_REQUESTS_PER_MINUTE,
     userConcurrency: value.JARVIS_AI_USER_CONCURRENCY, appConcurrency: value.JARVIS_AI_APP_CONCURRENCY,
   };

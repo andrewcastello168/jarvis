@@ -14,6 +14,8 @@ Radar watchlists remain private and work with free text and source subscriptions
 
 The per-account new-topic nomination cap counts distinct resolution requests first attributed to that account. It defaults to 20. A user who already follows a canonical topic can retain old equivalent labels as separate local watchlist entries. Only one enabled subscription can hold that canonical topic for the same owner.
 
+New subscriptions reuse one coverage key per topic. Pending work and aged retries take priority over routine checks. Incomplete coverage is eligible again after two hours of continued demand. A scheduled pass refreshes settled search and feed checks while preserving uncertain requests and expansion work. Lease recovery and retries retain checkpoints. Search remains separately opt-in, provider-dependent and subject to per-account and application quotas.
+
 ## Endpoints
 
 | Endpoint | Contract |

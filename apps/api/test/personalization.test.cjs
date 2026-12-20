@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const { randomBytes, randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { after, before, test } = require('node:test');
 const knex = require('knex');
@@ -81,7 +83,7 @@ before(async () => {
   [cyber] = await db('jarvis_topics').insert({ name: 'Cybersecurity', normalized_name: 'cybersecurity' }).returning('*');
   await db('jarvis_topic_aliases').insert({ topic_id: cyber.id, normalized_alias: 'cybersecurity', label: 'Cybersecurity', origin: 'canonical' });
   [oldTravel] = await db('jarvis_topics').insert({ name: 'Wisata', normalized_name: 'wisata' }).returning('id');
-  assert.deepEqual((await db.migrate.latest())[1], [migration]);
+  assert.deepEqual((await db.migrate.latest())[1], [migration, '202612200014_backgrounds.cjs']);
   app = await createApp(db, config, true, provider);
   await app.listen(0, '127.0.0.1');
   origin = await app.getUrl();
@@ -273,4 +275,197 @@ test('profile edits do not overwrite subscriptions, invalid AI remains uncached 
   assert.equal(calls.length, before + 1);
   await db('jarvis_profiles').where({ user_id: owner.userId }).update({ interest_window: new Date(), interest_requests: 20 });
   await json(owner, '/channels/validate', 'POST', { name: 'Photography' }, 429);
+});
+
+const finish = (user, values = {}, status = 200) => json(user, '/channels/onboarding/complete', 'POST', {
+  occupationStatus: 'student', occupation: 'Marine ecology and habitat restoration',
+  timezone: 'America/New_York', timezoneAuto: false, briefing: true, briefingTime: '06:17',
+  push: false, sourceDiscoveryConsent: true, selections: [], ...values,
+}, status);
+const batch = (user, occupation, exclude = []) => json(user, '/channels/recommendations', 'POST',
+  { batch: true, occupation, occupationStatus: 'working', exclude });
+
+test('hosted SQL checks all three queues on the migrated schema without dispatching network calls', async () => {
+  const sql = readFileSync(resolve(__dirname, '../../../ops/supabase/cron.sql'), 'utf8');
+  const guards = [...sql.matchAll(/select jarvis\.dispatch_v1_job\('([a-z]+)'\) where exists \(([\s\S]*?)\n  \)\n\$job\$/g)];
+  assert.deepEqual(guards.map(match => match[1]), ['topics', 'proactive', 'notifications']);
+  for (const [, , guard] of guards) {
+    const result = await db.raw('select exists (' + guard.replaceAll('jarvis.jarvis_', 'jarvis_') + ') as due');
+    assert.equal(typeof result.rows[0].due, 'boolean');
+  }
+});
+
+test('background aliases, token prefixes and typos use public labels only, with manual text and a fixed IANA zone', async () => {
+  const owner = await signup('BackgroundFixture');
+  const start = calls.length;
+  for (const query of ['soft eng', 'SWE', 'softw eng', 'sofware enginer']) {
+    assert.equal((await json(owner, '/profile/backgrounds?q=' + encodeURIComponent(query)))[0], 'Software Engineer');
+  }
+  assert.deepEqual(await json(owner, '/profile/backgrounds?q=x'), []);
+  await json(null, '/profile/backgrounds?q=SWE', 'GET', undefined, 401);
+  const zones = await json(owner, '/profile/timezones');
+  for (const zone of ['UTC', 'America/New_York', 'Asia/Kolkata', 'Europe/Kyiv']) assert.ok(zones.includes(zone), zone);
+  assert.equal((await json(owner, '/preferences')).notifications.briefingTime, '07:00');
+  await finish(owner, { timezone: '+05:30' }, 400);
+  await finish(owner, { briefingTime: '24:01' }, 400);
+  const manual = await finish(owner, { briefing: false, push: true });
+  assert.equal(manual.occupationStatus, 'student');
+  assert.equal(manual.occupation, 'Marine ecology and habitat restoration');
+  assert.equal(manual.timezoneAuto, false);
+  const stale = await json(owner, '/profile', 'PATCH', { timezone: 'Europe/Paris', deviceSync: true });
+  assert.equal(stale.timezone, 'America/New_York');
+  assert.equal(stale.timezoneAuto, false);
+  assert.equal((await finish(owner, { selections: [{ candidate: 'expired' }] })).timezone, 'America/New_York');
+  assert.equal(manual.preferences.notifications.push, true);
+  assert.equal((await json(owner, '/briefings/latest')).state, 'disabled');
+  assert.deepEqual(await json(budi, '/profile/backgrounds?q=marine'), []);
+  assert.equal(calls.length, start);
+  assert.equal((await db('jarvis_profiles').where({ user_id: legacy }).first()).occupation_status, null);
+});
+
+test('hybrid batches deduplicate, preserve the catalog, honor consent and stop at five ledger admissions', async t => {
+  const owner = await signup('HybridFixture', '', '', { interestAiConsent: true });
+  const previous = config.interests.target;
+  t.after(() => { config.interests.target = previous; });
+  config.interests.target = readConfig({ JARVIS_JWT_SECRET: randomBytes(32).toString('hex') }).interests.target;
+  const count = () => db('jarvis_topics').count('* as total').first();
+  const before = await count();
+  const initial = calls.length;
+  // A master-data alias typed manually must get the same batch as the selected label.
+  await db('jarvis_backgrounds').where({ name: 'Software Engineer' }).update({
+    aliases: db.raw("array_append(aliases, 'SW Engineer')"),
+  });
+  const first = await batch(owner, 'SWE');
+  assert.equal(calls.at(-1).occupation, 'software engineer');
+  assert.equal(first.recommended.length, 10);
+  assert.equal(first.followLimit, 30);
+  assert.ok(first.recommended.some(row => row.name === 'Software Engineering' && row.id));
+  assert.ok(first.recommended.some(row => row.candidate));
+  const names = first.recommended.map(row => row.name);
+  for (const role of ['Software Engineer', 'SW Engineer', 'Soft Eng']) {
+    assert.deepEqual((await batch(owner, role)).recommended.map(row => row.name), names);
+  }
+  assert.equal(calls.length, initial + 1);
+  const second = await batch(owner, 'Software Engineer', names);
+  assert.equal(second.recommended.length, 10);
+  assert.equal(new Set([...names, ...second.recommended.map(row => row.name)]).size, 20);
+  assert.ok((await json(owner, '/channels/search?q=Film')).length);
+  for (const job of ['Doctor', 'Teacher', 'Accountant', 'Data Scientist']) {
+    assert.equal((await batch(owner, job)).recommended.length, 10);
+  }
+  assert.equal(calls.length, initial + 5);
+  assert.equal((await db('jarvis_token_usage').where({ user_id: owner.userId, purpose: 'interest_recommendation' })).length, 5);
+  assert.deepEqual(await count(), before);
+  assert.deepEqual(await json(owner, '/channels'), []);
+  assert.equal((await json(owner, '/profile')).occupation, null);
+  assert.equal((await batch(steven, 'Private project at Acme')).recommended.length, 10);
+  assert.equal(calls.length, initial + 5);
+});
+
+test('atomic completion rolls back on invalid selections and replays safely with immediate articles and one shared discovery job', async () => {
+  const owner = await signup('AtomicFixture');
+  const peer = await signup('PeerFixture');
+  const draft = await validate(owner, 'Street Photography');
+  const other = await validate(peer, 'Street Photography');
+  const newTopic = { candidate: draft.selection.candidate };
+  await finish(owner, { selections: [newTopic, { topicId: randomUUID() }] }, 404);
+  assert.equal((await json(owner, '/profile')).onboardedAt, null);
+  assert.equal((await json(owner, '/preferences')).notifications.briefing, false);
+  assert.equal(await db('jarvis_topics').where({ normalized_name: 'street photography' }).first(), undefined);
+  const values = { selections: [{ topicId: cyber.id }, newTopic, newTopic] };
+  const [a, b] = await Promise.all([finish(owner, values), finish(owner, values),
+    finish(peer, { selections: [{ candidate: other.selection.candidate }] })]);
+  assert.equal(a.onboardedAt, b.onboardedAt);
+  const rows = await json(owner, '/channels');
+  assert.equal(rows.length, 2);
+  const pending = rows.find(row => row.name === 'Street Photography');
+  assert.equal(pending.readiness, 'preparing');
+  assert.equal((await json(peer, '/channels'))[0].topicId, pending.topicId);
+  assert.equal((await db('jarvis_feed').where({ user_id: owner.userId })).length, 0);
+  assert.deepEqual((await json(owner, '/radar/feed')).items.map(row => row.id), [articleId]);
+  assert.deepEqual((await json(peer, '/radar/feed')).items, []);
+  assert.equal((await db('jarvis_briefings').where({ user_id: owner.userId })).length, 0);
+  const key = coverageKey(pending.topicId);
+  assert.equal((await db('jarvis_topic_jobs').where({ key })).length, 1);
+  const jobs = new TopicJobs(db, config);
+  const claimed = (await Promise.all([jobs.claim(key), jobs.claim(key)])).filter(Boolean);
+  assert.equal(claimed.length, 1);
+  const checkpoint = await jobs.reserve(claimed[0], 'search:completed');
+  await jobs.checkpoint(claimed[0], 'search:completed', []);
+  const uncertain = await jobs.reserve(claimed[0], 'search:uncertain');
+  await jobs.pause(claimed[0]);
+  const resumed = await jobs.claim(key);
+  assert.equal((await jobs.reserve(resumed, 'search:completed')).id, checkpoint.id);
+  await jobs.finish(resumed, 'unavailable', { coverage: 'missing' });
+  assert.equal(await jobs.claim(key), null);
+  await db('jarvis_topic_jobs').where({ key }).update({ updated_at: new Date(Date.now() - 121 * 60000) });
+  const next = await jobs.claim(key);
+  assert.ok(next);
+  assert.equal((await jobs.reserve(next, 'search:completed')).replay, false);
+  assert.equal((await jobs.reserve(next, 'search:uncertain')).id, uncertain.id);
+  await jobs.finish(next, 'complete', { coverage: 'covered' });
+  const { source_id } = await db('jarvis_articles').where({ id: articleId }).first();
+  await db('jarvis_topic_sources').insert({ source_id, topic_id: pending.topicId, score: 90, facets: [], evidence: [],
+    origin: 'operator', validated_at: new Date() });
+  assert.equal((await json(peer, '/channels'))[0].readiness, 'preparing');
+  await db('jarvis_articles').insert({ source_id, attribution_ids: [source_id], canonical_url: 'https://security.example/photo',
+    title: 'Street photography techniques', excerpt: 'Photographers share their tips.', topics: ['street photography'],
+    fetched_at: new Date(), identity_keys: [randomUUID().replaceAll('-', '').repeat(2)] });
+  assert.equal((await json(peer, '/channels'))[0].readiness, 'ready');
+  assert.equal((await json(peer, '/radar/feed')).items[0].title, 'Street photography techniques');
+  assert.equal((await db('jarvis_topic_jobs').where({ key })).length, 1);
+  assert.equal((await db('jarvis_polling_logs')).length, 0);
+});
+
+test('per-account wall time, quiet days, disabling, overlapping stories and concurrent same-day rescheduling', async t => {
+  const { ProactiveEngine } = require('../dist/proactive/engine');
+  const { localTime, localInstant, daysAfter } = require('../dist/proactive/time');
+  const owner = await signup('ScheduleFixture');
+  const actor = owner.userId;
+  const engine = app.get(ProactiveEngine);
+  const run = moment => engine.runOne('briefings', new AbortController().signal, moment, actor);
+  await finish(owner, { selections: [{ topicId: cyber.id }] });
+  const zone = 'America/New_York';
+  const date = daysAfter(localTime(new Date(), zone).day, 1);
+  const due = localInstant(date, '06:17', zone);
+  const story = await db('jarvis_articles').where({ id: articleId }).first();
+  await db('jarvis_articles').insert([1, 2].map(n => ({
+    source_id: story.source_id, attribution_ids: [story.source_id], topics: ['cybersecurity'], fetched_at: new Date(),
+    title: 'Cybersecurity research maps five emerging risks' + (n === 2 ? ' today!' : ''),
+    canonical_url: 'https://security.example/overlap-' + n, excerpt: 'A public source excerpt.',
+    identity_keys: [randomUUID().replaceAll('-', '').repeat(2)],
+  })));
+  assert.equal(await run(new Date(+due - 60000)), 'idle');
+  assert.equal(+(await db('jarvis_proactive_state').where({ user_id: actor }).first()).next_briefing_at, +due);
+  assert.deepEqual((await Promise.all([run(due), run(due)])).sort(), ['idle', 'ready']);
+  await json(owner, '/preferences', 'PATCH', { notifications: { briefingTime: '09:45' } });
+  assert.equal(await run(localInstant(date, '09:45', zone)), 'idle');
+  const history = (await json(owner, '/briefings')).items;
+  assert.equal(history.length, 1);
+  const detail = await json(owner, '/briefings/' + history[0].id);
+  assert.equal(detail.articles.length, 2);
+  assert.ok(detail.articles.every(article => article.url.startsWith('https://security.example/')));
+  assert.equal((await db('jarvis_notifications').where({ user_id: actor, kind: 'briefing' })).length, 1);
+  assert.equal((await db('jarvis_notification_history').where({ user_id: actor })).length, 0);
+  const maximum = config.proactive.automaticPerDay;
+  t.after(() => { config.proactive.automaticPerDay = maximum; });
+  config.proactive.automaticPerDay = 0;
+  assert.equal(await run(localInstant(daysAfter(date, 1), '09:45', zone)), 'idle');
+  config.proactive.automaticPerDay = maximum;
+  await json(owner, '/preferences', 'PATCH', { notifications: { briefing: false } });
+  assert.equal(await run(localInstant(daysAfter(date, 2), '09:45', zone)), 'idle');
+  assert.equal((await json(owner, '/briefings')).items.length, 1);
+});
+
+test('a shared follow cap permits repeat follows and existing users, with no legacy route bypass', async t => {
+  const owner = await signup('LimitFixture');
+  const limit = config.interests.followLimit;
+  t.after(() => { config.interests.followLimit = limit; });
+  config.interests.followLimit = 1;
+  await finish(owner, { selections: [{ topicId: cyber.id }] });
+  const prior = await follow(owner, { topicId: cyber.id });
+  assert.equal((await follow(owner, { topicId: cyber.id })).id, prior.id);
+  await json(owner, '/channels', 'POST', { topicId: oldTravel.id }, 409);
+  await json(owner, '/radar/watchlists', 'POST', { topic: 'Travel' }, 409);
+  assert.ok((await json(steven, '/channels')).length > 1);
 });

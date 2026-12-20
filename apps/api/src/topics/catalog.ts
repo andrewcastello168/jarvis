@@ -20,6 +20,14 @@ export function topicDemand(db: Knex, job: Pick<Job, 'kind' | 'key' | 'topic_id'
     : demand.where('w.topic_id', job.topic_id);
 }
 
+// Call after locking the owner. Existing subscribers above a lowered limit keep their topics.
+export async function requireFollowSlot(db: Knex, owner: string, limit: number) {
+  const row = await db('jarvis_watchlists').where({ user_id: owner, enabled: true }).whereNotNull('topic_id')
+    .count('* as total').first();
+  if (Number(row?.total) >= limit) throw new ApiError(409, 'INTEREST_LIMIT',
+    `You can follow up to ${limit} topics. Unfollow one to add another.`);
+}
+
 export async function exactTopic(db: Knex, label: string): Promise<string | null> {
   const row = await db('jarvis_topic_aliases').where({ normalized_alias: normalized(label) }).first('topic_id');
   return row?.topic_id ?? null;
@@ -129,6 +137,7 @@ export class TopicCatalog {
       if (topicId) {
         const other = await tx<Subscription>('jarvis_watchlists').where({ user_id: owner, enabled: true, topic_id: topicId }).whereNot({ id }).first('id');
         if (other) throw duplicate();
+        if (!current.topic_id) await requireFollowSlot(tx, owner, this.config.interests.followLimit);
         await mine.update({ topic_id: topicId, discovery_key: normalized(label) });
         const topic = await tx<Topic>('jarvis_topics').where({ id: topicId }).first();
         const covered = topic && assessCoverage(topic.facets, await freshMappings(tx, topicId).select('m.facets')).state === 'covered';

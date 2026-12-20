@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, ChevronRight, CircleAlert, type LucideIcon, Wi
 import { type ComponentRef, type PropsWithChildren, type ReactNode, useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet,
-  Text, TextInput, type TextInputProps, type TextProps, View, type ViewStyle,
+  Text, TextInput, useWindowDimensions, type TextInputProps, type TextProps, View, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useJarvis } from './state';
@@ -42,8 +42,8 @@ export function Rule() {
   return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border }} />;
 }
 
-export function Button({ label, accessibilityLabel, selected, onPress, icon: Icon, kind = 'primary', disabled = false, style }: {
-  label: string; accessibilityLabel?: string; selected?: boolean; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'outline' | 'quiet';
+export function Button({ label, accessibilityLabel, expanded, selected, onPress, icon: Icon, kind = 'primary', disabled = false, style }: {
+  label: string; accessibilityLabel?: string; expanded?: boolean; selected?: boolean; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'outline' | 'quiet';
   disabled?: boolean; style?: ViewStyle;
 }) {
   const { colors } = useJarvis();
@@ -51,11 +51,11 @@ export function Button({ label, accessibilityLabel, selected, onPress, icon: Ico
   const [focused, setFocused] = useState(false);
   const primary = kind === 'primary';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected }} disabled={disabled} onFocus={() => setFocused(true)}
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected, expanded }} disabled={disabled} onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)} onPress={() => { tactile(); onPress(); }}
       style={({ pressed }) => [styles.button, {
         backgroundColor: primary ? colors.accent : pressed ? colors.raised : 'transparent',
-        borderColor: focused ? colors.accent : primary ? colors.accent : kind === 'outline' ? colors.border : 'transparent',
+        borderColor: focused ? primary ? colors.ink : colors.accent : primary ? colors.accent : kind === 'outline' ? colors.border : 'transparent',
         opacity: disabled ? 0.53 : pressed && primary ? 0.82 : 1,
       }, style]}>
       <Text style={{ color: primary ? colors.onAccent : colors.ink, fontFamily: font.bold, fontSize: 14, flexShrink: 1 }}>{label}</Text>
@@ -175,13 +175,16 @@ export function Segments<T extends string>({ values, current, onChange, compact 
   const { colors } = useJarvis();
   const tactile = useTactile();
   const [focused, setFocused] = useState<T | null>(null);
+  const { width, fontScale } = useWindowDimensions();
   const tight = compact && values.length > 4;
+  const wrap = tight && values.length === 6 && width < 44 + 340 * fontScale;
   return <View accessibilityRole="tablist" style={[styles.segments, tight && { gap: 0 }, { borderBottomColor: colors.border }]}>
     {values.map(value => (
       <Pressable key={value} accessibilityRole="tab" aria-selected={Platform.OS === 'web' ? value === current : undefined}
         accessibilityState={{ selected: Platform.OS === 'web' ? undefined : value === current }}
         onFocus={() => setFocused(value)} onBlur={() => setFocused(null)} onPress={() => { tactile(); onChange(value); }}
-        style={({ pressed }) => [styles.segment, compact && { paddingHorizontal: tight ? 3 : 6 }, {
+        style={({ pressed }) => [styles.segment, compact && { paddingHorizontal: tight ? 3 : 6 },
+          tight && { flexGrow: 1 }, wrap && { flexBasis: fontScale > 1.35 ? '50%' : '33.33%' }, {
           borderBottomColor: value === current ? colors.accent : 'transparent',
           backgroundColor: pressed || focused === value ? colors.surface : 'transparent',
         }]}>

@@ -1,12 +1,16 @@
 import { useRouter } from 'expo-router';
-import { ArrowRight, Eye, EyeOff, Sparkles } from '../icons';
-import { useState } from 'react';
-import { Keyboard, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Eye, EyeOff } from '../icons';
+import { type PropsWithChildren, useEffect, useState } from 'react';
+import { Animated, Keyboard, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Orb, OrbitMark } from '../orb';
 import { useAction, useJarvis } from '../state';
-import { ChannelPicker, interestSelection, readiness, type Channel, type InterestOption, type Recommendations } from './channels';
+import type { OccupationStatus } from '../account';
+import { syncPush } from '../push-platform';
+import { interestSelection, openBatch, sameTopic, toggleTopic, type Catalog, type InterestOption, type TopicBatch } from '../topic-batches';
+import { ChannelPicker, TopicChips } from './channels';
+import { BackgroundFields, DeliveryFields, deviceTimezone, Toggle, validTime } from './profile-fields';
 import { font, space } from '../theme';
-import { BackButton, Button, Copy, Display, Field, IconButton, Label, LoadingView, Notice, Option, PageHeading, Row, Screen } from '../ui';
+import { BackButton, Button, Copy, Display, Field, IconButton, Label, LoadingView, Notice, PageHeading, Rule, Screen } from '../ui';
 
 export function Brand() {
   const { colors } = useJarvis();
@@ -98,116 +102,145 @@ export function Authentication({ mode }: { mode: 'login' | 'register' }) {
 }
 
 const steps = [
-  { title: "Let's get to know you.", description: 'A little about you helps JARVIS understand what matters.' },
-  { title: 'What matters to you?', description: 'Follow topics that matter to your work and life.' },
-  { title: 'Your channels', description: "We'll keep you informed about the things you care about." },
+  { title: "Let's get to know you.", label: 'Background' },
+  { title: 'Make JARVIS yours.', label: 'Topics' },
+  { title: 'Stay one step ahead.', label: 'Daily briefing' },
 ];
 
-const sameInterest = (left: InterestOption, right: InterestOption) => left.name.toLocaleLowerCase() === right.name.toLocaleLowerCase();
+function BatchTransition({ children }: PropsWithChildren) {
+  const { reducedMotion } = useJarvis();
+  const [opacity] = useState(() => new Animated.Value(reducedMotion ? 1 : 0));
+  useEffect(() => {
+    if (reducedMotion) { opacity.setValue(1); return; }
+    const fade = Animated.timing(opacity, { toValue: 1, duration: 190, useNativeDriver: Platform.OS !== 'web' });
+    fade.start();
+    return () => fade.stop();
+  }, [opacity, reducedMotion]);
+  return <Animated.View style={[styles.form, { opacity }]}>{children}</Animated.View>;
+}
 
 export function Onboarding() {
-  const { colors, account, client, online, saveProfile, savePreferences, completeOnboarding, logout } = useJarvis();
+  const { colors, account, client, online, savePreferences, completeOnboarding, logout } = useJarvis();
   const action = useAction();
-  const [profile, setProfile] = useState(() => ({
-    displayName: account?.profile.displayName ?? '', occupation: account?.profile.occupation ?? '',
-    industry: account?.profile.industry ?? '',
-  }));
   const [step, setStep] = useState(0);
-  const [error, setError] = useState('');
-  const [warning, setWarning] = useState(false);
-  const [recommendations, setRecommendations] = useState<Recommendations>();
+  const [status, setStatus] = useState<OccupationStatus>(account?.profile.occupationStatus ?? 'working');
+  const [detail, setDetail] = useState(account?.profile.occupation ?? '');
+  const [catalog, setCatalog] = useState<Catalog>({ pages: [], index: 0, context: '' });
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [validating, setValidating] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<InterestOption[]>([]);
-  const [channels, setChannels] = useState<Channel[]>([]);
   const [interestConsent, setInterestConsent] = useState(account?.preferences.privacy.interestAiConsent ?? false);
   const [sourceConsent, setSourceConsent] = useState(account?.preferences.privacy.sourceDiscoveryConsent ?? false);
   const [briefing, setBriefing] = useState(account?.preferences.notifications.briefing ?? false);
+  const [time, setTime] = useState(account?.preferences.notifications.briefingTime ?? '');
+  const [push, setPush] = useState(account?.preferences.notifications.push ?? false);
+  const [zone, setZone] = useState(() => account?.profile.timezoneAuto === false
+    ? { timezone: account.profile.timezone, timezoneAuto: false } : { timezone: deviceTimezone(), timezoneAuto: true });
+  const background = { occupationStatus: status, occupation: detail.trim() };
+  const context = JSON.stringify([background, interestConsent]);
+  const page = catalog.context === context ? catalog.pages[catalog.index] : undefined;
+  const isSelected = (item: InterestOption) => selected.some(row => sameTopic(row, item));
+  const toggle = (item: InterestOption) => setSelected(current => toggleTopic(current, item, page?.followLimit));
+  const blocked = action.busy || validating || loading;
 
-  async function loadRecommendations() {
-    setWarning(false);
+  async function showBatch(index: number) {
+    if (loading) return;
+    setFailed(false);
+    setLoading(true);
     try {
-      setRecommendations(await client.request<Recommendations>('/channels/recommendations', { method: 'POST' }));
-    } catch {
-      setWarning(true);
-      setRecommendations(await client.request<Recommendations>('/channels/recommendations').catch(() => undefined));
-    }
+      const next = await openBatch(catalog, context, index, exclude =>
+        client.request<TopicBatch>('/channels/recommendations', { method: 'POST', body: { batch: true, ...background, exclude } }));
+      setCatalog(next);
+    } catch { setFailed(true); }
+    finally { setLoading(false); }
   }
 
   function advance() {
-    if (step === 0 && !profile.displayName.trim()) {
-      setError('Enter the name you’d like JARVIS to use.');
-      return;
-    }
-    setError('');
     Keyboard.dismiss();
     action.run(async () => {
       if (step === 0) {
-        await saveProfile({ displayName: profile.displayName.trim(), occupation: profile.occupation.trim() || null,
-          industry: profile.industry.trim() || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || account?.profile.timezone || 'UTC' });
+        // Consent must be recorded before the first optional provider request.
         if (interestConsent !== account?.preferences.privacy.interestAiConsent) {
           await savePreferences({ privacy: { interestAiConsent: interestConsent } });
         }
-        await loadRecommendations();
         setStep(1);
+        if (!page) await showBatch(0);
       } else if (step === 1) {
-        if (sourceConsent !== account?.preferences.privacy.sourceDiscoveryConsent) {
-          await savePreferences({ privacy: { sourceDiscoveryConsent: sourceConsent } });
-        }
-        const confirmed = await client.request<Channel[]>('/channels/onboarding/selections', {
-          method: 'POST', body: { selections: selected.map(interestSelection) },
-        });
-        setChannels(confirmed);
         setStep(2);
       } else {
-        if (briefing !== account?.preferences.notifications.briefing) {
-          await savePreferences({ notifications: { briefing } });
+        await completeOnboarding({ ...background, ...zone, briefing, briefingTime: time, push,
+          sourceDiscoveryConsent: sourceConsent, selections: selected.map(interestSelection) });
+        if (push && account && Platform.OS !== 'web') {
+          void syncPush({ client, owner: account.user.id, enabled: true }, true).catch(() => {});
         }
-        await completeOnboarding();
       }
     });
   }
 
-  return <Screen full>
+  const footer = <View style={{ gap: space.sm }}>
+    {!!action.error && <Notice danger text={action.error} />}
+    <View style={styles.controls}>
+      {step > 0 && <IconButton icon={ArrowLeft} label="Previous step" disabled={blocked}
+        onPress={() => { Keyboard.dismiss(); setStep(step - 1); }} />}
+      <Button label={action.busy && !loading ? 'Please wait…' : step === 2 ? 'Open Radar' : 'Continue'}
+        style={{ flex: 1 }} disabled={blocked || !online || step === 2 && !validTime(time)} icon={ArrowRight} onPress={advance} />
+    </View>
+  </View>;
+
+  return <Screen full key={step} footer={footer}>
     <View style={styles.onboardingTop}><Brand /><Label>{step + 1} OF {steps.length}</Label></View>
     <View style={styles.progress} accessibilityLabel={`Step ${step + 1} of ${steps.length}`}>
-      {steps.map((entry, index) => <View key={entry.title} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: index <= step ? colors.accent : colors.border }} />)}
-    </View>
-    <PageHeading title={steps[step].title} description={steps[step].description} />
-    <View style={styles.stepContent}>
-      {step === 0 && <View style={styles.form}>
-        <Field label="Your name" placeholder="Alex" maxLength={64} autoCapitalize="words" value={profile.displayName}
-          onChangeText={displayName => { setProfile(current => ({ ...current, displayName })); setError(''); }} error={error} />
-        <Field label="What do you do? (optional)" placeholder="Backend developer" maxLength={120} value={profile.occupation}
-          onChangeText={occupation => setProfile(current => ({ ...current, occupation }))} />
-        <Field label="What industry or field are you in? (optional)" placeholder="Information technology" maxLength={120} value={profile.industry}
-          onChangeText={industry => setProfile(current => ({ ...current, industry }))} />
-        <Option label="Allow AI to suggest and validate interests" selected={interestConsent} onPress={() => setInterestConsent(value => !value)} />
-        {interestConsent && <Copy tone="muted">An AI provider can process eligible job and industry terms and public topic labels.</Copy>}
-        {action.busy && <><LoadingView /><Copy tone="muted">Preparing your recommendations…</Copy></>}
-      </View>}
-      {step === 1 && <View style={styles.form}>
-        <ChannelPicker recommendations={recommendations} selected={item => selected.some(row => sameInterest(row, item))}
-          busy={action.busy} select={item => setSelected(current => current.some(row => sameInterest(row, item))
-            ? current.filter(row => !sameInterest(row, item)) : current.length < 30 ? [...current, item] : current)} />
-        {warning && <Notice text="Some recommendations are unavailable. You can still search or continue." />}
-        <Copy tone="muted" accessibilityLiveRegion="polite">{selected.length} {selected.length === 1 ? 'interest' : 'interests'} selected</Copy>
-        {selected.length === 30 && <Notice text="You can follow more channels after setup." />}
-        {selected.map(item => <Row key={item.name} title={item.name} trailing={<Button label="Remove" kind="quiet"
-          accessibilityLabel={`Remove ${item.name}`} disabled={action.busy} onPress={() => setSelected(current => current.filter(row => !sameInterest(row, item)))} />} />)}
-        <Option label="Allow JARVIS to find public sources for followed channels" selected={sourceConsent}
-          onPress={() => setSourceConsent(value => !value)} />
-      </View>}
-      {step === 2 && <View style={styles.form}>
-        {channels.length ? channels.map(channel => <Row key={channel.id} title={channel.name} subtitle={readiness[channel.readiness]} />)
-          : <Copy tone="muted">You can follow channels any time from Radar.</Copy>}
-        <Option label="Enable daily briefing" selected={briefing} onPress={() => setBriefing(value => !value)} />
-      </View>}
+      {steps.map((entry, index) => <View key={entry.label} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: index <= step ? colors.accent : colors.border }} />)}
     </View>
     <View style={styles.form}>
-      {!!action.error && <Notice danger text={action.error} />}
-      <Button label={action.busy ? 'Please wait…' : step === 2 ? 'Get Started' : 'Continue'} disabled={action.busy || !online}
-        icon={step === 2 ? Sparkles : ArrowRight} onPress={advance} />
-      {step > 0 ? <Button label="Previous step" disabled={action.busy} kind="quiet" onPress={() => setStep(value => value - 1)} />
-        : <Button label="Sign out" disabled={action.busy} kind="quiet" onPress={() => action.run(() => logout(false))} />}
+      <Label accent>{steps[step].label.toUpperCase()}</Label>
+      <Display size={40}>{steps[step].title}</Display>
+      {step === 0 && <>
+        <BackgroundFields status={status} setStatus={setStatus} detail={detail} setDetail={setDetail} />
+        <Rule />
+        <Toggle label="AI topic suggestions" value={interestConsent} onChange={setInterestConsent} />
+        <Copy tone="muted">Allow the AI provider to use recognized career terms and check public topics. You can also use the catalog alone.</Copy>
+        <Button label="Sign out" disabled={blocked} kind="quiet" onPress={() => action.run(() => logout(false))} />
+      </>}
+      {step === 1 && <>
+        <View style={styles.summary}>
+          <Button label={`Your topics · ${selected.length}`} icon={expanded ? ChevronUp : ChevronDown}
+            kind="quiet" style={{ justifyContent: 'space-between', paddingHorizontal: 0 }}
+            expanded={expanded} onPress={() => setExpanded(!expanded)} />
+          {expanded && (selected.length ? <TopicChips items={selected} selected={isSelected} select={toggle} removing />
+            : <Copy tone="muted">Tap a topic below to add it here.</Copy>)}
+          {page && selected.length >= page.followLimit && <Notice text={`You've selected ${page.followLimit} topics. Remove one to add another.`} />}
+        </View>
+        <ChannelPicker selected={isSelected} select={toggle} busy={action.busy || loading} validating={setValidating}>
+          {loading ? <LoadingView /> : page && <BatchTransition key={catalog.index}>
+            <Label>RECOMMENDED · {catalog.index + 1}</Label>
+            <TopicChips items={page.recommended} selected={isSelected} select={toggle} />
+            <View style={styles.controls}>
+              {catalog.index > 0 && <IconButton icon={ArrowLeft} label="Previous recommendations" onPress={() => void showBatch(catalog.index - 1)} />}
+              {page.hasMore && <Button label="Explore more" icon={ArrowRight} kind="outline" style={{ flex: 1 }}
+                onPress={() => void showBatch(catalog.index + 1)} />}
+            </View>
+            {!page.hasMore && <Copy tone="muted">You’ve seen all current suggestions. Search for another topic above.</Copy>}
+          </BatchTransition>}
+          {failed && <>
+            <Notice text="Suggestions couldn’t load. You can still search or continue." />
+            <Button kind="quiet" label="Try again" onPress={() => void showBatch(page ? catalog.index + 1 : 0)} />
+          </>}
+        </ChannelPicker>
+        <Rule />
+        <Toggle label="Find new public sources" value={sourceConsent} onChange={setSourceConsent} />
+        <Copy tone="muted">Allow searches for public topics you follow when coverage is missing.</Copy>
+      </>}
+      {step === 2 && <>
+        <Toggle label="Daily briefing" value={briefing} onChange={setBriefing} />
+        <DeliveryFields time={time} setTime={setTime} zone={zone} change={setZone} />
+        <Rule />
+        <Toggle label="Push notifications" value={push} onChange={setPush} />
+        <Copy tone="muted">{Platform.OS === 'web' ? 'Push requires a supported phone. Your inbox works here.' :
+          'Your inbox stays available even with push turned off.'}</Copy>
+      </>}
     </View>
   </Screen>;
 }
@@ -226,5 +259,6 @@ const styles = StyleSheet.create({
   form: { gap: space.lg },
   onboardingTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   progress: { flexDirection: 'row', gap: 5, marginTop: 22, marginBottom: 18 },
-  stepContent: { marginBottom: space.xxl },
+  controls: { flexDirection: 'row', gap: space.sm, alignItems: 'center' },
+  summary: { gap: space.sm },
 });

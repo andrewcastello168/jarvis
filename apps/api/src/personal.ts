@@ -1,13 +1,15 @@
-import { exactTopic } from './topics/catalog';
+import { exactTopic, requireFollowSlot } from './topics/catalog';
 import { TopicCollection } from './topics/collection';
 import type { Response } from 'express';
-import { Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
-import type { z } from 'zod';
+import { suggestBackgrounds } from './personalization/backgrounds';
+import { briefingTime } from './proactive/types';
+import { z } from 'zod';
 import { AccessGuard } from './auth';
-import { DB } from './config';
+import { CONFIG, DB, type Config } from './config';
 import { ApiError, withinRequest, type AuthenticatedRequest, validate } from './http';
-import { calendarDate, goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, uuid } from './schemas';
+import { calendarDate, goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, timezone, uuid } from './schemas';
 
 type ProfilePatch = z.output<typeof profilePatch>;
 type InterestPatch = z.output<typeof interestPatch>;
@@ -20,10 +22,12 @@ interface ProfileRow {
   user_id: string;
   display_name: string;
   occupation: string | null;
+  occupation_status: ProfilePatch['occupationStatus'];
   industry: string | null;
   description: string | null;
   language: ProfilePatch['language'];
   timezone: string;
+  timezone_auto: boolean;
   onboarded_at: Date | null;
   updated_at: Date;
 }
@@ -60,8 +64,8 @@ interface PreferencesRow {
 
 function publicProfile(row: ProfileRow) {
   return {
-    displayName: row.display_name, occupation: row.occupation, industry: row.industry, description: row.description,
-    language: row.language, timezone: row.timezone, onboardedAt: row.onboarded_at,
+    displayName: row.display_name, occupationStatus: row.occupation_status, occupation: row.occupation, industry: row.industry, description: row.description,
+    language: row.language, timezone: row.timezone, timezoneAuto: row.timezone_auto, onboardedAt: row.onboarded_at,
   };
 }
 
@@ -76,9 +80,9 @@ function publicGoal(row: GoalRow) {
   };
 }
 
-function publicPreferences(row: PreferencesRow) {
+async function publicPreferences(db: Knex, row: PreferencesRow) {
   return {
-    theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications, briefingTime: notificationDefaults.briefingTime },
+    theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications, briefingTime: await briefingTime(db, row.notifications) },
     discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, interestAiConsent: false, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
     voice: { enabled: true, transcript: false, haptics: true, language: 'account', rate: 1, voiceId: null,
       autoPlayback: true, autoSubmit: false, continuous: false, ...row.voice },
@@ -102,7 +106,26 @@ function interestConflict(error: unknown): never {
 
 @Injectable()
 export class PersonalService {
-  constructor(@Inject(DB) private readonly db: Knex) {}
+  constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config) {}
+
+  private zones?: string[];
+
+  async timezones() {
+    if (this.zones) return this.zones;
+    // PostgreSQL includes IANA links such as Asia/Kolkata even on ICU releases
+    // where supportedValuesOf only lists the older spelling.
+    const primary = new Set(Intl.supportedValuesOf('timeZone'));
+    const names = await this.db('pg_catalog.pg_timezone_names').whereLike('name', '%/%').pluck<string[]>('name');
+    for (const name of names) {
+      if (!primary.has(name) && timezone.safeParse(name).success) primary.add(name);
+    }
+    this.zones = ['UTC', ...[...primary].sort()];
+    return this.zones;
+  }
+
+  backgrounds(query: string) {
+    return suggestBackgrounds(this.db, query);
+  }
 
   async profile(userId: string) {
     const row = await this.db<ProfileRow>('jarvis_profiles').where({ user_id: userId }).first();
@@ -111,9 +134,15 @@ export class PersonalService {
   }
 
   async patchProfile(userId: string, input: ProfilePatch) {
+    if (input.deviceSync && input.timezone) {
+      // Ignore a stale device update if another session chose a fixed zone.
+      const [row] = await this.db<ProfileRow>('jarvis_profiles').where({ user_id: userId, timezone_auto: true })
+        .update({ timezone: input.timezone, updated_at: new Date() }).returning('*');
+      return row ? publicProfile(row) : this.profile(userId);
+    }
     const [row] = await this.db<ProfileRow>('jarvis_profiles').where({ user_id: userId }).update(fields({
-      display_name: input.displayName, occupation: input.occupation, industry: input.industry, description: input.description,
-      language: input.language, timezone: input.timezone, updated_at: new Date(),
+      display_name: input.displayName, occupation: input.occupation, occupation_status: input.occupationStatus, industry: input.industry, description: input.description,
+      language: input.language, timezone: input.timezone, timezone_auto: input.timezoneAuto, updated_at: new Date(),
     })).returning('*');
     if (!row) throw missing();
     return publicProfile(row);
@@ -138,8 +167,10 @@ export class PersonalService {
       if (input.watchlist.length) {
         const current = await trx('jarvis_watchlists').where({ user_id: userId }).count('* as total').first();
         for (const topic of input.watchlist.slice(0, Math.max(0, 40 - Number(current?.total)))) {
+          const topicId = await exactTopic(trx, topic);
+          if (topicId) await requireFollowSlot(trx, userId, this.config.interests.followLimit);
           await trx('jarvis_watchlists').insert({
-            user_id: userId, topic, normalized_topic: normalizeTopic(topic), topic_id: await exactTopic(trx, topic),
+            user_id: userId, topic, normalized_topic: normalizeTopic(topic), topic_id: topicId,
           }).onConflict().ignore();
         }
       }
@@ -207,7 +238,7 @@ export class PersonalService {
   async preferences(userId: string) {
     const row = await this.db<PreferencesRow>('jarvis_preferences').where({ user_id: userId }).first();
     if (!row) throw missing();
-    return publicPreferences(row);
+    return publicPreferences(this.db, row);
   }
 
   async patchPreferences(userId: string, input: PreferencesPatch) {
@@ -216,14 +247,13 @@ export class PersonalService {
       if (!row) throw missing();
       const [updated] = await trx<PreferencesRow>('jarvis_preferences').where({ user_id: userId }).update({
         theme: input.theme ?? row.theme,
-        notifications: Object.fromEntries(Object.entries({ ...row.notifications, ...input.notifications })
-          .filter(([key]) => key !== 'briefingTime')),
+        notifications: { ...row.notifications, ...input.notifications },
         discovery: { ...row.discovery, ...input.discovery },
         privacy: { ...row.privacy, ...input.privacy },
         voice: { ...row.voice, ...input.voice },
         updated_at: new Date(),
       }).returning('*');
-      return publicPreferences(updated);
+      return publicPreferences(trx, updated);
     });
   }
 }
@@ -232,6 +262,16 @@ export class PersonalService {
 @UseGuards(AccessGuard)
 export class PersonalController {
   constructor(private readonly personal: PersonalService, private readonly collection: TopicCollection) {}
+
+  @Get('profile/backgrounds')
+  backgrounds(@Query('q') query: unknown) {
+    return this.personal.backgrounds(validate(z.string().trim().max(120), query));
+  }
+
+  @Get('profile/timezones')
+  timezones() {
+    return this.personal.timezones();
+  }
 
   @Get('profile')
   profile(@Req() request: AuthenticatedRequest) {

@@ -2,7 +2,14 @@ import type { SessionClient } from './session';
 import type { Appearance } from './theme';
 
 export type User = { id: string; email: string; createdAt: string };
+export type OccupationStatus = 'working' | 'student' | 'self_employed' | 'seeking' | 'other';
+export type OnboardingInput = {
+  occupationStatus: OccupationStatus; occupation: string; timezone: string; timezoneAuto: boolean;
+  briefing: boolean; briefingTime: string; push: boolean; sourceDiscoveryConsent: boolean;
+  selections: ({ topicId: string } | { candidate: string })[];
+};
 export type Profile = {
+  occupationStatus: OccupationStatus | null; timezoneAuto: boolean;
   displayName: string; occupation: string | null; industry: string | null; description: string | null;
   language: string; timezone: string; onboardedAt: string | null;
 };

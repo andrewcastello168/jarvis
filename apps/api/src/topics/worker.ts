@@ -154,12 +154,17 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
       if (!known && existing) await tx('jarvis_topic_aliases').insert({
         normalized_alias: normalized(label), label, topic_id: selected, origin: 'verified',
       });
-      const rows = await topicDemand(tx, job).select<Subscription[]>('w.*').orderBy('w.created_at')
+      const eligible = () => topicDemand(tx, job)
+        .whereRaw(`(select count(*) from jarvis_watchlists occupied
+          where occupied.user_id = w.user_id and occupied.enabled and occupied.topic_id is not null) < ?`,
+        [this.config.interests.followLimit])
         .whereNotExists(tx('jarvis_watchlists as other').select(1).whereRaw('other.user_id = w.user_id')
-          .where({ 'other.topic_id': selected, 'other.enabled': true }))
+          .where({ 'other.topic_id': selected, 'other.enabled': true }));
+      const rows = await eligible().select<Subscription[]>('w.*').orderBy('w.created_at')
         .forUpdate('w').skipLocked().limit(100);
       for (const row of rows) {
-        if (!await topicDemand(tx, job).where('w.id', row.id).forShare('p').first('w.id')) continue;
+        if (!await tx('jarvis_users').where({ id: row.user_id }).forUpdate().skipLocked().first('id')) continue;
+        if (!await eligible().where('w.id', row.id).forShare('p').first('w.id')) continue;
         // Two equivalent private labels can arrive together. A conflict preserves the existing label and subscription.
         try {
           await tx.transaction(save => save('jarvis_watchlists').where({ id: row.id }).update({ topic_id: selected }));
@@ -170,10 +175,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
       await ensureCoverage(tx, selected, job.actor);
       await markRadarDue(tx, selected);
       const now = new Date();
-      const remaining = await topicDemand(tx, job).whereNotExists(
-        tx('jarvis_watchlists as other').select(1).whereRaw('other.user_id = w.user_id')
-          .where({ 'other.topic_id': selected, 'other.enabled': true }),
-      ).first('w.id');
+      const remaining = await eligible().first('w.id');
       const state = remaining ? 'pending' : 'complete';
       await tx('jarvis_topic_jobs').where({ key: job.key }).update({
         topic_id: selected, state, failures: 0, lease_token: null, lease_until: null, updated_at: now,

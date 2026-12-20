@@ -54,12 +54,13 @@ pnpm --filter @jarvis/api db:migrate
 pnpm --filter @jarvis/api db:status
 ```
 
-The check reports the role, schema and driver TLS. For a pooled connection it separately reports PostgreSQL-side TLS as observed behind the pooler. The latest migration is `202612120013_personalization.cjs`, following `202612060012_cleanup_null_guard.cjs`. Verify existing subscriptions and the new catalog before promoting the matching API and mobile build. [V1 Personalization](PERSONALIZATION.md) Keep both migration files and the existing forward voice cleanup in history. The V1 migrations are forward-only.
+The check reports the role, schema and driver TLS. For a pooled connection it separately reports PostgreSQL-side TLS as observed behind the pooler. Check the migration history first. A database ending at `202612060012_cleanup_null_guard.cjs` needs `202612120013_personalization.cjs` followed by `202612200014_backgrounds.cjs`. If 13 is present, only 14 is pending. Use Knex to apply pending files in order. Verify the topic catalog, the background dictionary and existing subscriptions. Keep earlier migration history intact. See [V1 Personalization](PERSONALIZATION.md).
 
 After migration, run these grants as the **migration role**. In this deployment the database admin `postgres` schedules Cron and needs access to the JARVIS tables and cleanup function. Replace that role only if using another verified operator. Repeat the grants after any future migration that creates runtime tables.
 
 ```sql
 grant select, insert, update, delete on all tables in schema jarvis to jarvis_api, postgres;
+revoke insert, update, delete on table jarvis.jarvis_backgrounds from jarvis_api;
 grant usage, select on all sequences in schema jarvis to jarvis_api;
 revoke all on table jarvis.jarvis_knex_migrations, jarvis.jarvis_knex_migrations_lock from jarvis_api;
 grant execute on function jarvis.jarvis_cleanup(boolean, integer),
@@ -105,10 +106,14 @@ Use a password manager or secret generator for each 64-hex key. The environment 
 | --- | --- | --- |
 | RSS collection | `0 * * * *` | `POST /internal/jobs/discovery` |
 | Radar | `10 * * * *` | `POST /internal/jobs/radar` |
-| Proactive | `20 * * * *` | `POST /internal/jobs/proactive` |
-| Notifications | `30 * * * *` | `POST /internal/jobs/notifications` |
-| Topic discovery | `45 * * * *` | `POST /internal/jobs/topics`, only with eligible work and consent |
+| Proactive | `*/5 * * * *` | `POST /internal/jobs/proactive` when a briefing or alert is due |
+| Notifications | `2-59/5 * * * *` | `POST /internal/jobs/notifications` for due sends, receipts or expired leases |
+| Topic discovery | `*/5 * * * *` | `POST /internal/jobs/topics`, only with eligible work and consent |
 | Cleanup | `0 20 * * *` | `jarvis.jarvis_cleanup(false, 1000)` in PostgreSQL |
+
+Reapply the six named schedules after upgrading the API. Check `cron.job` for a single active entry per name and verify the project supports the proposed frequency. The five-minute SQL checks avoid an HTTP call when the queue is idle. New demand, retries and expired leases can be picked up on the next check. Incomplete coverage becomes eligible two hours after the last completed pass. The hosted topic worker processes at most two jobs per invocation. Successful periodic passes may incur new search costs within existing daily quotas. Leave external search disabled until reviewed.
+
+The preferred local delivery time determines eligibility. Worker capacity, timeouts, cold starts, quiet hours, provider delays and backlog can delay delivery. A configured signing secret alone cannot activate Cron. Monitor signed job outcomes and the diagnostic backlog. A deployment with a coarser cadence processes work on its next available pass.
 
 Before registration, test one signed route with this command. Load `JARVIS_CRON_SECRET` and the approved `JARVIS_API_ORIGIN` from your secret store first. Use the isolated beta endpoint with paid providers disabled.
 

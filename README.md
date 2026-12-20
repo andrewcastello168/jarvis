@@ -112,7 +112,7 @@ Run `pnpm --filter @jarvis/api db:migrate`, collect articles, and follow topics 
 
 ## Phase 4C topic discovery
 
-Follow topics in Radar → Explore or You → My Interests. Both screens manage the same channels. With consent, the existing Topic Engine prepares missing public coverage. See [V1 Personalization](docs/PERSONALIZATION.md) for the current business flow.
+Follow topics in Radar → Explore or You → My Interests. Both screens manage the same channels. With consent, the existing Topic Engine prepares missing public coverage. See [V1 Personalization](docs/PERSONALIZATION.md) for API contracts and limits, and the [onboarding review](docs/ONBOARDING_VERIFICATION.md) for the three screens, verification results and deployment checklist.
 
 ## Phase 5 briefings and notifications
 
