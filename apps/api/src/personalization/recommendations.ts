@@ -10,7 +10,7 @@ import { backgroundLabel } from './backgrounds';
 import { InterestValidation, type TopicOption } from './validation';
 
 type Recommendation = { id?: string; name: string };
-type Batch = { occupation?: string; occupationStatus?: string; exclude: string[] };
+type Batch = { otherInterests?: string[]; occupation?: string; occupationStatus?: string; exclude: string[] };
 export const maxExclusions = 240;
 const version = 3;
 const identity = (name: string) => normalized(name).replace(/[ -]/gu, '');
@@ -51,7 +51,7 @@ export class InterestRecommendations {
     const responsibility = /\b(director|lead|head)\b/u.test(occupation) ? 'governance leadership planning security'
       : /\bnetwork\b/u.test(occupation) ? 'network routing switching infrastructure security'
         : /\bbackend\b/u.test(occupation) ? 'backend software programming api'
-          : /software|computer science/.test(occupation) ? 'software programming architecture cloud'
+          : /software|computer science/.test(occupation) ? 'software programming backend cloud'
             : /entrepreneur|business owner/.test(occupation) ? 'entrepreneurship business strategy'
             : occupation === 'photographer' ? 'photography cameras' : '';
     const field = techContext ? '' : industry;
@@ -93,7 +93,7 @@ export class InterestRecommendations {
     const fallback: Recommendation[] = shortlist;
     const seen = new Set(batch?.exclude.map(identity));
     const page = batch ? Math.floor(seen.size / target) : 0;
-    const key = createHash('sha256').update(JSON.stringify([version, occupation, industry, target, batch?.occupationStatus, batch ? [...seen].sort() : null,
+    const key = createHash('sha256').update(JSON.stringify([version, occupation, industry, target, shortlist.map(item => item.id), batch?.occupationStatus, batch ? [...seen].sort() : null,
       this.brain.route('interest_recommendation')?.id])).digest('hex');
     const table = () => this.db('jarvis_interest_recommendations');
     const now = new Date();
@@ -164,7 +164,7 @@ export class InterestRecommendations {
 
   async get(owner: string, signal: AbortSignal, supplement: boolean, batch?: Batch) {
     const [profile, prefs] = await Promise.all([
-      this.db('jarvis_profiles').where({ user_id: owner }).first('occupation', 'industry'),
+      this.db('jarvis_profiles').where({ user_id: owner }).first('occupation', 'industry', 'other_interests'),
       this.db('jarvis_preferences').where({ user_id: owner }).first('privacy'),
     ]);
     const { target, followLimit } = this.config.interests;
@@ -176,11 +176,21 @@ export class InterestRecommendations {
     const personal = prefs?.privacy?.personalization !== false;
     // Free text may match local topics. It must never influence a shared cache or provider request.
     const safeContext = !detail.trim() || !!occupation;
-    const shortlist = personal ? await this.shortlist(occupation || detail, industry, excluded) : [];
+    // Keep unmatched interests local. Only reviewed catalog names may reach the model.
+    const signals: string[] = personal ? batch?.otherInterests ?? profile?.other_interests ?? [] : [];
+    const matches = signals.length ? await this.db<TopicOption>('jarvis_topics')
+      .whereNotIn('id', excluded).whereIn('id', this.db('jarvis_topic_aliases')
+        .whereIn('normalized_alias', signals.map(normalized)).select('topic_id'))
+      .select('id', 'name', 'description').orderBy('name').limit(target) : [];
+    const related = personal ? await this.shortlist(occupation || detail, industry,
+      [...excluded, ...matches.map(row => row.id)]) : [];
+    const local = signals.length ? await this.shortlist(signals.join(' '), '', [...excluded, ...matches.map(row=>row.id)]) : [];
+    const shortlist = [...matches, ...related].slice(0, target);
     const eligible = personal && safeContext && !!(occupation || industry) && (batch || shortlist.length < target) &&
       this.brain.canRun('interest_recommendation') && await this.validation.consent(owner, 'interest_recommendation');
     const rows: Recommendation[] = eligible ? await this.supplement(owner, occupation, industry, shortlist, signal, supplement, batch) : shortlist;
-    const recommended = await this.materialize(owner, rows);
+    const ranked = [...new Map([...matches,...local.slice(0,2),...rows].map(row => [identity(row.name), row])).values()].slice(0, target);
+    const recommended = await this.materialize(owner, ranked);
     if (batch) {
       const seen = new Set(batch.exclude.map(identity));
       const items = recommended.filter(item => !seen.has(identity(item.name)) && !('id' in item && excluded.includes(item.id)));

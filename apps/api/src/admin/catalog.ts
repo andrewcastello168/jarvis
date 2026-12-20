@@ -13,6 +13,7 @@ import { ensureCoverage, createTopic, markRadarDue } from '../topics/catalog';
 import { coverageKey } from '../topics/types';
 import { AdminGuard, change } from './access';
 import { listQuery } from './controller';
+import { mergeTopics } from './merge';
 import { conflict } from './security';
 
 @Controller('admin')
@@ -122,6 +123,15 @@ export class CatalogController {
     );
   }
 
+  @Post('topics/merge')
+  merge(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
+    const { from, into, digest } = validate(z.strictObject({
+      from: uuid, into: uuid, digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    }), body);
+    if (!digest) return this.db.transaction(tx => mergeTopics(tx, from, into));
+    return change(this.db, req, 'topic.merged', into, tx => mergeTopics(tx, from, into, digest), { from, into });
+  }
+
   @Post('topics/:id/discover')
   discover(@Req() req: AuthenticatedRequest, @Param('id') raw: string) {
     const id = validate(uuid, raw);
@@ -146,6 +156,7 @@ export class CatalogController {
         's.status',
         's.consecutive_failures',
         's.next_poll_at',
+        this.db.raw('(select max(validated_at) from jarvis_topic_sources where source_id=s.id) as validated_at'),
         this.db.raw(`array(select t.name from jarvis_topics t join jarvis_topic_sources m on t.id=m.topic_id
         where m.source_id=s.id and m.status='active') as channels,
         (select count(*) from jarvis_articles a where s.id=any(a.attribution_ids)) as articles`),

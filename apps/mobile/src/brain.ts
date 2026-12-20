@@ -13,6 +13,7 @@ export type ConversationDetail = Conversation & { turns: Turn[]; before: number 
 export type Page<T> = { items: T[]; hasMore: boolean };
 
 export type AiMetadata = {
+  daily?: {requests:number;tokens:number;requestLimit:number|null;tokenLimit:number|null};
   access?: 'managed' | 'byok' | 'disabled'; allowByok?: boolean; personalProvider?: string; hasKey?: boolean; providers?: string[];
   mode: 'disabled' | 'mock' | 'inferhub' | 'google' | 'anthropic' | 'openai'; available: boolean; localPlugins?: boolean;
   provider: { name: string; simulated: boolean } | null;

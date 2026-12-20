@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   Body,
   Controller,
@@ -10,15 +11,14 @@ import {
   Put,
   Query,
   Req,
-  Res,
   UseGuards,
 } from '@nestjs/common';
 import type { Knex } from 'knex';
-import type { Response } from 'express';
 import { z } from 'zod';
 import { AccessGuard } from '../auth';
 import { CONFIG, DB, type Config } from '../config';
-import { type AuthenticatedRequest, validate, withinRequest } from '../http';
+import { type AuthenticatedRequest, validate } from '../http';
+import { PluginService } from '../plugins/service';
 import { JobRunner } from '../internal/jobs';
 import { operations } from '../internal/schedules';
 import { clock } from '../proactive/config';
@@ -67,6 +67,7 @@ export class AdminController {
     @Inject(DB) private readonly db: Knex,
     @Inject(CONFIG) private readonly config: Config,
     private readonly jobs: JobRunner,
+    private readonly plugins: PluginService,
   ) {}
 
   @Get('overview')
@@ -90,13 +91,23 @@ export class AdminController {
       on u.created_at >= d and u.created_at < d+interval '1 day' group by d order by d`)
     ).rows;
     const recent = await this.db('jarvis_admin_audit').orderBy('id', 'desc').limit(6);
-    const { checked_at, enabled, last_run } = await this.db('jarvis_job_schedules').where({ name: 'proactive' })
-      .first('enabled', this.db.raw(`clock_timestamp() as checked_at, (select max(finished_at) from jarvis_job_runs
-        where name = 'proactive' and actor_id is null and status = 'completed') as last_run`));
+    const { checked_at, enabled, last_run } = await this.db('jarvis_job_schedules')
+      .where({ name: 'proactive' })
+      .first(
+        'enabled',
+        this.db.raw(`clock_timestamp() as checked_at, (select max(finished_at) from jarvis_job_runs
+        where name = 'proactive' and actor_id is null and status = 'completed') as last_run`),
+      );
     return {
-      admin, counts, trend, recent, checkedAt: checked_at, queryMs: Math.round(performance.now() - started),
+      admin,
+      counts,
+      trend,
+      recent,
+      checkedAt: checked_at,
+      queryMs: Math.round(performance.now() - started),
       configured: !!this.config.cronSecret || this.config.proactive.enabled,
-      automatic: enabled && this.config.proactive.automaticPerDay > 0, lastRun: last_run,
+      automatic: enabled && this.config.proactive.automaticPerDay > 0,
+      lastRun: last_run,
     };
   }
 
@@ -120,6 +131,10 @@ export class AdminController {
         'u.ai_access',
         'u.ai_requests',
         'u.ai_tokens',
+        this.db.raw(`(select count(*) from jarvis_token_usage a where a.user_id=u.id and access_mode=u.ai_access
+          and a.created_at >= date_trunc('day',now() at time zone 'UTC') at time zone 'UTC') as today_requests,
+          (select coalesce(sum(input_tokens+output_tokens),0) from jarvis_token_usage a where a.user_id=u.id and access_mode=u.ai_access
+          and a.created_at >= date_trunc('day',now() at time zone 'UTC') at time zone 'UTC') as today_tokens`),
         this.db.raw(`
         (select count(*) from jarvis_watchlists w where w.user_id=u.id and w.enabled and w.topic_id is not null) as following,
         (select count(*) from jarvis_sessions s where s.user_id=u.id and revoked_at is null and rotated_at is null and expires_at>now()) as sessions,
@@ -135,13 +150,18 @@ export class AdminController {
   update(@Req() req: AuthenticatedRequest, @Param('id') raw: string, @Body() body: unknown) {
     const id = validate(uuid, raw);
     const { revoke, ...values } = validate(userPatch, body);
+    const details: Record<string, unknown> = { after: values, revoke, result: 'saved' };
     return change(
       this.db,
       req,
       revoke ? 'sessions.revoked' : 'user.updated',
       id,
       async (tx, owner) => {
-        const user = await tx('jarvis_users').where({ id }).forUpdate().first('role', 'status', 'ai_access');
+        const user = await tx('jarvis_users')
+          .where({ id })
+          .forUpdate()
+          .first('role', 'status', 'ai_access', 'ai_tokens', 'ai_requests');
+        if (user) details.before = Object.fromEntries(Object.keys(values).map((key) => [key, user[key]]));
         if (!user || (!owner && user.role !== 'user')) throw denied();
         if (
           user.role === 'owner' &&
@@ -164,7 +184,7 @@ export class AdminController {
           await tx('jarvis_sessions').where({ user_id: id }).whereNull('revoked_at').update({ revoked_at: new Date() });
         }
       },
-      { ...values, revoke },
+      details,
     );
   }
 
@@ -191,7 +211,74 @@ export class AdminController {
       .groupBy('p.display_name', 'u.user_id', 'u.access_mode')
       .orderBy('tokens', 'desc')
       .limit(500);
-    return { features, users };
+    const costs = await this.db('jarvis_token_usage')
+      .where('created_at', '>=', since)
+      .groupBy('cost_kind', 'access_mode', 'simulated')
+      .select('cost_kind', 'access_mode', 'simulated')
+      .sum('charged_micros as micros');
+    const budgets = await this.db('jarvis_budgets')
+      .where({ scope_key: 'application' })
+      .select(
+        'period',
+        'limit_micros',
+        this.db.raw(`(select coalesce(sum(charged_micros),0) from jarvis_token_usage
+        where access_mode='managed' and not simulated and created_at >= date_trunc(case when period='daily'
+        then 'day' else 'month' end, now() at time zone 'UTC') at time zone 'UTC') as spent`),
+      );
+    return { features, users, costs, budgets };
+  }
+
+  @Get('integrations')
+  async integrations() {
+    const plugin = await this.db('jarvis_plugins').where({ slug: 'lapse' }).first('status', 'tested_at', 'test_ok');
+    return {
+      enabled: plugin.status === 'approved',
+      configured: this.plugins.live,
+      simulated: this.config.plugins.mode === 'mock',
+      testedAt: plugin.tested_at,
+      testOk: plugin.test_ok,
+    };
+  }
+
+  @Put('integrations/lapse')
+  integration(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
+    const { enabled } = validate(z.strictObject({ enabled: z.boolean() }), body);
+    return change(
+      this.db,
+      req,
+      'integration.changed',
+      'lapse',
+      async (tx, owner) => {
+        if (!owner) throw denied();
+        const [plugin] = await tx('jarvis_plugins')
+          .where({ slug: 'lapse' })
+          .update({
+            status: enabled ? 'approved' : 'disabled',
+            updated_at: new Date(),
+            tested_at: null,
+            test_ok: null,
+          })
+          .returning('id');
+        if (!enabled) await tx('jarvis_plugin_oauth').where({ plugin_id: plugin.id }).delete();
+      },
+      { enabled },
+    );
+  }
+
+  @Post('integrations/lapse/test')
+  @HttpCode(200)
+  testIntegration(@Req() req: AuthenticatedRequest) {
+    return change(this.db, req, 'integration.checked', 'lapse', async (tx, owner) => {
+      if (!owner) throw denied();
+      if (
+        !this.plugins.live ||
+        !(await tx('jarvis_plugins').where({ slug: 'lapse', status: 'approved' }).forUpdate().first())
+      )
+        throw conflict('Enable and configure Lapse first.');
+      const ok = await this.plugins.health().catch(() => false);
+      await tx('jarvis_plugins').where({ slug: 'lapse' }).update({ tested_at: new Date(), test_ok: ok });
+      return { ok };
+    });
   }
 
   @Get('system')
@@ -246,13 +333,32 @@ export class AdminController {
         's.minutes',
         's.next_at',
         's.lease_until',
+        's.requested_at',
+        's.retry_at',
+        's.attempts',
+        's.heartbeat_at',
+        this.db
+          .raw(`(select max(finished_at) from jarvis_job_runs r where r.name=s.name and actor_id is null and status='completed') as success_at,
+          (select max(finished_at) from jarvis_job_runs r where r.name=s.name and actor_id is null and status in ('failed','partial','interrupted')) as failure_at`),
+        this.db.raw(`(select array_agg(sample.due order by sample.started_at desc)
+           from (select (r.details->>'remaining')::integer as due, r.started_at
+             from jarvis_job_runs r where r.name=s.name and r.actor_id is null and r.details->>'remaining' is not null
+             order by r.started_at desc limit 3) sample) as samples`),
         this.db.raw(
           '(select row_to_json(r) from jarvis_job_runs r where r.name=s.name order by started_at desc limit 1) as last',
         ),
       )
       .orderBy('s.name');
     const runs = await this.db('jarvis_job_runs').orderBy('started_at', 'desc').limit(100);
-    return { schedules, runs, configured: !!this.config.cronSecret || this.config.proactive.enabled };
+    const queues = await Promise.all(
+      schedules.map(async (row) => ({
+        ...row,
+        ...(await this.jobs.backlog(row.name)),
+        growing: row.samples?.length === 3 && row.samples[0] > row.samples[1] && row.samples[1] > row.samples[2],
+        stale: row.enabled && row.heartbeat_at && Date.now() - +row.heartbeat_at > (row.minutes + 3) * 60000,
+      })),
+    );
+    return { schedules: queues, runs, configured: !!this.config.cronSecret || this.config.proactive.enabled };
   }
 
   @Put('jobs/:name')
@@ -281,9 +387,28 @@ export class AdminController {
 
   @Post('jobs/:name/run')
   @HttpCode(200)
-  run(@Req() req: AuthenticatedRequest, @Param('name') raw: string, @Res({ passthrough: true }) res: Response) {
-    return withinRequest(res, 25000, (signal) =>
-      this.jobs.dispatch(validate(operations, raw), signal, req.identity.userId),
+  run(@Req() req: AuthenticatedRequest, @Param('name') raw: string) {
+    const name = validate(operations, raw);
+    const detail = { request: randomUUID() };
+    return change(
+      this.db,
+      req,
+      'job.queued',
+      name,
+      async (tx) => {
+        const job = await tx('jarvis_job_schedules').where({ name }).forUpdate().first();
+        if (!job?.enabled || +job.lease_until > Date.now()) throw conflict('This schedule is paused or running.');
+        if (job.request_id) detail.request = job.request_id;
+        else
+          await tx('jarvis_job_schedules').where({ name }).update({
+            request_id: detail.request,
+            requested_at: new Date(),
+            requested_by: req.identity.userId,
+            attempts: 0,
+          });
+        return { queued: true, id: detail.request };
+      },
+      detail,
     );
   }
 

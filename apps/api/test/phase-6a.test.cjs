@@ -90,6 +90,7 @@ after(async () => {
   try {
     if (app) await app.close();
     if (db && await db.schema.hasTable('jarvis_plugins')) {
+      await db.migrate.down({ name: '202612220016_v2.cjs' });
       assert.deepEqual((await db.migrate.down({ name: migration }))[1], [migration]);
       assert.equal(await db.schema.hasTable('jarvis_plugins'), false);
       assert.equal(await db.schema.hasColumn('jarvis_messages', 'local_only'), false);
@@ -292,6 +293,34 @@ test('briefing opt-in is independent and revoking read access removes both new u
   await request('/plugins/lapse/connection', owner, 'DELETE', undefined, 204);
   assert.equal((await request('/plugins/lapse', owner)).connected, false);
   assert.equal((await db('jarvis_plugin_mock_items').where({ user_id: owner.userId })).length, 0);
+});
+
+test('an empty Lapse range and an unavailable read produce different quiet briefings', async () => {
+  const reader = await createUser('quiet-reader');
+  await connect(reader);
+  await scope(reader, 'items:read');
+  await scope(reader, 'briefing:read');
+  await request('/preferences', reader, 'PATCH', { notifications: { briefing: true, briefingTime: '00:00', push: false } });
+  await db('jarvis_plugin_mock_items').where({ user_id: reader.userId }).delete();
+  const now = new Date();
+  assert.equal(await app.get(ProactiveEngine).runOne('briefings', active(), now, reader.userId), 'ready');
+  const { briefing } = await request('/briefings/latest', reader);
+  assert.equal(briefing.lapseStatus, 'empty');
+  assert.equal(briefing.pluginActivity, null);
+  assert.equal(briefing.articles.length, 0);
+  const run = engine.run;
+  try {
+    engine.run = async () => { throw new Error('test upstream outage'); };
+    const next = new Date(+now + 86400000);
+    assert.equal(await app.get(ProactiveEngine).runOne('briefings', active(), next, reader.userId), 'ready');
+    const history = await request('/briefings', reader);
+    const latest = await request('/briefings/' + history.items[0].id, reader);
+    assert.equal(latest.lapseStatus, 'unavailable');
+    assert.equal(latest.pluginActivity, null);
+    assert.equal(latest.articles.length, 0);
+  } finally {
+    engine.run = run;
+  }
 });
 
 test('automatic dates clamp at month end and manual renewals keep the confirmed effective date', async () => {

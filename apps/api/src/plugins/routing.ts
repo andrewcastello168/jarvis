@@ -22,7 +22,7 @@ export function localPluginTurn(value: string) {
   return lapseMention.test(value) || hasReadIntent(value) || /^create\s+(?:(?:a|an)\s+)?expiration\s+item\b/i.test(value);
 }
 
-export function parseTool(value: string, today: string): Call | null {
+export function parseTool(value: string, today: string, live = false): Call | null {
   if (noAction.test(value)) return null;
   const requested = create.exec(value);
   if (requested) return action('lapse.items.create', { itemName: requested[1], expiryDate: requested[2], mcId: Number(requested[3]), expiryType: 'ONCE' });
@@ -46,6 +46,9 @@ export function parseTool(value: string, today: string): Call | null {
   const range = explicit ? { from: explicit[1], to: explicit[2] } : exact ? { from: exact[1], to: exact[1] } :
     month ? nextMonth(today) : thisMonth ? { from: today.slice(0, 7) + '-01', to: daysAfter(nextMonth(today).from, -1) } :
       week ? { from: monday, to: daysAfter(monday, 6) } : { from: today, to: daysAfter(today, todayOnly ? 0 : days ? Number(days[1]) - 1 : 13) };
+  // Numeric category IDs belong to the local test catalog only. Never
+  // guess an account's category or widen a category-specific request.
+  if (live && /\b(subscriptions?|langganan|documents?|dokumen)\b/i.test(value)) return null;
   const categoryId = /\b(subscriptions?|langganan)\b/i.test(value) ? 1 : /\b(documents?|dokumen)\b/i.test(value) ? 2 : undefined;
   const summary = /\b(summari[sz]e|summary|how many|ringkas)\b/i.test(value);
   return action(summary ? 'lapse.items.summary' : 'lapse.items.upcoming', { ...range, categoryId });
@@ -85,8 +88,10 @@ export class PluginRouting {
     if (signal.aborted) throw new AiFailure('AI_CANCELLED');
     try {
       const zone = (await this.db('jarvis_profiles').where({ user_id: user }).first('timezone'))?.timezone ?? 'UTC';
-      const call = parseTool(prompt.body!, localTime(new Date(), zone).day);
-      if (!call) return { text: 'Ask for upcoming expirations, a date range, or create a mock item with a name, date and category.' };
+      const call = parseTool(prompt.body!, localTime(new Date(), zone).day, this.engine.live);
+      if (!call) return { text: 'Ask for upcoming expirations or specify a date range.' };
+      if (this.engine.live && !['lapse.items.list','lapse.items.get','lapse.items.upcoming','lapse.items.summary'].includes(call.tool))
+        return {text:'Open Lapse to edit an expiration or reminder.'};
       if (reply.channel === 'voice' && !['lapse.items.list', 'lapse.items.get', 'lapse.items.upcoming', 'lapse.items.summary'].includes(call.tool)) {
         return { text: 'Voice Mode can read mock Lapse items. Use Plugins to review a simulated change.' };
       }
@@ -97,9 +102,9 @@ export class PluginRouting {
       if (signal.aborted) throw new AiFailure('AI_CANCELLED');
       const text = {
         pending: 'Review the proposed mock change before confirming.',
-        succeeded: activity.mutation ? 'The mock action was verified.' : 'Here are the results from mock Lapse.',
+        succeeded: activity.mutation ? 'The mock action was verified.' : this.engine.live ? 'Here are your Lapse results.' : 'Here are the results from mock Lapse.',
         denied: 'Grant the required permission in Plugins first.',
-        failed: 'The mock tool could not complete this request.',
+        failed: activity.code === 'PLUGIN_CONNECTION' ? 'Please reconnect Lapse in Integrations.' : 'Lapse could not complete this request.',
         running: 'The tool request is already being processed.',
         cancelled: 'The tool request was cancelled.',
         expired: 'The confirmation expired.',

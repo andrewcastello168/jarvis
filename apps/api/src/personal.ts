@@ -22,6 +22,7 @@ interface ProfileRow {
   user_id: string;
   display_name: string;
   occupation: string | null;
+  other_interests: string[]; background_name: string | null;
   occupation_status: ProfilePatch['occupationStatus'];
   industry: string | null;
   description: string | null;
@@ -64,7 +65,7 @@ interface PreferencesRow {
 
 function publicProfile(row: ProfileRow) {
   return {
-    displayName: row.display_name, occupationStatus: row.occupation_status, occupation: row.occupation, industry: row.industry, description: row.description,
+    otherInterests: row.other_interests, backgroundName: row.background_name, displayName: row.display_name, occupationStatus: row.occupation_status, occupation: row.occupation, industry: row.industry, description: row.description,
     language: row.language, timezone: row.timezone, timezoneAuto: row.timezone_auto, onboardedAt: row.onboarded_at,
   };
 }
@@ -82,7 +83,7 @@ function publicGoal(row: GoalRow) {
 
 async function publicPreferences(db: Knex, row: PreferencesRow) {
   return {
-    theme: row.theme, notifications: { ...notificationDefaults, ...row.notifications, briefingTime: await briefingTime(db, row.notifications) },
+    theme: row.theme, briefingConfigured: Object.hasOwn(row.notifications, 'briefing'), notifications: { ...notificationDefaults, ...row.notifications, briefingTime: await briefingTime(db, row.notifications) },
     discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, interestAiConsent: false, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
     voice: { enabled: true, transcript: false, haptics: true, language: 'account', rate: 1, voiceId: null,
       autoPlayback: true, autoSubmit: false, continuous: false, ...row.voice },
@@ -141,7 +142,7 @@ export class PersonalService {
       return row ? publicProfile(row) : this.profile(userId);
     }
     const [row] = await this.db<ProfileRow>('jarvis_profiles').where({ user_id: userId }).update(fields({
-      display_name: input.displayName, occupation: input.occupation, occupation_status: input.occupationStatus, industry: input.industry, description: input.description,
+      other_interests: input.otherInterests, display_name: input.displayName, occupation: input.occupation, occupation_status: input.occupationStatus, industry: input.industry, description: input.description,
       language: input.language, timezone: input.timezone, timezone_auto: input.timezoneAuto, updated_at: new Date(),
     })).returning('*');
     if (!row) throw missing();
@@ -243,6 +244,12 @@ export class PersonalService {
 
   async patchPreferences(userId: string, input: PreferencesPatch) {
     return this.db.transaction(async trx => {
+      if (input.deliveryZone) {
+        const updated = await trx('jarvis_profiles').where({user_id:userId}).update({
+          timezone:input.deliveryZone, timezone_auto:false, updated_at:new Date(),
+        });
+        if (!updated) throw missing();
+      }
       const row = await trx<PreferencesRow>('jarvis_preferences').where({ user_id: userId }).forUpdate().first();
       if (!row) throw missing();
       const [updated] = await trx<PreferencesRow>('jarvis_preferences').where({ user_id: userId }).update({

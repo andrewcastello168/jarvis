@@ -87,7 +87,7 @@ export function Assistant() {
     {chat.chat?.archivedAt && <Notice text="Restore this conversation from History to reply." />}
     {chat.hasOlder && <Button kind="quiet" label="Load earlier messages" onPress={() => void chat.loadOlder()} />}
     {(metadata.error || metadata.data?.available === false) && <View style={styles.serviceNote}>
-      <Notice danger text={metadata.error || (metadata.data?.localPlugins ? 'The AI provider is unavailable. Connected mock tools can still run locally.' : 'The AI provider is unavailable.')} />
+      <Notice danger text={metadata.error || (metadata.data?.localPlugins ? 'The AI provider is unavailable. Connected apps can still answer supported requests.' : 'The AI provider is unavailable.')} />
       <Button kind="outline" label="Check provider again" onPress={metadata.retry} />
     </View>}
     {metadata.data?.mode === 'inferhub' && <View style={styles.serviceNote}>

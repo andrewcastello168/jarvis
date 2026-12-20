@@ -180,7 +180,7 @@ export class ProactiveEngine {
       .map(row => row.article)).slice(0, 4);
     const input = briefingInput(selected, new Set(matches.filter(row => row.priority).map(row => row.article.id)));
     const insight = current.personalized && current.prefs.personalInsights ? await findInsight(this.db, user, date, selected) : undefined;
-    const pluginExecutionId = current.personalized && briefing.kind === 'daily'
+    const lapse = current.personalized && briefing.kind === 'daily'
       ? await this.plugins?.briefing(user, briefing.request_id, date, daysAfter(date, 6), signal, now) : undefined;
     const inputHash = fingerprint([policy, date, selected.map(item => [item.id, item.excerpt, item.score]), insight]);
     let articles = input.local;
@@ -214,7 +214,8 @@ export class ProactiveEngine {
       const latest = await settings(tx, user, true);
       if (!latest?.prefs.briefing || localTime(finished, latest.zone).day !== date ||
         !await this.owns(tx, lease, finished).forUpdate().first()) return 'stale';
-      const content: BriefingContent = { articles: [] };
+      const content: BriefingContent = { articles: [],
+        ...(briefing.kind === 'daily' && {scheduledTime:current.prefs.briefingTime}) };
       if (latest.personalized) {
         if (articles.length) {
           const ids = articles.map(article => article.id);
@@ -224,7 +225,8 @@ export class ProactiveEngine {
           }
           content.articles = articles.filter(article => eligible.has(article.id));
         }
-        if (pluginExecutionId) content.pluginExecutionId = pluginExecutionId;
+        if (lapse?.execution) content.pluginExecutionId = lapse.execution;
+        if (lapse?.status) content.lapseStatus = lapse.status;
         if (insight && latest.prefs.personalInsights && await insightView(tx, user, insight)) content.insight = insight;
       }
       const method = model ? model.provider === 'mock' ? 'mock' : 'ai' : 'local';

@@ -10,9 +10,13 @@ const missing = () => new ApiError(404, 'NOT_FOUND', 'This watchlist item is una
 const duplicate = () => new ApiError(409, 'ALREADY_FOLLOWING', 'You already follow that public topic.');
 export const consentSql = "p.privacy->'sourceDiscoveryConsent' = 'true'::jsonb";
 
-export function topicDemand(db: Knex, job: Pick<Job, 'kind' | 'key' | 'topic_id'>) {
+// A public channel can reuse local source evidence without sharing any label
+// with AI/search. Legacy private watchlists and explicit opt-outs do not qualify.
+export const localCoverageSql = `p.privacy->'sourceDiscoveryConsent' is null and exists
+  (select 1 from jarvis_profiles cp where cp.user_id=w.user_id and to_jsonb(cp)->>'channel_model'='true')`;
+export function topicDemand(db: Knex, job: Pick<Job, 'kind' | 'key' | 'topic_id'>, local = false) {
   const demand = db('jarvis_watchlists as w').join('jarvis_preferences as p', 'p.user_id', 'w.user_id')
-    .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true).whereRaw(consentSql)
+    .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true).whereRaw(local && job.kind === 'coverage' ? localCoverageSql : consentSql)
     .whereNotNull('w.discovery_key');
   return job.kind === 'resolve' ? demand.where('w.discovery_key', job.key.slice('resolve:'.length)).whereNull('w.topic_id')
     .whereNotExists(db('jarvis_profiles as pr').select(1)

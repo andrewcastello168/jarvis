@@ -3,7 +3,7 @@ import { useIsFocused, useRouter } from 'expo-router';
 import { ArrowLeft, ArrowUpRight, ChevronRight, CircleAlert, type LucideIcon, WifiOff } from './icons';
 import { type ComponentRef, type PropsWithChildren, type ReactNode, useCallback, useRef, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet,
+  ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet,
   Text, TextInput, useWindowDimensions, type TextInputProps, type TextProps, View, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -65,8 +65,8 @@ export function Button({ label, accessibilityLabel, expanded, selected, onPress,
   );
 }
 
-export function IconButton({ icon: Icon, label, onPress, selected, filled = false, disabled = false }: {
-  icon: LucideIcon; label: string; onPress: () => void; selected?: boolean; filled?: boolean; disabled?: boolean;
+export function IconButton({ icon: Icon, label, onPress, selected, filled = false, disabled = false, plain = false }: {
+  icon: LucideIcon; label: string; onPress: () => void; selected?: boolean; filled?: boolean; disabled?: boolean; plain?: boolean;
 }) {
   const { colors } = useJarvis();
   const tactile = useTactile();
@@ -77,8 +77,8 @@ export function IconButton({ icon: Icon, label, onPress, selected, filled = fals
       disabled={disabled} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       onPress={() => { tactile(); onPress(); }}
       style={({ pressed }) => [styles.icon, {
-        borderColor: focused ? colors.accent : colors.border,
-        backgroundColor: filled ? colors.accent : pressed || selected ? colors.accentWash : colors.surface,
+        borderColor: focused ? colors.accent : plain ? 'transparent' : colors.border,
+        backgroundColor: filled ? colors.accent : pressed || selected ? colors.accentWash : plain ? 'transparent' : colors.surface,
         opacity: disabled ? 0.5 : pressed && filled ? 0.8 : 1,
       }]}>
       <Icon size={19} strokeWidth={1.75} color={filled ? colors.onAccent : selected ? colors.accent : colors.ink} />
@@ -91,8 +91,8 @@ export function BackButton({ fallback = '/home' }: { fallback?: '/home' | '/welc
   return <IconButton icon={ArrowLeft} label="Go back" onPress={() => router.canGoBack() ? router.back() : router.replace(fallback)} />;
 }
 
-export function Screen({ children, footer, full = false, followContent = false }: PropsWithChildren<{
-  footer?: ReactNode; full?: boolean; followContent?: boolean;
+export function Screen({ children, footer, full = false, followContent = false, background, onRefresh, refreshing = false }: PropsWithChildren<{
+  footer?: ReactNode; full?: boolean; followContent?: boolean; background?: string; onRefresh?: () => void; refreshing?: boolean;
 }>) {
   const { colors, online, reducedMotion } = useJarvis();
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -109,9 +109,10 @@ export function Screen({ children, footer, full = false, followContent = false }
   return (
     <SafeAreaView ref={setScreenRef} aria-hidden={Platform.OS === 'web' ? !focused : undefined}
       accessibilityElementsHidden={!focused} importantForAccessibility={focused ? 'auto' : 'no-hide-descendants'}
-      edges={full ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']} style={[styles.screen, { backgroundColor: colors.background }]}>
+      edges={full ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']} style={[styles.screen, { backgroundColor: background ?? colors.background }]}>
       <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView ref={scrollView} onContentSizeChange={followContent ? () => scrollView.current?.scrollToEnd({ animated: !reducedMotion }) : undefined}
+        <ScrollView ref={scrollView} refreshControl={onRefresh ? <RefreshControl
+          refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} /> : undefined} onContentSizeChange={followContent ? () => scrollView.current?.scrollToEnd({ animated: !reducedMotion }) : undefined}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent} style={styles.screen}>
           <View style={styles.content}>{content}</View>

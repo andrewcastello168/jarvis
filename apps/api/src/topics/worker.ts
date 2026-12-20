@@ -323,6 +323,12 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
   private async collect(job: Lease, signal: AbortSignal) {
     const found = await this.db<Topic>('jarvis_topics').where({ id: job.topic_id! }).first();
     if (!found) throw new Fenced();
+    if (job.localOnly) {
+      await this.reuse(job, found, signal, false);
+      const { state: coverage } = await this.coverage(found);
+      const state = coverage === 'covered' ? 'complete' : 'unavailable';
+      return { state: await this.jobs.finish(job, state, { coverage }) ? state : 'stale', coverage };
+    }
     if (found.expansion_status === 'pending' && (await this.coverage(found)).state !== 'covered') await this.reuse(job, found, signal, false);
     if ((await this.coverage(found)).state === 'covered') {
       const complete = await this.jobs.finish(job, 'complete', { coverage: 'covered' });

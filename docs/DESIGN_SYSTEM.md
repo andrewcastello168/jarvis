@@ -8,6 +8,9 @@ Source of truth is `apps/mobile/src/theme.ts`.
 
 | Role | Dark | Light |
 | --- | --- | --- |
+| Appearance canvas | `#0B0B0C` | `#FFFFFF` |
+| Appearance separator | `#212124` | `#E6E6E8` |
+| Selected check | `#89D7BC` | `#116B55` |
 | Background | `#0C111C` | `#F6F8FD` |
 | Surface | `#111722` | `#FFFFFF` |
 | Raised | `#192334` | `#ECF0FA` |
@@ -23,6 +26,10 @@ Source of truth is `apps/mobile/src/theme.ts`.
 Use Manrope 400 for body, 500 for input, 600 for secondary controls and 700 for actions and headings. Body text starts at 14/21. Scale titles for narrow screens and allow text to wrap.
 
 The spacing scale is 4, 8, 12, 16, 24, 32, and 40. Screen padding starts at 18 on either side. Content is centered and capped at 640. Options and small controls use modest corners. Larger feature surfaces use 18–24. Use the Lucide family at 17–21 with a 1.6–1.8 stroke for controls.
+
+## Settings
+
+Group related rows under short headings. Use one Integrations entry. Keep the back control at the leading edge and the subpage title centered. Appearance uses three full-width radio rows with hairlines, a check for the selected mode and a chevron for the other modes. System follows the device. Keep Daily briefing separate from general notification controls.
 
 ## Components
 

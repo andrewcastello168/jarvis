@@ -1,16 +1,16 @@
 import { useRouter } from 'expo-router';
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Eye, EyeOff } from '../icons';
 import { type PropsWithChildren, useEffect, useState } from 'react';
-import { Animated, Keyboard, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Keyboard, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Orb, OrbitMark } from '../orb';
 import { useAction, useJarvis } from '../state';
 import type { OccupationStatus } from '../account';
 import { syncPush } from '../push-platform';
 import { interestSelection, openBatch, sameTopic, toggleTopic, type Catalog, type InterestOption, type TopicBatch } from '../topic-batches';
 import { ChannelPicker, TopicChips } from './channels';
-import { BackgroundFields, DeliveryFields, deviceTimezone, Toggle, validTime } from './profile-fields';
+import { BackgroundFields, InterestField, splitInterests, DeliveryFields, deviceTimezone, Toggle, validTime } from './profile-fields';
 import { font, space } from '../theme';
-import { BackButton, Button, Copy, Display, Field, IconButton, Label, LoadingView, Notice, PageHeading, Rule, Screen } from '../ui';
+import { BackButton, Button, Copy, Display, Field, IconButton, Label, LoadingView, Notice, PageHeading, Screen } from '../ui';
 
 export function Brand() {
   const { colors } = useJarvis();
@@ -120,7 +120,7 @@ function BatchTransition({ children }: PropsWithChildren) {
 }
 
 export function Onboarding() {
-  const { colors, account, client, online, savePreferences, completeOnboarding, logout } = useJarvis();
+  const { colors, account, client, online, completeOnboarding, logout } = useJarvis();
   const action = useAction();
   const [step, setStep] = useState(0);
   const [status, setStatus] = useState<OccupationStatus>(account?.profile.occupationStatus ?? 'working');
@@ -131,15 +131,14 @@ export function Onboarding() {
   const [validating, setValidating] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<InterestOption[]>([]);
-  const [interestConsent, setInterestConsent] = useState(account?.preferences.privacy.interestAiConsent ?? false);
-  const [sourceConsent, setSourceConsent] = useState(account?.preferences.privacy.sourceDiscoveryConsent ?? false);
-  const [briefing, setBriefing] = useState(account?.preferences.notifications.briefing ?? false);
+  const [signals, setSignals] = useState(account?.profile.otherInterests?.join(', ') ?? '');
+  const [briefing, setBriefing] = useState(account?.preferences.briefingConfigured ? account.preferences.notifications.briefing : true);
   const [time, setTime] = useState(account?.preferences.notifications.briefingTime ?? '');
   const [push, setPush] = useState(account?.preferences.notifications.push ?? false);
   const [zone, setZone] = useState(() => account?.profile.timezoneAuto === false
-    ? { timezone: account.profile.timezone, timezoneAuto: false } : { timezone: deviceTimezone(), timezoneAuto: true });
-  const background = { occupationStatus: status, occupation: detail.trim() };
-  const context = JSON.stringify([background, interestConsent]);
+    ? { timezone: account.profile.timezone, timezoneAuto: false } : { timezone: deviceTimezone(), timezoneAuto: false });
+  const background = { otherInterests: splitInterests(signals), occupationStatus: status, occupation: detail.trim() };
+  const context = JSON.stringify(background);
   const page = catalog.context === context ? catalog.pages[catalog.index] : undefined;
   const isSelected = (item: InterestOption) => selected.some(row => sameTopic(row, item));
   const toggle = (item: InterestOption) => setSelected(current => toggleTopic(current, item, page?.followLimit));
@@ -161,17 +160,13 @@ export function Onboarding() {
     Keyboard.dismiss();
     action.run(async () => {
       if (step === 0) {
-        // Consent must be recorded before the first optional provider request.
-        if (interestConsent !== account?.preferences.privacy.interestAiConsent) {
-          await savePreferences({ privacy: { interestAiConsent: interestConsent } });
-        }
         setStep(1);
         if (!page) await showBatch(0);
       } else if (step === 1) {
         setStep(2);
       } else {
         await completeOnboarding({ ...background, ...zone, briefing, briefingTime: time, push,
-          sourceDiscoveryConsent: sourceConsent, selections: selected.map(interestSelection) });
+          selections: selected.map(interestSelection) });
         if (push && account && Platform.OS !== 'web') {
           void syncPush({ client, owner: account.user.id, enabled: true }, true).catch(() => {});
         }
@@ -185,7 +180,8 @@ export function Onboarding() {
       {step > 0 && <IconButton icon={ArrowLeft} label="Previous step" disabled={blocked}
         onPress={() => { Keyboard.dismiss(); setStep(step - 1); }} />}
       <Button label={action.busy && !loading ? 'Please wait…' : step === 2 ? 'Open Radar' : 'Continue'}
-        style={{ flex: 1 }} disabled={blocked || !online || step === 0 && !detail.trim() || step === 2 && !validTime(time)} icon={ArrowRight} onPress={advance} />
+        style={{ flex: 1 }} disabled={blocked || !online || step === 0 && (!detail.trim() || background.otherInterests.length > 12 || background.otherInterests.some(item => item.length > 80)) ||
+          step === 1 && !selected.length || step === 2 && briefing && !validTime(time)} icon={ArrowRight} onPress={advance} />
     </View>
   </View>;
 
@@ -199,9 +195,7 @@ export function Onboarding() {
       <Copy tone="muted">{['We’ll use your background to personalize your experience.', 'Choose the topics you’d like to keep up with.', 'Get important updates on your schedule.'][step]}</Copy>
       {step === 0 && <>
         <BackgroundFields status={status} setStatus={setStatus} detail={detail} setDetail={setDetail} />
-        <Rule />
-        <Toggle label="AI topic suggestions" value={interestConsent} onChange={setInterestConsent} />
-        <Copy tone="muted">Allow the AI provider to use recognized career terms and check public topics. You can also use the catalog alone.</Copy>
+        <InterestField value={signals} change={setSignals} />
         <Button label="Sign out" disabled={blocked} kind="quiet" onPress={() => action.run(() => logout(false))} />
       </>}
       {step === 1 && <>
@@ -209,7 +203,7 @@ export function Onboarding() {
           <Button label={`Your topics · ${selected.length}`} icon={expanded ? ChevronUp : ChevronDown}
             kind="quiet" style={{ justifyContent: 'space-between', paddingHorizontal: 0 }}
             expanded={expanded} onPress={() => setExpanded(!expanded)} />
-          {expanded && (selected.length ? <TopicChips items={selected} selected={isSelected} select={toggle} removing />
+          {expanded && (selected.length ? <ScrollView nestedScrollEnabled style={{ maxHeight: 160 }}><TopicChips items={selected} selected={isSelected} select={toggle} removing /></ScrollView>
             : <Copy tone="muted">Tap a topic below to add it here.</Copy>)}
           {page && selected.length >= page.followLimit && <Notice text={`You've selected ${page.followLimit} topics. Remove one to add another.`} />}
         </View>
@@ -219,24 +213,24 @@ export function Onboarding() {
             <TopicChips items={page.recommended} selected={isSelected} select={toggle} />
             <View style={styles.controls}>
               {catalog.index > 0 && <IconButton icon={ArrowLeft} label="Previous recommendations" onPress={() => void showBatch(catalog.index - 1)} />}
-              {page.hasMore && <Button label="Explore more" icon={ArrowRight} kind="outline" style={{ flex: 1 }}
+              {page.hasMore && <Button label="Discover more" icon={ArrowRight} kind="outline" style={{ flex: 1 }}
                 onPress={() => void showBatch(catalog.index + 1)} />}
             </View>
-            {!page.hasMore && <Copy tone="muted">You’ve seen all current suggestions. Search for another topic above.</Copy>}
+            {!page.hasMore && <Copy tone="muted">No more suggestions right now. Search or add a topic.</Copy>}
           </BatchTransition>}
           {failed && <>
             <Notice text="Suggestions couldn’t load. You can still search or continue." />
             <Button kind="quiet" label="Try again" onPress={() => void showBatch(page ? catalog.index + 1 : 0)} />
           </>}
         </ChannelPicker>
-        <Rule />
-        <Toggle label="Find new public sources" value={sourceConsent} onChange={setSourceConsent} />
-        <Copy tone="muted">Allow searches for public topics you follow when coverage is missing.</Copy>
       </>}
       {step === 2 && <>
         <View style={{ backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, padding: 14, borderRadius: 18, gap: 10 }}>
-          <Toggle label="Daily briefing" value={briefing} onChange={setBriefing} />
-          <DeliveryFields time={time} setTime={setTime} zone={zone} change={setZone} />
+          <Toggle label="Daily briefing" value={briefing} onChange={on => {
+            if (!on && !validTime(time)) setTime(account?.preferences.notifications.briefingTime || '07:00');
+            setBriefing(on);
+          }} />
+          {briefing && <DeliveryFields time={time} setTime={setTime} zone={zone} change={setZone} />}
           <Copy tone="accent" weight="bold">{!briefing ? 'Daily delivery is off' : validTime(time) ? `Every day at ${time} · ${zone.timezone.replaceAll('_', ' ')}` : 'Choose a delivery time'}</Copy>
         </View>
         <Toggle label="Push notifications" value={push} onChange={setPush} />

@@ -65,7 +65,7 @@ export const resultView = z.strictObject({
 });
 export type Result = z.output<typeof resultView>;
 
-export type Connection = { id: string; user_id: string; plugin_id: string; external_identity: string;
+export type Connection = { id: string; user_id: string; plugin_id: string; external_identity: string; credential_ciphertext?: string | null;
   mode: 'mock' | 'live'; state: 'active' | 'revoked'; expires_at: Date; verified_at: Date; revoked_at: Date | null };
 export type Origin = 'assistant' | 'manual' | 'briefing';
 export type Outcome = 'pending' | 'running' | 'succeeded' | 'failed' | 'denied' | 'cancelled' | 'expired' | 'ambiguous';
@@ -77,6 +77,6 @@ export type Execution = {
 };
 export interface PluginAdapter {
   readonly slug: string;
-  readonly mode: 'mock' | 'unavailable';
+  readonly mode: 'mock' | 'live' | 'unavailable';
   execute(db: Knex.Transaction, connection: Connection, call: Call, zone: string, now: Date, signal: AbortSignal): Promise<unknown>;
 }

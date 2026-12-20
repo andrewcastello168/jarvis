@@ -1,4 +1,4 @@
--- Run manually in the reviewed JARVIS Supabase project after the V1 migration.
+-- Run manually in the reviewed JARVIS Supabase project after migration 202612220016_v2.
 -- Enable Supabase Cron, pg_net, Vault, and pgcrypto (in schema extensions).
 -- Create Vault secrets jarvis_api_origin and jarvis_cron_secret before running.
 -- Use a stable HTTPS API origin with no trailing slash, and 64 hex secret characters.
@@ -18,7 +18,7 @@ begin
   end if;
   if not exists (select 1 from jarvis.jarvis_job_schedules
       where name = operation and enabled and (lease_until is null or lease_until <= now())
-      and (name = 'topics' or next_at <= now())) then return null; end if;
+      and (name = 'topics' or next_at <= now() or (request_id is not null and coalesce(retry_at,now()) <= now()))) then return null; end if;
   route := '/internal/jobs/' || operation;
   select decrypted_secret into strict origin from vault.decrypted_secrets where name = 'jarvis_api_origin';
   select decrypted_secret into strict secret from vault.decrypted_secrets where name = 'jarvis_cron_secret';
@@ -44,12 +44,16 @@ revoke all on function jarvis.dispatch_v1_job(text) from public;
 -- Incomplete coverage becomes eligible two hours after a completed pass. Retries retain checkpoints.
 select cron.schedule('jarvis-v1-topics', '* * * * *', $job$
   select jarvis.dispatch_v1_job('topics') where exists (
+    select 1 from jarvis.jarvis_job_schedules where name='topics' and (request_id is not null or next_at <= now())
+    union all
     select 1 from jarvis.jarvis_topic_jobs j
     join jarvis.jarvis_watchlists w on w.enabled and w.discovery_key is not null
       and ((j.kind = 'coverage' and w.topic_id = j.topic_id)
         or (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key))
     join jarvis.jarvis_users u on u.id = w.user_id and u.status = 'active'
-    join jarvis.jarvis_preferences p on p.user_id = w.user_id and p.privacy->'sourceDiscoveryConsent' = 'true'::jsonb
+    join jarvis.jarvis_preferences p on p.user_id = w.user_id and (p.privacy->'sourceDiscoveryConsent' = 'true'::jsonb
+      or (j.kind='coverage' and p.privacy->'sourceDiscoveryConsent' is null
+        and exists (select 1 from jarvis.jarvis_profiles cp where cp.user_id=w.user_id and cp.channel_model)))
     where j.next_at <= now()
       and not exists (select 1 from jarvis.jarvis_topics t where t.id = j.topic_id and t.paused)
       and (j.kind <> 'resolve' or not exists (
@@ -63,11 +67,17 @@ select cron.schedule('jarvis-v1-discovery', '* * * * *', $$select jarvis.dispatc
 select cron.schedule('jarvis-v1-radar', '* * * * *', $$select jarvis.dispatch_v1_job('radar')$$);
 select cron.schedule('jarvis-v1-proactive', '* * * * *', $job$
   select jarvis.dispatch_v1_job('proactive') where exists (
+    select 1 from jarvis.jarvis_job_schedules where name='proactive' and (request_id is not null
+      or heartbeat_at is null or heartbeat_at <= now() - interval '2 minutes')
+    union all
     select 1 from jarvis.jarvis_proactive_state where next_briefing_at <= now() or next_alert_at <= now()
   )
 $job$);
 select cron.schedule('jarvis-v1-notifications', '* * * * *', $job$
   select jarvis.dispatch_v1_job('notifications') where exists (
+    select 1 from jarvis.jarvis_job_schedules where name='notifications' and (request_id is not null
+      or heartbeat_at is null or heartbeat_at <= now() - interval '2 minutes')
+    union all
     select 1 from jarvis.jarvis_notification_history where (state in ('queued', 'submitted') and next_at <= now())
       or (state = 'sending' and lease_until <= now())
   )

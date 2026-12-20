@@ -163,7 +163,8 @@ export function AppProvider({ children }: PropsWithChildren) {
       setAccount(current => current?.user.id === owner ? { ...current, profile, preferences } : current);
     },
     savePreferences: input => mutate<AccountPreferences>('/preferences', 'PATCH', input,
-      (current, preferences) => ({ ...current, preferences })),
+      (current, preferences) => ({ ...current, preferences,
+        ...(input.deliveryZone && {profile:{...current.profile,timezone:input.deliveryZone,timezoneAuto:false}}) })),
     saveGoal: (input, id) => mutate<Goal>(id ? `/goals/${id}` : '/goals', id ? 'PATCH' : 'POST', input, (current, goal) => ({
       ...current, goals: id ? current.goals.map(item => item.id === id ? goal : item) : [...current.goals, goal],
     })),

@@ -4,11 +4,11 @@
 
 Previously a single Expo client used environment-selected InferHub routes, operator commands and signed jobs. Account management and a privileged UI were missing. The older Supabase Cron expressions also checked delivery only every five minutes. The current clients share NestJS, Knex, topic IDs, authentication, article storage, feedback, notification delivery and the transactional AI ledger. The interactive HTML prototypes are visual references only.
 
-The Expo client opens Radar after onboarding and on subsequent sign-ins. Briefing, Assistant and Settings are separate tabs. Settings includes background, followed topics, delivery, system/light/dark themes, Voice, Lapse, AI keys, the personal workspace, the dashboard, sign-out and account deletion. Existing accounts keep their previous theme, profile, subscriptions and local schedule. The web console is a separate static build with no direct PostgreSQL access.
+The Expo client opens Radar after onboarding and on subsequent sign-ins. Briefing, Assistant and Settings are separate tabs. Settings includes background, followed topics, delivery, system/light/dark themes, Voice, Integrations → Lapse, AI access, the personal workspace, the dashboard, sign-out and account deletion. Existing accounts keep their previous theme, profile, subscriptions and local schedule. The web console is a separate static build with no direct PostgreSQL access.
 
 ## Installation and bootstrap
 
-1. Use the migration connection and [production checklist](PRODUCTION_V1.md). Check current migration history before applying pending files. Migration 15 adds roles, encrypted credentials, access and quota fields, topic pause state, job schedules and run history, a system policy row and an audit log. Existing users start as ordinary users with managed AI access. Retain the backup and migration history. The upgrade is forward-only.
+1. Use the migration connection and [production checklist](PRODUCTION_V1.md). Check current migration history before applying pending files. Migration 15 adds roles, encrypted credentials, access and quota fields, topic pause state, job schedules and run history, a system policy row and an audit log. Existing users start as ordinary users with managed AI access. Retain the backup and migration history. Migration 16 adds profile signals, scoped OAuth challenges, observed connection tests and durable run requests. Plan a forward upgrade and retain the schema on an application rollback.
 2. Apply the runtime grants after migration. Verify that the API role cannot update the singleton owner ID or edit previous audit records. Keep the migration connection off the API host. Keep the JARVIS schema outside Supabase's exposed schemas.
 3. Start the API and register the intended owner through ordinary JARVIS signup, or use an existing active account. Verify the UUID and normalized email with the trusted operator. Signup order never grants privileges.
 4. Use a trusted shell with only the intended deployment selected. Inject the migration connection and temporary `JARVIS_OWNER_ID`, `JARVIS_OWNER_EMAIL` and `JARVIS_OWNER_PASSWORD` through secure environment injection. Use the account's current password. Keep these values out of repository files, command arguments, build output and runtime deployment settings. Run `pnpm --filter @jarvis/api owner:provision`. Remove all bootstrap variables and the migration connection from the shell immediately afterwards.
@@ -26,6 +26,7 @@ The Expo client opens Radar after onboarding and on subsequent sign-ins. Briefin
 | Manage regular user access, quotas, suspension and sessions | No | Yes | Yes |
 | Assign admin, manage other admins and change global policy | No | No | Yes |
 | Configure providers, test catalogs and route models | No | No | Yes |
+| Change global Lapse availability and test the issuer | No | No | Yes |
 | Manage topics, source validation and shared job operations | No | Yes | Yes |
 
 The API checks the current account and session on every request. Privileged mutations recheck access inside a transaction. Account IDs on self-service endpoints come from the session. Audit records store action, actor, target and selected metadata. They omit messages, passwords, key values and model responses. Account deletion removes the profile, personal credentials and related data through existing foreign keys. Aggregate usage records, audit identifiers and restricted backups may remain.
@@ -39,7 +40,9 @@ The API checks the current account and session on every request. Privileged muta
 | `GET /admin/system`, `PUT /admin/system` | Registration, BYOK, recommendation, subscription, daily briefing and article retention policies |
 | `GET /admin/topics`, `POST /admin/topics`, `POST /admin/topics/:id/discover` | Canonical topics, aliases, discovery pause and queue requests |
 | `GET /admin/sources`, `POST /admin/sources`, `PATCH /admin/sources/:id` | Validated public feeds, topic associations and polling state |
-| `GET /admin/jobs`, `PUT /admin/jobs/:name`, `POST /admin/jobs/:name/run` | Schedules, bounded runs and recent status counters |
+| `POST /admin/topics/merge` | Preview with source and destination IDs, then confirm with the matching digest. Active duplicates are consolidated transactionally. |
+| `GET /admin/integrations`, `PUT /admin/integrations/lapse`, `POST /admin/integrations/lapse/test` | Availability and observed issuer health without personal OAuth data |
+| `GET /admin/jobs`, `PUT /admin/jobs/:name`, `POST /admin/jobs/:name/run` | Schedules, queued requests, automatic checks and recent counters |
 | `GET /account/access`, `DELETE /account` | Protection status and password-confirmed self-deletion with explicit DELETE confirmation |
 | `GET /ai/config`, `PUT /account/credential` | Account mode, available provider names and personal key replacement or removal |
 | `GET /radar/feed`, `PATCH /radar/feedback/:id` | Each article includes the account's saved state, using the existing bookmark action |
@@ -54,11 +57,11 @@ An explicit feature route precedes the global default. Inheritance without a def
 
 Install [the named Supabase Cron jobs](../ops/supabase/cron.sql) after the API upgrade. Use Vault and confirm pg_net responses. Check that `cron.job` has six unique active names and that the platform permits one-minute execution. Confirm an actual test briefing and receipt in the selected timezone. A signing secret only configures authentication. It does not install or monitor Cron.
 
-Each scheduled or console run goes through the same operation lease, with item-level claims and retry handling. Hosted invocations have a 25-second work budget and a 90-second operation lease. Cleanup retains 30 days of job history. Discovery needs an active consenting subscriber. A pause on a topic stops discovery while existing shared sources can still serve others. Per-source polling, batch limits, backoff and provider availability can delay new material. A scheduled minute is a dispatch target. Quiet hours, queues and push providers can delay arrival.
+Each scheduled or console run goes through the same operation lease, with item-level claims and retry handling. Hosted invocations have a 25-second work budget and a 90-second operation lease. Cleanup retains 30 days of job history. Only public coverage with no explicit opt-out can reuse local evidence without consent. External processing needs an active consenting subscriber. A manual request waits for a running scheduler, coalesces on the schedule row and retries up to three attempts on worker errors. Monitor the last three automatic backlog samples for growth. A pause on a topic stops discovery while existing shared sources can still serve others. Per-source polling, batch limits, backoff and provider availability can delay new material. A scheduled minute is a dispatch target. Quiet hours, queues and push providers can delay arrival.
 
 The local calendar date and IANA zone determine eligibility. The earlier matching instant wins on a repeated hour. A missing minute moves to the first valid minute after the gap. The unique daily record prevents duplicate automatic generation. Users choose any of the 1,440 minutes and can turn push off independently.
 
-Use native development builds to verify speech and device push. [Lapse](LAPSE_INTEGRATION.md) currently provides a development adapter with scoped expiration permissions. Live delegation and meeting data require an upstream contract. Keep Lapse disabled in production. Production rejects mock AI, web search, push and Lapse settings.
+Use native development builds to verify speech and device push. [Lapse](LAPSE_INTEGRATION.md) includes a read-only OAuth client and a separate development adapter. Keep it disabled in production pending upstream verification. Meetings are outside the expiration API. Production rejects mock AI, web search, push and Lapse settings.
 
 ## Reproducible local verification
 
@@ -66,4 +69,4 @@ Use Node 24 and the dedicated Compose database. Leave `JARVIS_DATABASE_URL` unse
 
 The optional browser suite uses the pinned Playwright Core dev dependency. Set `CHROMIUM_PATH` to the local Chromium executable if necessary. Build Admin with `JARVIS_ADMIN_API_ORIGIN=http://127.0.0.1:3102` and `pnpm build:admin`. Export Expo Web with `EXPO_PUBLIC_API_URL=http://127.0.0.1:3102` and `pnpm --filter @jarvis/mobile exec expo export --platform web`. Run `pnpm test:interfaces` with ports 3102, 8091 and 8092 free. Set `JARVIS_TEST_WEB_DIST` for a different export path and `JARVIS_UI_SCREENSHOTS` for optional captures.
 
-The suite creates and drops its own local schema, uses restricted synthetic data, blocks external browser traffic and covers registration through deletion, generated briefings, Lapse permissions, Voice navigation, theme changes and the eight management pages. Rebuild with the intended deployment origins before release.
+The suite creates and drops its own local schema, uses restricted synthetic data, blocks external browser traffic and covers registration through deletion, generated briefings, Lapse permissions, Voice navigation, theme changes and the nine management pages. Rebuild with the intended deployment origins before release.

@@ -7,13 +7,13 @@ import { PersonalService } from '../personal';
 import { clock } from '../proactive/config';
 import { ProactiveEngine } from '../proactive/engine';
 import { RadarRanking } from '../radar/ranking';
-import { occupationStatus, timezone, uuid } from '../schemas';
+import { otherInterests, occupationStatus, timezone, uuid } from '../schemas';
 import { InterestRecommendations, maxExclusions } from './recommendations';
 import { ChannelSubscriptions } from './subscriptions';
 import { InterestValidation } from './validation';
 
 const batch = z.strictObject({
-  batch: z.literal(true), occupationStatus: occupationStatus.optional(),
+  batch: z.literal(true), otherInterests: otherInterests.optional(), occupationStatus: occupationStatus.optional(),
   occupation: z.string().trim().max(120).optional(), exclude: z.array(z.string().trim().min(1).max(80)).max(maxExclusions).default([]),
 });
 const selection = z.union([z.strictObject({ topicId: uuid }), z.strictObject({ candidate: z.string().max(512) })]);
@@ -99,9 +99,9 @@ export class ChannelsController {
   async complete(@Req() { identity }: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
     const owner = identity.userId;
     const input = validate(z.union([z.strictObject({
-      occupationStatus, timezoneAuto: z.boolean().default(false), occupation: z.string().trim().max(120), timezone,
+      otherInterests: otherInterests.optional(), occupationStatus, timezoneAuto: z.boolean().default(false), occupation: z.string().trim().max(120), timezone,
       briefing: z.boolean(), briefingTime: clock, push: z.boolean(),
-      sourceDiscoveryConsent: z.boolean(), selections: z.array(selection).max(this.subscriptions.followLimit),
+      sourceDiscoveryConsent: z.boolean().optional(), selections: z.array(selection).min(1).max(this.subscriptions.followLimit),
     }), z.strictObject({}).transform(() => undefined)]), body ?? {});
     if (input) {
       await this.subscriptions.complete(owner, input);

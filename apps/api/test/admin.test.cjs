@@ -29,17 +29,15 @@ const signup = (name, status = 201) =>
 const login = (name) => request(null, '/auth/login', 'POST', { email: name + '@example.test', password });
 const change = (actor, target, body, status) => request(actor, '/admin/users/' + target.userId, 'PATCH', body, status);
 const complete = (user) =>
-  app
-    .get(BrainService)
-    .complete(
-      {
-        purpose: 'daily_briefing',
-        userId: user.userId,
-        requestId: randomUUID(),
-        messages: [{ role: 'user', content: 'Private test input' }],
-      },
-      AbortSignal.timeout(3000),
-    );
+  app.get(BrainService).complete(
+    {
+      purpose: 'daily_briefing',
+      userId: user.userId,
+      requestId: randomUUID(),
+      messages: [{ role: 'user', content: 'Private test input' }],
+    },
+    AbortSignal.timeout(3000),
+  );
 
 before(async () => {
   assert.equal(local.connection.host, '127.0.0.1');
@@ -87,7 +85,7 @@ test('no privileged registration, one verified bootstrap even with simultaneous 
 });
 
 test('RBAC applies on every request and role changes, suspension and revocation invalidate existing sessions', async () => {
-  for (const path of ['overview', 'users', 'topics', 'sources', 'ai', 'system', 'jobs', 'audit', 'usage']) {
+  for (const path of ['overview', 'users', 'topics', 'sources', 'ai', 'system', 'jobs', 'audit', 'usage', 'integrations']) {
     await request(member, '/admin/' + path, 'GET', undefined, 403);
     await request(owner, '/admin/' + path);
   }
@@ -105,6 +103,16 @@ test('RBAC applies on every request and role changes, suspension and revocation 
   await request(member, '/auth/me', 'GET', undefined, 401);
   member = await login('member');
   assert.equal((await request(admin, '/admin/users?q=member')).length, 1);
+  const refused = (await request(owner, '/admin/audit?q=user.updated')).find(
+    row => row.actor_id === admin.userId && row.target === owner.userId,
+  );
+  assert.deepEqual(refused.detail, { result: 'denied' });
+  await change(owner, admin, { role: 'user' });
+  await request(admin, '/admin/overview', 'GET', undefined, 401);
+  admin = await login('staff');
+  await request(admin, '/admin/overview', 'GET', undefined, 403);
+  await change(owner, admin, { role: 'admin' });
+  admin = await login('staff');
 });
 
 test('system policy is owner-only, affects new schedules and gates registration and managed reservations', async () => {
@@ -293,4 +301,273 @@ test('deletion requires password and explicit confirmation, removes profile, ses
   assert.equal(await db('jarvis_profiles').where({ user_id: member.userId }).first(), undefined);
   assert.equal((await db('jarvis_token_usage').where({ access_mode: 'byok' }).first()).user_id, null);
   assert.equal((await request(owner, '/admin/audit?q=account.deleted')).length, 1);
+});
+
+test('V2 manual requests coalesce, survive the request and never count as an automatic heartbeat', async () => {
+  const enqueue = () => request(admin, '/admin/jobs/radar/run', 'POST', {});
+  const [one, two] = await Promise.all([enqueue(), enqueue()]);
+  assert.equal(one.id, two.id);
+  const job = async () => (await request(owner, '/admin/jobs')).schedules.find((row) => row.name === 'radar');
+  assert.ok((await job()).requested_at);
+  assert.equal((await job()).success_at, null);
+  await scheduled(db, config, 'radar', async (manual) => {
+    assert.equal(manual, true);
+    return { outcomes: ['idle'] };
+  });
+  const result = await job();
+  assert.equal(result.requested_at, null);
+  assert.equal(result.last.actor_id, admin.userId);
+  assert.equal(result.success_at, null);
+  assert.equal(result.heartbeat_at, null);
+  await scheduled(db, config, 'radar', async () => ({ outcomes: ['idle'] }));
+  assert.ok((await job()).success_at);
+  assert.ok((await job()).heartbeat_at);
+  assert.equal((await job()).samples.length, 1);
+  await db('jarvis_job_runs').insert(
+    [1, 2, 3].map((remaining, index) => ({
+      id: randomUUID(),
+      name: 'radar',
+      status: 'completed',
+      started_at: new Date(Date.now() + 1000 * (index + 1)),
+      details: { remaining },
+      finished_at: new Date(Date.now() + 1000 * (index + 1)),
+    })),
+  );
+  assert.equal((await job()).growing, true);
+});
+
+test('V2 preview fences concurrent catalog merges and preserves follows, aliases, sources and stable bookmarks', async () => {
+  const create = async (name, aliases = []) =>
+    (await request(admin, '/admin/topics', 'POST', { name, aliases, paused: false }, 201)).id;
+  const from = await create('Woodland Photography', ['Forest cameras']);
+  const into = await create('Forest Photography');
+  const merge = (data, status = 201) => request(admin, '/admin/topics/merge', 'POST', data, status);
+  await merge({ from, into: from }, 409);
+  const old = await merge({ from, into });
+  for (const topicId of [from, into]) await request(owner, '/channels', 'POST', { topicId }, 200);
+  await request(admin, '/channels', 'POST', { topicId: from }, 200);
+  await merge({ from, into, digest: old.digest }, 409);
+  const source = await db('jarvis_sources').first();
+  await db('jarvis_sources').where({ id: source.id }).update({ status: 'active' });
+  await db('jarvis_topic_sources').insert(
+    [from, into].map((topic_id) => ({
+      topic_id,
+      source_id: source.id,
+      score: 100,
+      facets: [],
+      evidence: ['operator'],
+      origin: 'operator',
+      validated_at: new Date(),
+    })),
+  );
+  const [article] = await db('jarvis_articles')
+    .insert({
+      source_id: source.id,
+      canonical_url: 'https://journal.example/forest',
+      title: 'Woodland Photography',
+      topics: ['woodland photography'],
+      attribution_ids: [source.id],
+      identity_keys: [secret()],
+      published_at: new Date(),
+      fetched_at: new Date(),
+    })
+    .returning('id');
+  await request(owner, '/radar/feedback/' + article.id, 'PATCH', { bookmarked: true });
+  const preview = await merge({ from, into });
+  assert.equal(preview.duplicates, 1);
+  assert.equal(preview.sources, 1);
+  const pair = { from, into, digest: preview.digest };
+  await merge(pair);
+  await merge(pair, 409);
+  assert.equal((await db('jarvis_topic_sources').where({ topic_id: into })).length, 1);
+  assert.equal((await db('jarvis_watchlists').where({ topic_id: into, enabled: true })).length, 2);
+  assert.equal((await db('jarvis_topic_aliases').where({ normalized_alias: 'forest cameras' }).first()).topic_id, into);
+  assert.equal((await request(owner, '/radar/saved')).items[0].id, article.id);
+  assert.equal((await request(admin, '/admin/topics?q=woodland'))[0].id, into);
+});
+
+test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates grants and honors global disable', async () => {
+  const { LapseOAuth } = require('../dist/plugins/oauth');
+  const { PluginService } = require('../dist/plugins/service');
+  const { action } = require('../dist/plugins/contracts');
+  const { createHash } = require('node:crypto');
+  const settings = readConfig({
+    JARVIS_JWT_SECRET: secret(),
+    JARVIS_PLUGIN_KEY: secret(),
+    JARVIS_LAPSE_MODE: 'live',
+    JARVIS_LAPSE_ORIGIN: 'https://lapse.example',
+    JARVIS_LAPSE_REDIRECT_URI: 'https://jarvis.example/plugins/lapse/callback',
+    JARVIS_LAPSE_CLIENT_ID: 'fixture',
+    JARVIS_LAPSE_CLIENT_SECRET: secret(),
+  });
+  let calls = 0,
+    challenge,
+    revoked = false,
+    expired = false;
+  const access = secret(), refresh = secret(), rotated = secret();
+  let rotations = 0, temporaryFailure = true;
+  const adapter = new LapseOAuth(
+    settings.plugins.oauth,
+    settings.plugins.key,
+    async (issuer, path, _signal, bearer, body) => {
+      calls++;
+      assert.equal(issuer, 'https://lapse.example');
+      if (path === '/oauth/token') {
+        const rotate = body.get('grant_type') === 'refresh_token';
+        if (rotate) {
+          rotations++;
+          assert.equal(body.get('refresh_token'), refresh);
+        } else {
+          assert.equal(createHash('sha256').update(body.get('code_verifier')).digest('base64url'), challenge);
+        }
+        return {
+          status: 200,
+          data: {
+            access_token: access,
+            refresh_token: rotate ? rotated : refresh,
+            expires_in: rotate || rotations ? 600 : 1,
+            token_type: 'Bearer',
+            scope: 'items:read',
+          },
+        };
+      }
+      if (path === '/oauth/revoke') {
+        assert.equal(body.get('token'), rotated);
+        revoked = true;
+        return { status: 200 };
+      }
+      assert.equal(bearer, access);
+      if (path === '/integrations/v1/identity')
+        return {
+          status: 200,
+          data: { sub: 'private-subject', iss: issuer, aud: 'urn:lapse:integrations:v1', scope: 'items:read' },
+        };
+      if (expired) return { status: 401 };
+      if (temporaryFailure) {
+        temporaryFailure = false;
+        return { status: 503 };
+      }
+      return { status: 200, data: { items: [], total: 0, hasMore: false } };
+    },
+  );
+  const service = new PluginService(db, settings, adapter);
+  const link = async () => {
+    const url = new URL((await service.connect(owner.userId, 'lapse')).authorizationUrl);
+    assert.equal(url.searchParams.get('scope'), 'items:read');
+    challenge = url.searchParams.get('code_challenge');
+    return url.searchParams.get('state');
+  };
+  const denied = await link();
+  assert.equal(await service.callback(denied), false);
+  assert.equal(await service.callback(denied, 'code'), false);
+  assert.equal(calls, 0);
+  const cancelled = await link();
+  await service.disconnect(owner.userId, 'lapse');
+  assert.equal(await service.callback(cancelled, 'code'), false);
+  assert.equal(calls, 0);
+  const state = await link();
+  const results = await Promise.all([service.callback(state, 'code'), service.callback(state, 'code')]);
+  assert.deepEqual(results.sort(), [false, true]);
+  assert.equal(await service.callback(state, 'code'), false);
+  assert.equal(await service.canRead(admin.userId), false);
+  assert.ok(await service.canRead(owner.userId));
+  assert.equal(
+    (await service.detail(owner.userId, 'lapse')).permissions.find((x) => x.scope === 'briefing:read').granted,
+    false,
+  );
+  await service.changeScope(owner.userId, 'lapse', 'briefing:read', true);
+  const read = () =>
+    service.run(
+      owner.userId,
+      randomUUID(),
+      action('lapse.items.list', {}),
+      { origin: 'manual' },
+      AbortSignal.timeout(3000),
+    );
+  assert.equal((await read()).state, 'failed');
+  assert.equal((await read()).state, 'succeeded');
+  assert.equal(rotations, 1);
+  const toggle = (who, enabled, status) => request(who, '/admin/integrations/lapse', 'PUT', { enabled }, status);
+  await toggle(admin, false, 403);
+  await toggle(owner, false);
+  const before = calls;
+  await assert.rejects(read());
+  assert.equal(calls, before);
+  const views = JSON.stringify([
+    await request(admin, '/admin/integrations'),
+    await request(admin, '/admin/audit'),
+    await service.detail(owner.userId, 'lapse'),
+    await db('jarvis_plugin_connections').where({ user_id: owner.userId }),
+  ]);
+  for (const text of [access, refresh, rotated, 'private-subject']) assert.ok(!views.includes(text));
+  await toggle(owner, true);
+  await service.disconnect(owner.userId, 'lapse');
+  assert.ok(revoked);
+  assert.equal(
+    (await db('jarvis_plugin_connections').where({ user_id: owner.userId }).first()).credential_ciphertext,
+    null,
+  );
+  assert.ok(await service.callback(await link(), 'code'));
+  expired = true;
+  assert.equal((await read()).state, 'failed');
+  assert.equal(await service.canRead(owner.userId), false);
+});
+
+test('V2 actual scheduler timer dispatches 07:13 in Jakarta and New York with controlled dates, no manual request', async (t) => {
+  const { ProactiveScheduler } = require('../dist/proactive/scheduler');
+  const { localInstant } = require('../dist/proactive/time');
+  const { setTimeout: sleep } = require('node:timers/promises');
+  const zones = ['Asia/Jakarta', 'America/New_York'];
+  const day = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  const users = [];
+  for (const [index, zone] of zones.entries()) {
+    const user = await signup('timer' + index);
+    users.push(user.userId);
+    const topic = await db('jarvis_topics').first('id');
+    await request(user, '/channels/onboarding/complete', 'POST', {
+      occupation: 'SWE',
+      occupationStatus: 'working',
+      briefing: true,
+      briefingTime: '07:13',
+      timezone: zone,
+      timezoneAuto: false,
+      push: false,
+      selections: [{ topicId: topic.id }],
+    });
+    assert.equal((await request(user, '/profile')).backgroundName, 'Software Engineer');
+  }
+  const due = zones.map((zone) => localInstant(day, '07:13', zone));
+  const scheduler = app.get(ProactiveScheduler);
+  await db('jarvis_job_schedules').where({ name: 'proactive' }).update({ enabled: true, next_at: new Date() });
+  config.proactive.enabled = true;
+  config.proactive.tickMs = 1000;
+  config.proactive.batch = 12;
+  t.mock.timers.enable({ apis: ['Date'], now: +due[0] - 60000 });
+  scheduler.onModuleInit();
+  const wait = async (test) => {
+    for (let i = 0; i < 80; i++) {
+      if (await test()) return;
+      await sleep(100);
+    }
+    assert.fail('timer did not dispatch');
+  };
+  try {
+    const automatic = () => db('jarvis_job_runs').where({ name: 'proactive', actor_id: null, status: 'completed' });
+    const ready = () =>
+      db('jarvis_briefings').whereIn('user_id', users).where({ kind: 'daily', status: 'ready', local_date: day });
+    await wait(() => automatic().where('finished_at', new Date()).first());
+    assert.equal((await ready()).length, 0);
+    for (const [i, date] of due.entries()) {
+      t.mock.timers.setTime(+date);
+      await wait(() => automatic().where('finished_at', date).first());
+      const rows = await ready();
+      assert.equal(rows.length, i + 1);
+      assert.equal(+rows.find((r) => r.user_id === users[i]).generated_at, +date);
+    }
+    assert.equal((await db('jarvis_notification_history').whereIn('user_id', users)).length, 0);
+  } finally {
+    await scheduler.onModuleDestroy();
+    config.proactive.enabled = false;
+    t.mock.timers.reset();
+  }
 });

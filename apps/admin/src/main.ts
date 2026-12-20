@@ -31,6 +31,7 @@ const nav = [
   ['topics', 'Topics & Sources', '◇'],
   ['jobs', 'Background Jobs', '◷'],
   ['usage', 'Usage', '▥'],
+  ['integrations', 'Integrations', '◈'],
   ['system', 'System Settings', '☷'],
   ['audit', 'Audit Logs', '≡'],
 ];
@@ -78,6 +79,8 @@ type User = {
   ai_access: string;
   ai_tokens: number | null;
   ai_requests: number | null;
+  today_tokens: number;
+  today_requests: number;
   sessions: number;
   following: number;
   tokens: number;
@@ -95,6 +98,7 @@ type Topic = {
 type Source = {
   id: string;
   name: string;
+  validated_at: string | null;
   endpoint_url: string;
   channels: string[];
   status: string;
@@ -102,7 +106,23 @@ type Source = {
   articles: number;
 };
 type Run = { name: string; started_at: string; status: string; details: object; actor_id?: string };
-type Job = { name: string; enabled: boolean; minutes: number; next_at: string; lease_until: string; last?: Run };
+type Job = {
+  growing: boolean;
+  heartbeat_at: string | null;
+  success_at: string | null;
+  failure_at: string | null;
+  requested_at: string | null;
+  stale: boolean;
+  due: number;
+  attempts: number;
+  retry_at: string | null;
+  name: string;
+  enabled: boolean;
+  minutes: number;
+  next_at: string;
+  lease_until: string;
+  last?: Run;
+};
 type Model = {
   id: string;
   name: string;
@@ -118,10 +138,15 @@ type Model = {
   outputMicrosPerMillion: number;
   cachedMicrosPerMillion?: number;
 };
-type Vendor = { key: string; name: string; enabled: boolean; configured: boolean; models: Model[] };
+type TestResult = { testedAt: string | null; testOk: boolean | null };
+type Vendor = TestResult & { key: string; name: string; enabled: boolean; configured: boolean; models: Model[] };
 type Engine = {
   providers: Vendor[];
   vendors: string[];
+  effective: Record<
+    string,
+    { source: string; model: string | null; provider: string; available: boolean; disabled: boolean }
+  >;
   routes: Record<string, { provider: string; model: string } | 'off'>;
   purposes: string[];
   environment: Record<string, string>;
@@ -313,7 +338,20 @@ function overview() {
     '</div>';
   return (
     heading('Overview', 'Monitor and manage your JARVIS instance.') +
-    '<div class="stack"><div class="grid">' +
+    '<div class="stack">' +
+    (Number(c.failures)
+      ? notice(fmt(c.failures) + ' job alerts in the last 24 hours. Review execution history.')
+      : '') +
+    (home.automatic && !home.lastRun
+      ? notice('Automatic briefing dispatch is unconfirmed. Check the scheduler connection.')
+      : '') +
+    (home.automatic && home.lastRun && Date.parse(home.checkedAt) - Date.parse(home.lastRun) > 240000
+      ? notice('No successful automatic briefing check in over four minutes.')
+      : '') +
+    (!Number(c.providers)
+      ? notice('No shared AI provider enabled. Catalog and local recommendations remain available.')
+      : '') +
+    '<div class="grid">' +
     metric('Active accounts', fmt(c.accounts), 'Registered and active', '◎') +
     metric('Managed topics', fmt(c.topics), fmt(c.preparing) + ' in preparation', '◇') +
     metric('AI tokens', fmt(home.trend.reduce((sum, x) => sum + Number(x.tokens), 0)), 'Last 7 days · UTC', '✧') +
@@ -326,7 +364,18 @@ function overview() {
         row('Last database check', when(home.checkedAt)) +
         row('Overview query time', fmt(home.queryMs) + ' ms') +
         row('AI providers', fmt(c.providers) + ' enabled') +
-        row('Briefing worker', badge(!home.automatic ? 'paused' : home.configured ? 'configured' : 'unconfirmed')) +
+        row(
+          'Briefing worker',
+          badge(
+            !home.automatic
+              ? 'paused'
+              : home.lastRun
+                ? Date.parse(home.checkedAt) - Date.parse(home.lastRun) > 240000
+                  ? 'delayed'
+                  : 'observed'
+                : 'unconfirmed',
+          ),
+        ) +
         row('Last automatic run', home.lastRun ? when(home.lastRun) : 'No successful run yet') +
         row('Source retries', fmt(c.retries)) +
         '</div>',
@@ -415,8 +464,21 @@ function routeValue(key: string) {
   const value = engine.routes[key];
   return !value ? 'inherit' : value === 'off' ? 'off' : value.provider + '|' + value.model;
 }
+function health(result: TestResult) {
+  return result.testedAt
+    ? badge(result.testOk ? 'validated' : 'failed') + ' ' + when(result.testedAt)
+    : badge('unconfirmed');
+}
 function aiPage() {
   const show = (key: string) => {
+    const effective = engine.effective[key];
+    if (effective)
+      return effective.disabled
+        ? badge('disabled')
+        : subtitle(
+            effective.available ? effective.model : 'Unavailable',
+            effective.source + ' · ' + (effective.available ? effective.provider : 'No enabled model'),
+          );
     const value = routeValue(key);
     if (value === 'off') return badge('disabled');
     if (value === 'inherit')
@@ -447,10 +509,12 @@ function aiPage() {
             p.models.length +
             ' models<br>' +
             (p.configured ? 'Credential configured' : 'No credential') +
+            '<br>' +
+            health(p) +
             '</div>' +
             actions(
               btn('Configure', 'provider', p.key, 'secondary sm', !owner()),
-              btn('Test connection', 'test', p.key, 'ghost sm', !owner() || !p.configured),
+              btn('Test connection', 'test', p.key, 'ghost sm', !owner() || !p.configured || !p.enabled),
             ),
           badge(p.enabled ? 'enabled' : 'disabled'),
         ),
@@ -477,7 +541,9 @@ function catalog() {
     heading(
       'Topics & Sources',
       'Manage reusable channels, aliases and source discovery.',
-      btn(feed ? 'Add source' : 'Add topic', feed ? 'source' : 'topic', '', 'primary'),
+      feed
+        ? btn('Add source', 'source', '', 'primary')
+        : actions(btn('Merge topics', 'merge'), btn('Add topic', 'topic', '', 'primary')),
     ) +
     '<div class="stack">' +
     tabs([
@@ -495,7 +561,15 @@ function catalog() {
                 .map((s) => [
                   subtitle(s.name, s.endpoint_url),
                   esc(s.channels.join(', ')),
-                  badge(s.status === 'disabled' ? 'paused' : s.consecutive_failures ? 'delayed' : 'validated'),
+                  badge(
+                    s.status === 'disabled'
+                      ? 'paused'
+                      : s.consecutive_failures
+                        ? 'delayed'
+                        : s.validated_at
+                          ? 'validated'
+                          : 'unconfirmed',
+                  ),
                   fmt(s.articles),
                   actions(btn(s.status === 'active' ? 'Pause' : 'Resume', 'source-state', s.id)),
                 ]),
@@ -511,7 +585,15 @@ function catalog() {
                 .slice(0, 50)
                 .map((t) => [
                   subtitle(t.name, t.aliases.join(', ')),
-                  badge(t.paused ? 'paused' : Number(t.sources) > 0 ? 'active' : 'preparing'),
+                  badge(
+                    t.paused
+                      ? 'paused'
+                      : Number(t.articles) > 0
+                        ? 'ready'
+                        : Number(t.sources) > 0
+                          ? 'source ready'
+                          : t.discovery || 'preparing',
+                  ),
                   fmt(t.sources),
                   fmt(t.articles),
                   fmt(t.subscribers),
@@ -534,6 +616,32 @@ function jobs(data: { schedules: Job[]; runs: Run[]; configured: boolean }) {
         : 'Automatic dispatch has not been configured.') +
         ' Briefing and notification queues require a one-minute cadence. Source retries follow the shared poller’s backoff.',
     ) +
+    (schedules.some((j) => j.enabled && !j.success_at)
+      ? notice('Automatic runs remain unconfirmed until a successful worker check.')
+      : '') +
+    schedules
+      .filter(
+        (j) =>
+          j.enabled &&
+          (j.stale || j.growing || j.due >= 100 || (j.failure_at && (!j.success_at || j.failure_at > j.success_at))),
+      )
+      .map((j) =>
+        notice(
+          jobTitles[j.name] +
+            ' · ' +
+            (j.stale
+              ? 'Stale heartbeat'
+              : j.growing
+                ? 'Queue growing across three runs'
+                : j.due >= 100
+                  ? 'Check the queue'
+                  : 'Review latest failure') +
+            ' · ' +
+            fmt(j.due) +
+            ' due',
+        ),
+      )
+      .join('') +
     tabs([
       ['schedules', 'Schedules'],
       ['runs', 'Execution history'],
@@ -548,19 +656,34 @@ function jobs(data: { schedules: Job[]; runs: Run[]; configured: boolean }) {
               jobTitles[r.name],
               r.actor_id ? 'Manual' : 'Automatic',
               badge(r.status),
-              esc(JSON.stringify(r.details)),
+              summary(r.details),
             ]),
           ),
         )
       : card(
           'Schedules',
           table(
-            ['Job', 'Cadence', 'Status', 'Last run', 'Next eligible', 'Actions'],
+            ['Job', 'Cadence', 'Queue', 'Automatic checks', 'Next eligible', 'Actions'],
             schedules.map((j) => [
-              jobTitles[j.name],
+              subtitle(
+                jobTitles[j.name],
+                !j.enabled
+                  ? 'Paused'
+                  : j.requested_at
+                    ? 'Manual run queued'
+                    : j.last
+                      ? (j.last.actor_id ? 'Manual' : 'Automatic') + ' · ' + j.last.status
+                      : 'Enabled',
+              ),
               j.minutes === 1 ? 'Every minute' : j.minutes + ' min',
-              badge(!j.enabled ? 'paused' : j.last?.status || 'enabled'),
-              when(j.last?.started_at || null),
+              subtitle(
+                fmt(j.due) + (j.due === 1001 ? '+' : '') + ' due',
+                j.retry_at ? 'Retry ' + when(j.retry_at) : j.requested_at ? 'Manual attempts ' + j.attempts : '',
+              ),
+              subtitle(
+                j.heartbeat_at ? when(j.heartbeat_at) : 'Unconfirmed',
+                'Success ' + when(j.success_at) + ' · Failure ' + when(j.failure_at),
+              ),
               j.enabled ? when(j.next_at) : '—',
               actions(
                 btn(
@@ -568,7 +691,7 @@ function jobs(data: { schedules: Job[]; runs: Run[]; configured: boolean }) {
                   'run',
                   j.name,
                   'secondary sm',
-                  !j.enabled || Date.parse(j.lease_until) > Date.now(),
+                  !j.enabled || !!j.requested_at || Date.parse(j.lease_until) > Date.now(),
                 ),
                 btn('Configure', 'job', j.name, 'ghost sm'),
               ),
@@ -578,7 +701,12 @@ function jobs(data: { schedules: Job[]; runs: Run[]; configured: boolean }) {
     '</div>'
   );
 }
-function usage(data: { features: Usage[]; users: Usage[] }) {
+function usage(data: {
+  features: Usage[];
+  users: Usage[];
+  costs: { cost_kind: string; access_mode: string; simulated: boolean; micros: number }[];
+  budgets: { period: string; limit_micros: number; spent: number }[];
+}) {
   const sum = (key: 'requests' | 'tokens' | 'micros') => data.features.reduce((total, x) => total + Number(x[key]), 0);
   return (
     heading(
@@ -602,6 +730,36 @@ function usage(data: { features: Usage[]; users: Usage[] }) {
     metric('Accounts', fmt(new Set(data.users.map((u) => u.user_id).filter(Boolean)).size), 'In usage breakdown', '◎') +
     metric('Ledger cost', '$' + (sum('micros') / 1e6).toFixed(4), 'Includes estimates and holds', '◈') +
     '</div>' +
+    (data.budgets.length
+      ? card(
+          'Managed budget · UTC',
+          data.budgets
+            .map((b) =>
+              row(
+                b.period === 'daily' ? 'Today' : 'This month',
+                '$' +
+                  (b.spent / 1e6).toFixed(4) +
+                  ' / $' +
+                  (b.limit_micros / 1e6).toFixed(2) +
+                  (b.spent >= 0.8 * b.limit_micros ? ' ' + badge('budget alert') : ''),
+              ),
+            )
+            .join(''),
+        )
+      : '') +
+    (data.costs.length
+      ? card(
+          'Cost breakdown',
+          data.costs
+            .map((c) =>
+              row(
+                c.cost_kind + ' · ' + c.access_mode + (c.simulated ? ' · simulated' : ''),
+                '$' + (Number(c.micros) / 1e6).toFixed(6),
+              ),
+            )
+            .join(''),
+        )
+      : notice('No usage in this period.')) +
     tabs([
       ['features', 'By feature'],
       ['usage-users', 'By user'],
@@ -664,6 +822,44 @@ function system({ owner: id, settings: s, encryption }: System) {
   );
 }
 
+type Integration = TestResult & { enabled: boolean; configured: boolean; simulated: boolean };
+function integration(data: Integration) {
+  return (
+    heading('Integrations', 'Control shared availability. Personal authorizations stay private.') +
+    card(
+      'Lapse',
+      '<div class="status-list">' +
+        row('Expiration tracking', badge('read only')) +
+        row('Available to users', badge(data.enabled ? 'enabled' : 'disabled')) +
+        row(
+          'OAuth settings',
+          badge(data.simulated ? 'local simulation' : data.configured ? 'configured' : 'not configured'),
+        ) +
+        row('Last issuer check', health(data)) +
+        '</div><div class="line"></div>' +
+        actions(
+          btn(data.enabled ? 'Disable Lapse' : 'Enable Lapse', 'lapse', String(!data.enabled), 'secondary', !owner()),
+          btn('Test connection', 'lapse-test', '', 'secondary', !owner() || !data.enabled || !data.configured),
+        ) +
+        notice(
+          'An issuer check verifies OAuth metadata. Each person connects their own account and chooses what appears in their briefing.',
+        ),
+    )
+  );
+}
+function summary(details: object): string {
+  return (
+    Object.entries(details)
+      .slice(0, 12)
+      .map(
+        ([key, value]) =>
+          esc(key.replaceAll('_', ' ')) +
+          ' ' +
+          (typeof value === 'object' && value ? summary(value) : esc(String(value ?? 'none').slice(0, 120))),
+      )
+      .join(' · ') || '—'
+  );
+}
 async function content() {
   switch (page) {
     case 'overview':
@@ -683,6 +879,8 @@ async function content() {
       return jobs(await api('/admin/jobs'));
     case 'usage':
       return usage(await api('/admin/usage?days=' + days));
+    case 'integrations':
+      return integration(await api('/admin/integrations'));
     case 'system':
       return system(await api('/admin/system'));
     default: {
@@ -699,9 +897,9 @@ async function content() {
                 .map((x) => [
                   when(x.occurred_at),
                   esc(x.email || x.actor_id),
-                  esc(x.action),
+                  esc(x.action.replace(/[._]/g, ' ')),
                   esc(x.target),
-                  esc(JSON.stringify(x.detail)),
+                  summary(x.detail),
                 ]),
             ) +
             pager(logs.length),
@@ -716,6 +914,8 @@ function clearFilters() {
   search = '';
 }
 async function navigate() {
+  clearTimeout(messageTimer);
+  toast.textContent = '';
   page = nav.find((n) => n[0] === location.hash.slice(1))?.[0] || 'overview';
   sub = '';
   clearFilters();
@@ -736,7 +936,9 @@ async function refresh() {
   }
 }
 async function save(path: string, method: string, data: object, message = 'Changes saved') {
+  const start = version;
   await api('/admin/' + path, method, data);
+  if (start !== version) return;
   editor.close();
   notify(message);
   await refresh();
@@ -771,7 +973,7 @@ function drawer(title: string, body: string, commit?: (data: FormData) => Promis
       submit.disabled = false;
     }
   };
-  editor.showModal();
+  if (!editor.open) editor.showModal();
 }
 function manage(u: User) {
   const protectedUser = u.role === 'owner';
@@ -793,6 +995,7 @@ function manage(u: User) {
         : !editable
           ? notice('Only the owner can manage administrators.')
           : '') +
+      row('Today · UTC', fmt(u.today_requests) + ' requests · ' + fmt(u.today_tokens) + ' tokens') +
       '<h3 class="gap">Account & permissions</h3><div class="gap">' +
       pair(
         select(
@@ -1027,16 +1230,20 @@ async function action(name: string, value: string) {
       editor.querySelector('[data-model="' + value + '"]')?.remove();
       break;
     case 'test': {
-      const result = await api<{ available: number; missing: string[] }>(
-        '/admin/ai/providers/' + value + '/test',
-        'POST',
-        {},
-      );
-      notify(
-        result.missing.length
-          ? 'Unavailable models: ' + result.missing.join(', ')
-          : 'Connected · ' + fmt(result.available) + ' models visible',
-      );
+      try {
+        const result = await api<{ available: number; missing: string[] }>(
+          '/admin/ai/providers/' + value + '/test',
+          'POST',
+          {},
+        );
+        notify(
+          result.missing.length
+            ? 'Unavailable models: ' + result.missing.join(', ')
+            : 'Connected · ' + fmt(result.available) + ' models visible',
+        );
+      } finally {
+        await refresh();
+      }
       break;
     }
     case 'topic': {
@@ -1063,6 +1270,14 @@ async function action(name: string, value: string) {
     case 'discover':
       await save('topics/' + value + '/discover', 'POST', {}, 'Discovery requested · requires subscriber consent');
       break;
+    case 'lapse':
+      if (confirm(value === 'true' ? 'Enable Lapse for all accounts?' : 'Stop Lapse requests for every account?'))
+        await save('integrations/lapse', 'PUT', { enabled: value === 'true' });
+      break;
+    case 'lapse-test':
+      await save('integrations/lapse/test', 'POST', {}, 'Issuer check finished');
+      break;
+    case 'merge':
     case 'source': {
       const choices: Topic[] = [];
       for (let i = 0; i <= 1000000; i += 50) {
@@ -1071,6 +1286,39 @@ async function action(name: string, value: string) {
         if (batch.length <= 50) break;
       }
       if (!choices.length) return notify('Create a topic first.');
+      if (name === 'merge') {
+        if (choices.length < 2) return notify('Two topics are required.');
+        const list = choices.map((t) => [t.id, t.name]);
+        drawer(
+          'Merge topics',
+          select('from', 'Move from', list, choices[0].id) + select('into', 'Keep topic', list, choices[1].id),
+          async (form) => {
+            const request = Object.fromEntries(form);
+            const preview = await api<{
+              from: string;
+              into: string;
+              digest: string;
+              follows: number;
+              duplicates: number;
+              sources: number;
+              aliases: number;
+            }>('/admin/topics/merge', 'POST', request);
+            drawer(
+              'Review merge',
+              subtitle(preview.from, 'Merge into ' + preview.into) +
+                row('Active follows', fmt(preview.follows)) +
+                row('Overlapping follows', fmt(preview.duplicates)) +
+                row('Combined sources', fmt(preview.sources)) +
+                row('Combined aliases', fmt(preview.aliases)) +
+                notice('Saved articles and briefing history stay intact. This merge cannot be undone automatically.'),
+              async () => save('topics/merge', 'POST', { ...request, digest: preview.digest }, 'Topics merged'),
+              'Confirm merge',
+            );
+          },
+          'Preview merge',
+        );
+        break;
+      }
       drawer(
         'Add source',
         field('name', 'Source name') +
@@ -1118,9 +1366,7 @@ async function action(name: string, value: string) {
     }
     case 'run':
       if (confirm('Run ' + jobTitles[value] + ' now? This uses the live worker and may incur provider costs.')) {
-        const response = await api<{ skipped?: boolean }>('/admin/jobs/' + value + '/run', 'POST', {});
-        notify(response.skipped ? 'Already running or paused' : 'Worker finished. Check execution history.');
-        await refresh();
+        await save('jobs/' + value + '/run', 'POST', {}, 'Queued for the next worker check.');
       }
       break;
   }
@@ -1180,7 +1426,9 @@ root.addEventListener('submit', async (e) => {
     }
   }
 });
-editor.addEventListener('close', () => editor.replaceChildren());
+editor.addEventListener('close', () => {
+  if (!editor.open) editor.replaceChildren();
+});
 window.addEventListener('hashchange', () => {
   if (token) void navigate();
 });

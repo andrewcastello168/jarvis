@@ -19,7 +19,7 @@ const pageSchema = z.strictObject({ offset: z.coerce.number().int().min(0).max(1
 const missing = () => new ApiError(404, 'NOT_FOUND', 'This update is unavailable.');
 const summary = (row: Briefing) => ({
   id: row.id, kind: row.kind, localDate: calendarDate(row.local_date), timezone: row.timezone,
-  status: row.status, method: row.method, generatedAt: row.generated_at,
+  scheduledTime: row.content?.scheduledTime, status: row.status, method: row.method, generatedAt: row.generated_at,
 });
 
 @Controller()
@@ -47,6 +47,7 @@ export class ProactiveController {
         const article = records.get(ref.id);
         return article ? [{ ...article, excerpt: ref.excerpt }] : [];
       }),
+      lapseStatus: personalized ? row.content.lapseStatus : undefined,
       pluginActivity: personalized && row.content.pluginExecutionId ? await this.plugins.briefingView(row.user_id, row.content.pluginExecutionId) : null,
       insight: personalized && row.content.insight ? await insightView(this.db, row.user_id, row.content.insight) : null,
     };
@@ -59,16 +60,17 @@ export class ProactiveController {
     const schedulerEnabled = this.config.proactive.automaticPerDay > 0 && (this.config.proactive.enabled || !!this.config.cronSecret) &&
       (!this.config.management.available || !!await this.db('jarvis_job_schedules').where({ name: 'proactive', enabled: true }).first('name'));
     const insight = current?.personalized && current.prefs.personalInsights ? await this.latestInsight(identity.userId) : null;
-    if (!current?.prefs.briefing) return { state: 'disabled', briefing: null, nextAt: null, insight, schedulerEnabled,
-      briefingLocalTime: current?.prefs.briefingTime ?? notificationDefaults.briefingTime };
-    const { day: date } = localTime(now, current.zone);
+    const date = localTime(now, current?.zone ?? 'UTC').day;
     const row = await this.briefings(identity.userId, now).where({ local_date: date }).orderBy('created_at', 'desc').orderBy('kind', 'desc').first();
+    if (!current?.prefs.briefing) return { state: 'disabled',
+      briefing: row?.status === 'ready' ? await this.briefingView(row,current?.personalized === true) : null,
+      nextAt: null, insight, schedulerEnabled, briefingLocalTime: current?.prefs.briefingTime ?? notificationDefaults.briefingTime };
     const previous = row?.status !== 'ready' ? await this.briefings(identity.userId, now)
       .where({ status: 'ready', kind: 'daily' }).where('local_date', '<', date).orderBy('local_date', 'desc').first() : undefined;
     return {
       previous: previous ? summary(previous) : null,
       state: row?.status ?? 'waiting', briefing: row ? await this.briefingView(row, current.personalized) : null, insight,
-      nextAt: localInstant(row?.status === 'ready' ? daysAfter(date, 1) : date, current.prefs.briefingTime, current.zone), schedulerEnabled, briefingLocalTime: current.prefs.briefingTime,
+      nextAt: localInstant(row?.status === 'ready' || row?.status === 'failed' ? daysAfter(date, 1) : date, current.prefs.briefingTime, current.zone), schedulerEnabled, briefingLocalTime: current.prefs.briefingTime,
     };
   }
 

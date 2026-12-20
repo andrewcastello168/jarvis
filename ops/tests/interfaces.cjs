@@ -107,7 +107,7 @@ async function run() {
     if (!process.argv.includes('--admin-only')) {
       await mobile(browser, () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000), owner.userId));
     }
-    await consoleUi(browser);
+    await consoleUi(browser, () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000)));
   } finally {
     await browser?.close();
     for (const server of servers) server.close();
@@ -118,7 +118,7 @@ async function run() {
   }
 }
 
-async function consoleUi(browser) {
+async function consoleUi(browser, tick) {
   const errors = [];
   const p = await isolatedPage(browser, { viewport: { width: 1360, height: 960 } });
   p.setDefaultTimeout(6000);
@@ -143,7 +143,16 @@ async function consoleUi(browser) {
     await label('Password').fill(password);
     await click('Sign in');
     await view('Overview');
-    const nav = ['Users', 'AI Engine', 'Topics & Sources', 'Background Jobs', 'Usage', 'System Settings', 'Audit Logs'];
+    const nav = [
+      'Users',
+      'AI Engine',
+      'Topics & Sources',
+      'Background Jobs',
+      'Usage',
+      'Integrations',
+      'System Settings',
+      'Audit Logs',
+    ];
     for (const name of nav) {
       await p.getByRole('link', { name, exact: true }).click();
       await view(name);
@@ -175,6 +184,16 @@ async function consoleUi(browser) {
         await label('Aliases (comma-separated)').fill('Marine Tech');
         await click('Save changes');
         await p.getByText('Marine Engineering', { exact: true }).waitFor();
+        await click('Merge topics');
+        await label('Move from').selectOption({ label: 'Marine Engineering' });
+        await label('Keep topic').selectOption({ label: 'Software Engineering' });
+        await click('Preview merge');
+        await p.getByText('Review merge').waitFor();
+        await p.getByRole('button', { name: 'Confirm merge', exact: true }).waitFor();
+        await p.waitForTimeout(250);
+        await snapshot(p, 'admin-merge');
+        await click('Confirm merge');
+        await p.getByText('Topics merged').waitFor();
         await click('Sources');
         await p.getByText('Information sources').waitFor();
       }
@@ -184,9 +203,21 @@ async function consoleUi(browser) {
           .filter({ hasText: 'Briefing dispatcher' })
           .getByRole('button', { name: 'Run now' })
           .click();
-        await p.getByText(/Worker finished/).waitFor();
+        await p.getByText(/Queued for the next worker/).waitFor();
+        await p.getByText('Manual run queued').first().waitFor();
+        await p.waitForTimeout(250);
+        await snapshot(p, 'admin-queued');
+        await tick();
         await click('Execution history');
         await p.getByText('Manual', { exact: true }).first().waitFor();
+      }
+      if (name === 'Integrations') {
+        await click('Disable Lapse');
+        await p.getByRole('button', { name: 'Enable Lapse' }).waitFor();
+        await p.waitForTimeout(250);
+        await snapshot(p, 'admin-disabled');
+        await click('Enable Lapse');
+        await p.getByRole('button', { name: 'Disable Lapse' }).waitFor();
       }
       if (name === 'System Settings') {
         await label('Default local time').fill('07:13');
@@ -216,6 +247,7 @@ async function mobile(browser, dispatch) {
     [390, 'dark'],
     [430, 'light'],
   ]) {
+    if (process.env.JARVIS_UI_WIDTH && width !== Number(process.env.JARVIS_UI_WIDTH)) continue;
     const page = await isolatedPage(browser, {
       viewport: { width, height: 844 },
       colorScheme,
@@ -289,13 +321,20 @@ async function mobile(browser, dispatch) {
       await button('Working professional').click();
       await field('Job title').fill('soft eng');
       await button('Software Engineer').click();
-      await toggle('AI topic suggestions').click();
+      assert.equal(await toggle('AI topic suggestions').count(), 0);
+      await field('Other interests (optional)').fill('Photography');
+      await field('Other interests (optional)').press('Enter');
       await snap('background');
       await button('Continue').click();
       await visible('Make JARVIS yours.');
+      assert.ok(await button('Continue').isDisabled());
       await button('Select Software Engineering').click();
       await snap('topics');
-      await button('Explore more').click();
+      await button('Discover more').click();
+      await button('Previous recommendations').waitFor();
+      await snap('batch2');
+      await button('Previous recommendations').click();
+      await button('Discover more').click();
       await button('Previous recommendations').waitFor();
       await button('Previous recommendations').click();
       await button('Deselect Software Engineering').waitFor();
@@ -305,15 +344,19 @@ async function mobile(browser, dispatch) {
       await field('Search or add a topic').fill('Japanese Architecture');
       await button('Add topic').or(button('Select Japanese Architecture')).first().click();
       await button('Your topics · 3').click();
+      await snap('selection');
       await button('Remove Artificial Intelligence').click();
       await button('Your topics · 2').click();
-      await toggle('Find new public sources').click();
+      assert.equal(await toggle('Find new public sources').count(), 0);
       await button('Continue').click();
       await visible('Stay one step ahead.');
       await button('Previous step').click();
       await button('Your topics · 2').waitFor();
       assert.equal(requests, 2);
       await button('Continue').click();
+      await toggle('Daily briefing').click();
+      assert.equal(await field('Delivery time (24-hour)').count(), 0);
+      await snap('off');
       await toggle('Daily briefing').click();
       await button('Choose hour and minute').click();
       await button('Hour 07').click();
@@ -335,19 +378,36 @@ async function mobile(browser, dispatch) {
       await page.getByText('Following', { exact: true }).last().click();
       await visible('Software Engineering');
       await visible('Japanese Architecture');
+      await snap('following');
       await page.getByText('Explore', { exact: true }).last().click();
       await field('Search or add a topic').fill('AI');
       await button('Follow Artificial Intelligence').click();
       await button('Unfollow Artificial Intelligence').waitFor();
+      await snap('explore');
       await page.getByRole('tab', { name: 'For You' }).click();
       await visible('Small language models on mobile devices');
       await button('Save article, Small language models on mobile devices').click();
       await button('Remove from saved, Small language models on mobile devices').waitFor();
       await snap('feed');
+      if (width === 390) {
+        await tab('Explore').click();
+        await field('Search or add a topic').fill('AI');
+        await button('Unfollow Artificial Intelligence').click();
+        await button('Follow Artificial Intelligence').waitFor();
+        await tab('Saved').click();
+        await visible('Small language models on mobile devices');
+        await snap('saved-unfollowed');
+        await tab('Explore').click();
+        await field('Search or add a topic').fill('AI');
+        await button('Follow Artificial Intelligence').click();
+        await button('Unfollow Artificial Intelligence').waitFor();
+      }
       await tab('Saved').click();
       await visible('Saved articles');
+      await snap('saved');
       await button('Remove from saved, Small language models on mobile devices').click();
       await visible('Nothing saved yet.');
+      await snap('empty');
       const headers = { Authorization: 'Bearer ' + token };
       const connect = await page.request.post(apiUrl + '/plugins/lapse/connect', { headers, data: { mode: 'mock' } });
       assert.equal(connect.status(), 200);
@@ -373,11 +433,19 @@ async function mobile(browser, dispatch) {
       await snap('ready');
       await tab('Assistant').click();
       await snap('assistant');
+      if (width === 390) {
+        await field('Message JARVIS').fill('Show my Lapse items');
+        await button('Send message').click();
+        await visible('List expiration items');
+        await snap('chat');
+      }
       await tab('Settings').click();
       await visible('Personalization');
       await snap('settings-home');
       await page.getByText('Daily briefing', { exact: true }).last().click();
       await visible('Schedule');
+      await toggle('Daily briefing').click();
+      await button('Cancel').click();
       assert.equal(await field('Delivery time (24-hour)').inputValue(), '07:13');
       await field('Delivery time (24-hour)').fill('08:45');
       await button('Save delivery time').click();
@@ -395,19 +463,51 @@ async function mobile(browser, dispatch) {
       await snap('voice');
       await page.goto(webOrigins[0]);
       await tab('Settings').click();
-      await page.getByText('Lapse', { exact: true }).last().click();
+      await page.getByText('Integrations', { exact: true }).last().click();
+      await page.getByRole('link', { name: 'View Lapse integration' }).waitFor();
+      await snap('integrations');
+      await page.getByRole('link', { name: 'View Lapse integration' }).click();
       await visible('Expiration dates and renewal status.');
       await snap('lapse');
+      if (width === 390) {
+        await button('Disconnect').click();
+        await button('Confirm disconnect').waitFor();
+        await button('Confirm disconnect').scrollIntoViewIfNeeded();
+        await snap('disconnect');
+        await button('Confirm disconnect').click();
+        await button('Connect mock Lapse').waitFor();
+        await page.goto(webOrigins[0]);
+        await tab('Briefing').click();
+        await visible('Your Radar');
+        assert.equal(await page.getByText('Upcoming expirations', { exact: true }).count(), 0);
+        await snap('after-disconnect');
+      }
       await page.goto(webOrigins[0]);
       await tab('Settings').click();
-      await button(colorScheme === 'dark' ? 'Light' : 'Dark').click();
+      if (width === 390) {
+        await page.getByText('AI access', { exact: true }).last().click();
+        await visible('Managed by JARVIS');
+        await snap('access');
+        await button('Go back').click();
+      }
+      await page.getByText('Appearance', { exact: true }).last().click();
+      const theme = (name) => page.getByRole('radio', { name, exact: true }).last();
+      await theme('System').click();
+      await page.getByRole('radio', { name: 'System', checked: true }).waitFor();
+      await snap('appearance');
+      const opposite = colorScheme === 'dark' ? 'Light' : 'Dark';
+      await theme(opposite).click();
+      await page.getByRole('radio', { name: opposite, checked: true }).waitFor();
       await page.waitForTimeout(400);
       if (width === 430) {
         await page.addStyleTag({ content: '[dir="auto"]{font-size:125%!important;line-height:1.45!important}' });
         await snap('enlarged');
       }
+      await button('Go back').click();
       await page.getByText('Account', { exact: true }).last().click();
       await button('Delete account').click();
+      await field('Current password').waitFor();
+      await snap('account');
       await field('Current password').fill(password);
       await button('Permanently delete account').click();
       await button('Get started').waitFor();

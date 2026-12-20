@@ -2,7 +2,7 @@ const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;
 export const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (c) => entities[c]);
 export const fmt = (value: unknown) => Number(value).toLocaleString('en-US');
 export const when = (value: string | null) =>
-  value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+  value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC' : '—';
 export const brand =
   '<div class="brand"><span class="logo" aria-hidden="true"></span><div>JARVIS<div class="brand-sub">Admin Console</div></div></div>';
 export const badge = (value: string) => {

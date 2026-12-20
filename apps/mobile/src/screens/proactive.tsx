@@ -15,8 +15,8 @@ type Target = { kind: 'goals' } | { kind: 'article' | 'briefing'; id: string };
 type Insight = { title: string; body: string; action: string; target: Target };
 type BriefingStatus = 'queued' | 'generating' | 'ready' | 'failed';
 type BriefingItem = { id: string; kind: 'daily' | 'manual'; localDate: string; timezone: string;
-  status: BriefingStatus; method: 'mock' | 'ai' | 'local' | null; generatedAt: string | null };
-type BriefingData = BriefingItem & { articles: Article[]; insight: Insight | null; pluginActivity?: PluginActivity | null };
+  scheduledTime?:string; status: BriefingStatus; method: 'mock' | 'ai' | 'local' | null; generatedAt: string | null };
+type BriefingData = BriefingItem & { articles: Article[]; insight: Insight | null; lapseStatus?: 'empty' | 'unavailable'; pluginActivity?: PluginActivity | null };
 type Latest = {
   state: BriefingStatus | 'disabled' | 'waiting'; briefing: BriefingData | null; insight?: Insight | null; nextAt: string | null;
   schedulerEnabled: boolean; previous?: BriefingItem | null;
@@ -95,7 +95,7 @@ function BriefingBody({ data }: { data: BriefingData }) {
   const hasUpdates = data.articles.length > 0 || !!data.insight || !!data.pluginActivity;
   if (data.status !== 'ready') {
     return <StateView icon={CalendarClock} title={briefStatus[data.status]}
-      description={data.status === 'failed' ? 'JARVIS couldn’t finish this briefing.' : 'This briefing is waiting for a worker run.'} />;
+      description={data.status === 'failed' ? 'JARVIS couldn’t finish this briefing.' : 'Your briefing is being prepared.'} />;
   }
   const time = data.generatedAt && new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: data.timezone,
@@ -104,8 +104,11 @@ function BriefingBody({ data }: { data: BriefingData }) {
   const greeting = hour == null ? 'Hello' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const name = prefs.profile.name.trim().split(' ')[0];
   return <View style={[styles.stack, { padding: 16, borderRadius: 20, borderWidth: 1, backgroundColor: colors.surface, borderColor: colors.border }]}>
-    <Copy tone="muted" weight="semibold">{time && time + ' · '}{data.kind === 'daily' ? 'Daily briefing' : 'Requested briefing'}</Copy>
+    <Copy tone="muted" weight="semibold">{time && 'Generated at ' + time + ' · '}{data.kind === 'daily' ? 'Daily briefing' : 'Requested briefing'}</Copy>
+    {!!data.scheduledTime && <Copy tone="muted" style={{fontSize:12}}>Scheduled for {data.scheduledTime} · {data.timezone.replaceAll('_', ' ')}</Copy>}
     <Display size={38}>{greeting}{name ? ', ' + name : ''}.</Display>
+    {data.lapseStatus === 'unavailable' && <Copy tone="muted">Lapse couldn’t be checked for this briefing. Check the connection in Settings → Integrations.</Copy>}
+    {data.lapseStatus === 'empty' && <Copy tone="muted">Lapse returned no expirations for the seven days starting on this date.</Copy>}
     {hasUpdates ? <>
       <Copy>Here’s what needs your attention today.</Copy>
       {data.pluginActivity && <><Rule /><PluginCard entry={data.pluginActivity} brief /></>}
@@ -139,20 +142,20 @@ export function Briefing() {
       {!online && <Notice text="You’re offline. Connect to check for updates." />}
       {result.error && <DataError message={result.error} retry={result.refresh} />}
       {!data && !result.error && <LoadingView />}
-      {data?.state === 'disabled' && <StateView icon={CalendarClock} title="Briefings are off." description="Enable your daily briefing in notification settings."
-        action="Notification settings" onPress={() => router.push('/preference/notifications')} />}
+      {data?.state === 'disabled' && <StateView icon={CalendarClock} title="Briefings are off." description="Enable your daily briefing in Settings."
+        action="Notification settings" onPress={() => router.push('/preference/briefing')} />}
       {data?.state === 'waiting' && <StateView icon={BookOpen} title="Today’s briefing isn’t ready."
         description={data.schedulerEnabled ? `Today’s briefing is scheduled around ${time} local time.` : 'Automatic delivery is unavailable. You can still review previous briefings in History.'} />}
       {data?.briefing && <BriefingBody data={data.briefing} />}
-      {data && data.state !== 'disabled' && <Button kind="outline" label={progress(data.state) ? 'Check briefing status' :
-        data.state === 'ready' ? 'Request a refresh' : 'Request briefing'}
+      {data && data.state !== 'disabled' && data.state !== 'ready' && <Button kind="outline" label={progress(data.state) ? 'Check briefing status' :
+        'Request briefing'}
         disabled={!online || action.busy} onPress={() => {
           if (progress(data.state)) result.refresh();
           else action.run(async () => { await client.request('/briefings/refresh', { method: 'POST' }); result.refresh(); });
         }} />}
       {!!action.error && <Notice danger text={action.error} />}
       {data && data.state !== 'disabled' && <Row icon={CalendarClock} title="Briefing settings"
-        subtitle={[time, prefs.profile.timezone.replaceAll('_', ' ')].filter(Boolean).join(' · ')} onPress={() => router.push('/preference/notifications')} />}
+        subtitle={[time, prefs.profile.timezone.replaceAll('_', ' ')].filter(Boolean).join(' · ')} onPress={() => router.push('/preference/briefing')} />}
     </View>
   </Screen>;
 }
@@ -207,7 +210,7 @@ export function NotificationCenter() {
       {!!action.error && <Notice danger text={action.error} />}
       {result.error ? <DataError message={result.error} retry={result.retry} /> : !result.data ? <LoadingView /> :
         result.data.items.length === 0 ? <StateView icon={Bell} title="You’re all caught up." description="New updates will appear when they’re ready."
-          action="Notification settings" onPress={() => router.push('/preference/notifications')} /> : <>
+          action="Notification settings" onPress={() => router.push('/preference/briefing')} /> : <>
           {result.data.items.map(row => <Row key={row.id} icon={notificationIcon[row.kind]} title={row.title}
             subtitle={row.body + '\n' + short(row.createdAt)} trailing={row.readAt ? undefined : <Tag>Unread</Tag>}
             onPress={() => router.push({ pathname: '/notifications/[id]', params: { id: row.id } })} />)}

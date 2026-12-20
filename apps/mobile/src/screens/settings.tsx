@@ -3,20 +3,21 @@ import { AiModels, useAiResource } from './ai';
 import { VoiceSettings } from './voice-settings';
 import { NotificationSettings } from './notification-settings';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { AudioLines, Bell, Clock3, Puzzle, House, BookOpen, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Radar, Sparkles, UserRound, type LucideIcon } from '../icons';
+import { AudioLines, Bell, Check, ChevronLeft, ChevronRight, Puzzle, House, BookOpen, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Radar, Sparkles, UserRound, type LucideIcon } from '../icons';
 import { useCallback, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { languages } from '../data';
 import { useAction, useJarvis } from '../state';
 import { type Appearance, space } from '../theme';
-import { BackButton, Button, Copy, Field, Notice, Option, PageHeading, Row, Screen, SectionHeading, StateView, Tag } from '../ui';
+import { BackButton, Button, Copy, Field, IconButton, useTactile, Notice, Option, PageHeading, Row, Screen, SectionHeading, StateView, Tag } from '../ui';
 
 const settings = [
   { id: 'account', title: 'Account', description: 'Profile and sign-in', icon: UserRound },
   { id: 'appearance', title: 'Appearance', description: 'Light, dark, or system', icon: Palette },
   { id: 'language', title: 'Language', description: 'Your preferred language', icon: Earth },
-  { id: 'models', title: 'AI providers and models', description: 'Provider preferences', icon: Sparkles },
+  { id: 'models', title: 'AI access', description: 'Your plan and usage', icon: Sparkles },
   { id: 'voice', title: 'Voice preferences', description: 'Language, voices, and microphone privacy', icon: AudioLines },
+  { id: 'briefing', title: 'Daily briefing', description: 'Time and delivery', icon: Bell },
   { id: 'notifications', title: 'Notifications', description: 'Briefings, alerts, and device delivery', icon: Bell },
   { id: 'discovery', title: 'Discovery', description: 'Public sources and followed channels', icon: Radar },
   { id: 'privacy', title: 'Privacy and security', description: 'Personal context, memory, and chat retention', icon: LockKeyhole },
@@ -26,19 +27,19 @@ const settings = [
 
 export function Settings() {
   const router = useRouter();
-  const { colors, prefs, account, logout, savePreferences } = useJarvis();
+  const { colors, prefs, account, logout } = useJarvis();
   const action = useAction();
   const channels = useChannels();
   const schedule = account?.preferences.notifications;
   const name = prefs.profile.name;
-  const panel = { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 18, paddingHorizontal: 14 };
+  const panel = { paddingHorizontal: 2 };
   const open = (id: string) => router.push({ pathname: '/preference/[id]', params: { id } });
   const rows = (ids: string[]) => settings.filter(item => ids.includes(item.id)).map(item =>
     <Row key={item.id} icon={item.icon} title={item.title} onPress={() => open(item.id)} />);
   return <Screen>
     <PageHeading title="Settings" />
-    <View style={{ gap: 18 }}>
-      <View style={[panel, { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, gap: 12 }]}>
+    <View style={{ gap: 22 }}>
+      <View style={[panel, { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, gap: 14 }]}>
         <View style={{ backgroundColor: colors.accentWash, borderRadius: 26, minWidth: 50, minHeight: 50, alignItems: 'center', justifyContent: 'center' }}>
           <Copy tone="accent" weight="bold">{name.split(' ').slice(0, 2).map(part => part[0]).join('').toUpperCase()}</Copy>
         </View>
@@ -53,25 +54,19 @@ export function Settings() {
           <Row icon={UserRound} title="Background" subtitle={account?.profile.occupation || 'Edit your profile'} onPress={() => router.push('/profile-edit')} />
           <Row icon={Radar} title="Followed topics" subtitle={channels.data && channels.data.length + ' following'} onPress={() => router.push('/interests')} />
           <Row icon={Bell} title="Daily briefing" subtitle={schedule?.briefing ?
-            schedule.briefingTime + ' · ' + prefs.profile.timezone.replaceAll('_', ' ') : 'Disabled'} onPress={() => open('notifications')} />
+            schedule.briefingTime + ' · ' + prefs.profile.timezone.replaceAll('_', ' ') : 'Disabled'} onPress={() => open('briefing')} />
         </View>
       </View>
       <View>
-        <SectionHeading title="Appearance" />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-          {(['system', 'light', 'dark'] as const).map(theme => <Button key={theme}
-            label={theme[0].toUpperCase() + theme.slice(1)} selected={prefs.appearance === theme}
-            style={{ flexGrow: 1 }} disabled={action.busy} kind={prefs.appearance === theme ? 'primary' : 'outline'}
-            onPress={() => action.run(() => savePreferences({ theme }))} />)}
-        </View>
-        {!!action.error && <Notice danger text={action.error} />}
+        <SectionHeading title="Preferences" />
+        <Row icon={Palette} title="Appearance" subtitle={prefs.appearance === 'system' ? 'System' : prefs.appearance === 'dark' ? 'Dark' : 'Light'} onPress={() => open('appearance')} />
+        {rows(['language', 'notifications'])}
       </View>
       <View>
         <SectionHeading title="AI & integrations" />
         <View style={panel}>
           {rows(['models', 'voice'])}
-          <Row icon={Clock3} title="Lapse" subtitle="Subscriptions and renewals" onPress={() => router.push('/integration/lapse')} />
-          <Row icon={Puzzle} title="Connected apps" onPress={() => router.push('/plugins')} />
+          <Row icon={Puzzle} title="Integrations" subtitle="Manage connected apps" onPress={() => router.push('/plugins')} />
         </View>
       </View>
       <View>
@@ -79,7 +74,7 @@ export function Settings() {
         <View style={panel}>
           <Row icon={House} title="Dashboard" onPress={() => router.push('/home')} />
           <Row icon={BookOpen} title="Memory, projects & timeline" onPress={() => router.push('/personal')} />
-          {rows(['language', 'notifications', 'discovery'])}
+
         </View>
       </View>
       <View>
@@ -115,6 +110,46 @@ function DeleteAccount() {
   </>;
 }
 
+function PreferenceHeader({ title }: { title: string }) {
+  const router = useRouter();
+  return <View style={styles.header}>
+    <IconButton plain icon={ChevronLeft} label="Go back" onPress={() => router.canGoBack() ? router.back() : router.replace('/settings')} />
+    <Copy weight="bold" accessibilityRole="header" style={styles.title}>{title}</Copy>
+    <View style={{ width: 44 }} />
+  </View>;
+}
+
+function AppearancePage() {
+  const { colors, prefs, savePreferences, online } = useJarvis();
+  const action = useAction();
+  const tactile = useTactile();
+  const [focus, setFocus] = useState<Appearance>();
+  return <Screen full background={colors.settings}>
+    <PreferenceHeader title="Appearance" />
+    {!!action.error && <Notice danger text={action.error} />}
+    <View style={{ marginTop: 14, paddingHorizontal: 4 }}>
+      {(['system', 'light', 'dark'] as const).map(theme => {
+        const selected = prefs.appearance === theme;
+        const label = theme[0].toUpperCase() + theme.slice(1);
+        const Marker = selected ? Check : ChevronRight;
+        return <Pressable key={theme} accessibilityRole="radio" aria-checked={selected} accessibilityLabel={label}
+          accessibilityHint={theme === 'system' ? 'Follow device appearance' : undefined}
+          disabled={action.busy || !online} accessibilityState={{ checked: selected, disabled: action.busy || !online }}
+          onFocus={() => setFocus(theme)} onBlur={() => setFocus(undefined)}
+          onPress={() => { if (!selected) { tactile(); action.run(() => savePreferences({ theme })); } }}
+          style={({ pressed }) => [styles.choice, { backgroundColor: pressed ? colors.raised : 'transparent',
+            borderColor: focus === theme && !selected ? colors.accent : colors.divider }]}>
+          <Copy weight="semibold" style={{ fontSize: 16, lineHeight: 24 }}>{label}</Copy>
+          <View style={{ flex: 1 }}>
+            {theme === 'system' && <Copy tone="muted" style={{ textAlign: 'right', fontSize: 13 }}>Follow device appearance</Copy>}
+          </View>
+          <Marker color={selected ? colors.success : colors.faint} size={selected ? 21 : 17} strokeWidth={1.9} />
+        </Pressable>;
+      })}
+    </View>
+  </Screen>;
+}
+
 export function Preference() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -129,16 +164,11 @@ export function Preference() {
     <StateView icon={CircleAlert} title="Setting unavailable" description="Choose another setting or open your account." action="Back to Settings" onPress={() => router.replace('/settings')} />
   </Screen>;
 
+  if (page.id === 'appearance') return <AppearancePage />;
   return <Screen full>
-    <PageHeading title={page.title} description={page.description} back={<BackButton fallback="/settings" />} />
+    <PreferenceHeader title={page.title} />
     <View style={styles.group}>
       {!!action.error && <Notice danger text={action.error} />}
-      {page.id === 'appearance' && <>
-        <Copy tone="muted">Choose a theme for your JARVIS experience.</Copy>
-        {(['dark', 'light', 'system'] as Appearance[]).map(appearance => <Option key={appearance}
-          label={appearance[0].toUpperCase() + appearance.slice(1)}
-          selected={prefs.appearance === appearance} onPress={() => action.run(() => savePreferences({ theme: appearance }))} />)}
-      </>}
       {page.id === 'language' && <>
         <Copy tone="muted">This updates date formatting now. Translated screens and responses will come later.</Copy>
         {languages.map(language => <Option key={language} label={language} selected={language === prefs.profile.language}
@@ -158,11 +188,12 @@ export function Preference() {
         <DeleteAccount />
       </>}
       {page.id === 'models' && <AiModels />}
+      {page.id === 'briefing' && <NotificationSettings schedule />}
       {page.id === 'notifications' && <NotificationSettings />}
       {page.id === 'discovery' && <>
         <Row title="Explore interests" subtitle="Find channels you’d like to follow."
           onPress={() => router.push({ pathname: '/radar', params: { view: 'Explore' } })} />
-        <Option label="Allow public source discovery" selected={preferences?.privacy.sourceDiscoveryConsent ?? false}
+        <Option label="Allow external topic searches" selected={preferences?.privacy.sourceDiscoveryConsent ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { sourceDiscoveryConsent: !preferences?.privacy.sourceDiscoveryConsent } }))} />
       </>}
       {page.id === 'privacy' && <>
@@ -175,7 +206,7 @@ export function Preference() {
         <Option label="Allow AI ranking for Radar" selected={preferences?.privacy.radarAiConsent ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { radarAiConsent: !preferences?.privacy.radarAiConsent } }))} />
         <Copy tone="muted">The provider can receive public article snippets and match labels. Your notes and conversations stay out of Radar scoring.</Copy>
-        <Option label="Allow public source discovery" selected={preferences?.privacy.sourceDiscoveryConsent ?? false}
+        <Option label="Allow external topic searches" selected={preferences?.privacy.sourceDiscoveryConsent ?? false}
           onPress={() => action.run(() => savePreferences({ privacy: { sourceDiscoveryConsent: !preferences?.privacy.sourceDiscoveryConsent } }))} />
         <Copy tone="muted">For missing coverage on a channel you follow, public topic labels can be processed by the configured AI and search providers.</Copy>
         <Option label="Allow AI to choose a read-only plugin view" selected={preferences?.privacy.pluginRoutingAi ?? false}
@@ -215,4 +246,8 @@ export function Preference() {
   </Screen>;
 }
 
-const styles = StyleSheet.create({ group: { gap: space.md } });
+const styles = StyleSheet.create({
+  header: { marginHorizontal: -8, flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+  title: { flex: 1, textAlign: 'center', fontSize: 18, lineHeight: 26 },
+  choice: { flexDirection: 'row', alignItems: 'center', minHeight: 62, gap: 12, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
+  group: { gap: space.md } });

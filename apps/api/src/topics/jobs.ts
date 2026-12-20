@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import type { Config } from '../config';
-import { consentSql, topicDemand } from './catalog';
+import { consentSql, localCoverageSql, topicDemand } from './catalog';
 import { endpointUrl } from '../discovery/urls';
 import type { WebSearchProvider } from './search';
 import type { Job } from './types';
 
-export type Lease = Job & { token: string; actor: string };
+export type Lease = Job & { token: string; actor: string; localOnly?: boolean };
 export class Deferred extends Error {}
 export class Fenced extends Error {}
 
@@ -20,7 +20,7 @@ export function eligibleTopicJobs(db: Knex, now: Date, review = false, minutes =
       .orWhere(inner => inner.where('j.state', 'running').where('j.lease_until', '<=', now)))
     .whereExists(db('jarvis_watchlists as w').join('jarvis_preferences as p', 'p.user_id', 'w.user_id')
       .join('jarvis_users as u', 'u.id', 'w.user_id').where('u.status', 'active').where('w.enabled', true)
-      .whereNotNull('w.discovery_key').whereRaw(consentSql).whereRaw(`(
+      .whereNotNull('w.discovery_key').whereRaw(review ? consentSql : `(${consentSql} or (j.kind='coverage' and ${localCoverageSql}))`).whereRaw(`(
         (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key
           and not exists (select 1 from jarvis_profiles pr where pr.user_id = w.user_id and to_jsonb(pr)->>'channel_model' = 'true'))
         or (j.kind = 'coverage' and j.topic_id = w.topic_id and not exists
@@ -46,7 +46,9 @@ export class TopicJobs {
       const eligible = topicDemand(tx, job).select('w.user_id');
       const actor = (job.requested_by ? await eligible.clone().where('w.user_id', job.requested_by).first() : undefined)
         ?? await eligible.orderBy('w.created_at').orderBy('w.id').first();
-      if (!actor) return null;
+      const local = !actor && !review && job.kind === 'coverage' ?
+        await topicDemand(tx, job, true).first('w.user_id') : undefined;
+      if (!actor && !local) return null;
       const token = randomUUID();
       // A new scheduled cycle may refresh a completed search. Preserve unfinished
       // reservations and every checkpoint on retries, pauses and lease recovery.
@@ -61,7 +63,7 @@ export class TopicJobs {
         ...(periodic && { checkpoints: JSON.stringify(job.checkpoints) }),
         history: JSON.stringify([...job.history, ...recovered, ...(periodic ? [{ state: 'scheduled', at: now.toISOString() }] : [])].slice(-12)),
       });
-      return { ...job, token, actor: actor.user_id };
+      return { ...job, token, actor: (actor ?? local)!.user_id, localOnly: !!local };
     });
   }
 
@@ -78,12 +80,13 @@ export class TopicJobs {
   async fenced<T>(lease: Lease, task: (tx: Knex.Transaction, job: Job) => Promise<T>) {
     return this.db.transaction(async tx => {
       const job = await this.owned(tx, lease).forUpdate().first();
-      if (!job || !await topicDemand(tx, lease).where('w.user_id', lease.actor).forShare('p').first('w.id')) throw new Fenced();
+      if (!job || !await topicDemand(tx, lease, lease.localOnly).where('w.user_id', lease.actor).forShare('p').first('w.id')) throw new Fenced();
       return task(tx, job);
     });
   }
 
   async reserve(lease: Lease, step: string, provider?: WebSearchProvider['kind']) {
+    if (lease.localOnly) throw new Fenced();
     return this.fenced(lease, async (tx, job) => {
       const prior = job.checkpoints[step];
       if (prior) return { id: prior.id, result: prior.result, replay: true };
@@ -155,7 +158,7 @@ export class TopicJobs {
       const job = await this.owned(tx, lease).forUpdate().first();
       if (!job) return false;
       const now = new Date();
-      if (!await topicDemand(tx, lease).where('w.user_id', lease.actor).first('w.id') && state !== 'complete') {
+      if (!await topicDemand(tx, lease, lease.localOnly).where('w.user_id', lease.actor).first('w.id') && state !== 'complete') {
         state = 'retry';
         changes = {};
       }

@@ -9,7 +9,7 @@ import { endpointUrl, isPublicAddress } from './urls';
 type ResolvedAddress = { address: string; family: number };
 type RawResponse = { status: number; headers: IncomingHttpHeaders; body: Buffer | null };
 type Resolve = (hostname: string) => Promise<ResolvedAddress[]>;
-type RequestPinned = (url: URL, ip: ResolvedAddress, headers: Record<string, string>, maxBytes: number, signal: AbortSignal) => Promise<RawResponse>;
+type RequestPinned = (url: URL, ip: ResolvedAddress, headers: Record<string, string>, maxBytes: number, signal: AbortSignal, form?: string) => Promise<RawResponse>;
 const resolveHost: Resolve = hostname => lookup(hostname, { all: true, order: 'verbatim' });
 const redirects = new Set([301, 302, 303, 307, 308]);
 
@@ -60,9 +60,9 @@ function sameAddress(actual: string | undefined, expected: string) {
   return !!actual && ipaddr.isValid(actual) && ipaddr.process(actual).toString() === ipaddr.process(expected).toString();
 }
 
-const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal) => new Promise((resolve, reject) => {
+const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal, form) => new Promise((resolve, reject) => {
   const client = request(url, {
-    method: 'GET', headers, signal, agent: false, family: ip.family,
+    method: form === undefined ? 'GET' : 'POST', headers, signal, agent: false, family: ip.family,
     maxHeaderSize: 16 * 1024, rejectUnauthorized: true,
     lookup: (host, options, callback) => {
       if (host !== url.hostname) { callback(new DiscoveryError('DNS_POLICY'), '', ip.family); return; }
@@ -90,8 +90,23 @@ const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal) => new P
     });
   });
   client.once('error', reject);
-  client.end();
+  client.end(form);
 });
+
+// Single-hop, bounded requests for a server-registered OAuth issuer only.
+// Credential-bearing headers and POST bodies must never follow redirects.
+export async function issuerRequest(origin: string, path: string, signal: AbortSignal, token?: string, form?: URLSearchParams) {
+  const url = endpointUrl(origin + path);
+  if (url.origin !== origin) throw new Error('Issuer mismatch');
+  const addresses = await abortable(resolveHost(url.hostname), signal);
+  if (!addresses.length || addresses.some(ip => !isPublicAddress(ip.address))) throw new Error('Address refused');
+  const headers: Record<string,string> = { Accept: 'application/json', 'Accept-Encoding': 'identity' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+  const response = await httpsPinned(url, addresses.find(ip => ip.family===4) ?? addresses[0], headers, 65536, signal, form?.toString());
+  const data: unknown = response.body?.length ? JSON.parse(response.body.toString('utf8')) : null;
+  return { status: response.status, data };
+}
 
 function decodeXml(body: Buffer) {
   try {

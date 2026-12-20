@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { BackgroundFields, TimezonePicker } from './profile-fields';
+import { BackgroundFields, TimezonePicker, InterestField, splitInterests } from './profile-fields';
 import type { Goal, OccupationStatus } from '../account';
 import { languages } from '../data';
 import { Target } from '../icons';
@@ -16,6 +16,7 @@ export function ProfileEditor() {
   const [name, setName] = useState(profile?.displayName ?? '');
   const [status, setStatus] = useState<OccupationStatus>(profile?.occupationStatus ?? 'working');
   const [occupation, setOccupation] = useState(profile?.occupation ?? '');
+  const [signals, setSignals] = useState(profile?.otherInterests?.join(', ') ?? '');
   const [industry, setIndustry] = useState(profile?.industry ?? '');
   const [description, setDescription] = useState(profile?.description ?? '');
   const [zone, setZone] = useState({ timezone: profile?.timezone ?? 'UTC', timezoneAuto: profile?.timezoneAuto ?? true });
@@ -25,6 +26,7 @@ export function ProfileEditor() {
     <View style={styles.form}>
       <Field label="Preferred name" value={name} onChangeText={setName} maxLength={64} />
       <BackgroundFields status={status} setStatus={setStatus} detail={occupation} setDetail={setOccupation} />
+      <InterestField value={signals} change={setSignals} />
       <Field label="Industry or field" value={industry} onChangeText={setIndustry} maxLength={120} />
       <Field label="About you" value={description} onChangeText={setDescription} maxLength={1000} multiline />
       <TimezonePicker zone={zone} change={setZone} />
@@ -33,7 +35,7 @@ export function ProfileEditor() {
       {!!action.error && <Notice danger text={action.error} />}
       <Button label={action.busy ? 'Saving…' : 'Save profile'} disabled={action.busy || !name.trim()}
         onPress={() => action.run(async () => {
-          await saveProfile({ displayName: name, occupation: occupation.trim() || null, industry: industry.trim() || null, description: description.trim() || null, language, occupationStatus: status, ...zone });
+          await saveProfile({ otherInterests: splitInterests(signals), displayName: name, occupation: occupation.trim() || null, industry: industry.trim() || null, description: description.trim() || null, language, occupationStatus: status, ...zone });
           if (router.canGoBack()) router.back();
           else router.replace('/personal');
         })} />

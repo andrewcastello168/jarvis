@@ -59,8 +59,18 @@ export async function change<T>(
     await tx('jarvis_system').forUpdate().first('singleton');
     const admin = await actor(tx, id, true);
     const result = await work(tx, admin.role === 'owner');
-    await audit(tx, id, action, target, detail);
+    const outcome = result && typeof result === 'object' &&
+      (('ok' in result && result.ok === false) || ('failed' in result && result.failed === true) ||
+      ('missing' in result && Array.isArray(result.missing) && result.missing.length > 0)) ? 'failed' : 'success';
+    await audit(tx, id, action, target, { result: outcome, ...detail });
     return result ?? { saved: true };
+  }).catch(async error => {
+    // The privileged write rolled back. Retain a bounded refusal event only,
+    // with no proposed settings, provider errors or credentials.
+    if (error instanceof ApiError && [403, 409].includes(error.getStatus())) {
+      await audit(db, id, action, target, { result: error.getStatus() === 403 ? 'denied' : 'conflict' });
+    }
+    throw error;
   });
 }
 

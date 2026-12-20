@@ -11,7 +11,7 @@ const occupations: Record<OccupationStatus, [string, string, string]> = {
   working: ['Working professional', 'Job title', 'Software Engineer'],
   student: ['Student', 'Field of study', 'Computer Science'],
   self_employed: ['Self-employed / Entrepreneur', 'Business or profession', 'Photographer'],
-  seeking: ['Looking for opportunities', 'Desired career', 'Product Designer'],
+  seeking: ['Looking for work', 'Desired role', 'Product Designer'],
   other: ['Other', 'Personal background', 'What you spend time on'],
 };
 
@@ -60,6 +60,34 @@ export function BackgroundFields({ status, setStatus, detail, setDetail }: {
   </>;
 }
 
+export const splitInterests = (text: string) => text.split(',').map(s => s.trim()).filter(Boolean);
+export function InterestField({ value, change }: { value: string; change: (text: string) => void }) {
+  const { client, online } = useJarvis();
+  const [editing, edit] = useState(false);
+  const [hits, setHits] = useState<string[]>([]);
+  const query = value.split(',').at(-1)?.trim() ?? '';
+  useEffect(() => {
+    setHits([]);
+    if (!editing || !online || query.length < 2) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      void client.request<{ name: string }[]>('/channels/search?q=' + encodeURIComponent(query))
+        .then(rows => { if (current) setHits(rows.slice(0, 4).map(row => row.name)); }, () => {});
+    }, 300);
+    return () => { current = false; clearTimeout(timer); };
+  }, [editing, query, client, online]);
+  const items = splitInterests(value);
+  return <View style={styles.small}>
+    <Field label="Other interests (optional)" placeholder="AI, Photography" value={value} maxLength={972}
+      onChangeText={text => { edit(true); change(text); }} onSubmitEditing={() => edit(false)} />
+    {editing && hits.map(name => <Button key={name} kind="quiet" style={styles.left} label={name}
+      onPress={() => { edit(false); change(value.slice(0, value.lastIndexOf(',') + 1) + (value.includes(',') ? ' ' : '') + name); }} />)}
+    {items.length > 12 || items.some(item => item.length > 80)
+      ? <Notice danger text="Use up to 12 interests, each 80 characters or fewer." />
+      : <Copy tone="muted">Separate interests with commas. You’ll choose what to follow.</Copy>}
+  </View>;
+}
+
 export function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (next: boolean) => void }) {
   const { colors } = useJarvis();
   const tactile = useTactile();
@@ -89,7 +117,7 @@ export function TimezonePicker({ zone, change }: { zone: Zone; change: (zone: Zo
       expanded={open} accessibilityLabel={'Choose time zone, ' + zone.timezone} onPress={() => setOpen(!open)}
       style={{ justifyContent: 'space-between' }} />
     {open ? <ZoneSearch select={next => { Keyboard.dismiss(); change(next); setOpen(false); }} /> :
-      <Copy tone="muted">{zone.timezoneAuto ? 'Follows this device' : 'Fixed time zone'}</Copy>}
+      <Copy tone="muted">{zone.timezoneAuto ? 'Matches your device' : 'Fixed time zone'}</Copy>}
   </View>;
 }
 
@@ -102,7 +130,7 @@ function ZoneSearch({ select }: { select: (next: Zone) => void }) {
   return <View style={styles.small}>
     <Field label="Search time zones" value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} placeholder="City or region" />
     <Button label="Use device time zone" kind="quiet" style={styles.left}
-      onPress={() => select({ timezone: deviceTimezone(), timezoneAuto: true })} />
+      onPress={() => select({ timezone: deviceTimezone(), timezoneAuto: false })} />
     {error ? <><Notice text="Time zones couldn’t load." /><Button kind="quiet" label="Try again" onPress={retry} /></>
       : !matches ? <LoadingView /> : matches.length ? matches.slice(0, 8).map(timezone =>
         <Button label={timezone} key={timezone} kind="quiet" style={styles.left}

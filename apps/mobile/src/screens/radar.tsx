@@ -14,7 +14,7 @@ const views = [...sections, 'Latest', 'Sources'] as const;
 
 export function RadarScreen() {
   const { view } = useLocalSearchParams<{ view?: string }>();
-  const { account, colors, prefs } = useJarvis();
+  const { account, colors, prefs, client, online } = useJarvis();
   const router = useRouter();
   const initial = views.find(item => item === view) ?? 'For You';
   const [current, setCurrent] = useState<(typeof views)[number]>(initial);
@@ -22,7 +22,21 @@ export function RadarScreen() {
   const schedule = account?.preferences.notifications;
   const channels = useChannels();
   const section = current === 'Latest' || current === 'Sources' ? 'Explore' : current;
-  return <Screen>
+  const [refreshing, setRefreshing] = useState(false);
+  const [revision, setRevision] = useState(0);
+  async function reread() {
+    if (!online || refreshing) return;
+    setRefreshing(true);
+    try {
+      if (current === 'For You') await client.request('/radar/refresh', { method: 'POST' });
+    } catch { /* Always reload stored articles, even if requesting ranking failed. */ }
+    finally {
+      channels.retry();
+      setRevision(value => value + 1);
+      setRefreshing(false);
+    }
+  }
+  return <Screen refreshing={refreshing} onRefresh={reread}>
     <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16, gap: 6 }}>
       <View style={{ flex: 1 }}><Brand /></View>
       <IconButton label="Open Voice Mode" icon={AudioLines} onPress={() => router.push('/voice')} />
@@ -36,19 +50,21 @@ export function RadarScreen() {
         <Button key={name} label={name === 'Explore' ? 'Topics' : name} selected={name === current}
           kind={name === current ? 'outline' : 'quiet'} onPress={() => setCurrent(name)} />)}
     </View>}
+    <View key={revision}>
     {current === 'Latest' && <LatestArticles />}
     {current === 'Sources' && <DiscoverySources />}
     {current === 'For You' && <>
-      <View style={{ backgroundColor: colors.accentWash, borderRadius: 16, paddingHorizontal: 12, marginBottom: 18 }}>
+      {schedule?.briefing && <View style={{ backgroundColor: colors.accentWash, borderRadius: 16, paddingHorizontal: 12, marginBottom: 18 }}>
         <Row icon={CalendarClock} title="Daily briefing" subtitle={schedule?.briefing ?
           schedule.briefingTime + ' · ' + prefs.profile.timezone.replaceAll('_', ' ') : 'Set your daily delivery time'}
-          onPress={() => router.push(schedule?.briefing ? '/briefing' : '/preference/notifications')} />
-      </View>
-      <ForYou channels={channels} latest={() => setCurrent('Latest')} explore={() => setCurrent('Explore')} />
+          onPress={() => router.push(schedule?.briefing ? '/briefing' : '/preference/briefing')} />
+      </View>}
+      <ForYou channels={channels} explore={() => setCurrent('Explore')} />
     </>}
     {current === 'Following' && <Following channels={channels} explore={() => setCurrent('Explore')} />}
     {current === 'Explore' && <Explore channels={channels} />}
-    {current === 'Saved' && <SavedArticles latest={() => setCurrent('Latest')} />}
+    {current === 'Saved' && <SavedArticles />}
+    </View>
   </Screen>;
 }
 

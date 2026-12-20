@@ -96,7 +96,7 @@ export function ChannelPicker({ recommendations, selected, select, busy, childre
       select={item => { select(item); change(''); }} /> : topics(hits))}
     {!term && children}
     {term.length > 1 && !searching && !hits.some(item => item.exact || key(item.name) === key(term)) &&
-      <Button label={action.busy ? 'Checking topic…' : 'Add topic'} kind="outline" disabled={reading || !online} onPress={() => add(term)} />}
+      <Button accessibilityLabel="Add topic" label={action.busy ? 'Checking topic…' : 'Add “' + term + '”'} kind="outline" disabled={reading || !online} onPress={() => add(term)} />}
     {!!message && <Notice text={message} />}
     {choices.map(choice => <Button key={choice} label={choice} kind="outline" disabled={reading || !online} onPress={() => add(choice)} />)}
     {!!action.error && <Notice danger text={action.error} />}
@@ -153,8 +153,7 @@ export function Following({ explore, channels }: { channels: ReturnType<typeof u
 }
 
 export function Explore({ channels }: { channels: ReturnType<typeof useChannels> }) {
-  const { client, online, account } = useJarvis();
-  const [updated, setUpdated] = useState<Recommendations>();
+  const { client } = useJarvis();
   const action = useAction();
   const catalog = useAiResource(useCallback(() => client.request<Recommendations>('/channels/recommendations'), [client]));
   const followed = (item: InterestOption) => channels.data?.find(row => row.topicId === item.id || key(row.name) === key(item.name));
@@ -171,9 +170,7 @@ export function Explore({ channels }: { channels: ReturnType<typeof useChannels>
     {!!action.error && <Notice danger text={action.error} />}
     {!!catalog.error && <DataError message={catalog.error} retry={catalog.retry} />}
     {!!channels.error && <DataError message={channels.error} retry={channels.retry} />}
-    <ChannelPicker recommendations={updated ?? catalog.data} selected={item => !!followed(item)} select={select} busy={action.busy || !channels.data} />
-    {account?.preferences.privacy.interestAiConsent && <Button label="Refresh recommendations" kind="outline" disabled={!online || action.busy}
-      onPress={() => action.run(async () => setUpdated(await client.request<Recommendations>('/channels/recommendations', { method: 'POST' })))} />}
+    <ChannelPicker recommendations={catalog.data} selected={item => !!followed(item)} select={select} busy={action.busy || !channels.data} />
     {!catalog.data && !catalog.error && <LoadingView />}
   </View>;
 }

@@ -35,7 +35,7 @@ import { ProactiveEngine } from './proactive/engine';
 import { DeviceService } from './proactive/devices';
 import { DELIVERY_PROVIDER_OVERRIDE, PushDelivery } from './proactive/delivery';
 import { ProactiveScheduler } from './proactive/scheduler';
-import { PluginController } from './plugins/controller';
+import { PluginController, LapseCallback } from './plugins/controller';
 import { PluginRouting } from './plugins/routing';
 import { PLUGIN_ADAPTER_OVERRIDE, PluginService } from './plugins/service';
 import type { AiProvider } from './ai/contracts';
@@ -51,7 +51,7 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AdminController, AccountController, CatalogController, ProviderController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ChannelsController, ProactiveController, PluginController, InternalJobs],
+      controllers: [HealthController, AdminController, AccountController, CatalogController, ProviderController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ChannelsController, ProactiveController, PluginController, LapseCallback, InternalJobs],
       providers: [JobRunner, AuthService, AuthRateLimit, AccessGuard, AdminGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicCollection, TopicWorker, InterestRecommendations, ChannelSubscriptions, InterestValidation,
         PluginService, PluginRouting, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
         ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },

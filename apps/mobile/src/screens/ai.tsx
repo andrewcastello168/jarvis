@@ -62,19 +62,16 @@ export function AiModels() {
   </View>;
   if (!data) return <LoadingView />;
   return <View style={styles.stack}>
-    <Credentials data={data} retry={retry} />
-    <Tag>{data.mode === 'mock' ? 'Local simulation' : data.available ? 'Configured for chat' : 'Unavailable'}</Tag>
-    <Row icon={Sparkles} title={data.provider?.name ?? 'AI provider'} subtitle={data.available
-      ? 'The server selects an approved model for the Assistant.'
-      : 'Assistant chat needs an enabled model and provider configuration.'} />
-    {data.models.length > 0 && <View>
-      <Label accent>APPROVED MODELS</Label>
-      {data.models.map(model => <Row key={model.id} title={model.name}
-        subtitle={`${model.id} · ${model.streaming ? 'Streaming' : 'Completion'}${model.structuredOutput ? ' · Structured output' : ''}`}
-        trailing={model.id === data.activeModel ? <Tag>Assistant</Tag> : undefined} />)}
-    </View>}
-    <Notice text={data.mode === 'mock' ? 'The local mock makes no external requests. Its token counts are simulated.' :
-      'The configured provider processes messages you send to Assistant. Recent chat may be included when personalization is enabled.'} />
+    {data.access === 'byok' && data.allowByok && <Credentials data={data} retry={retry} />}
+    <Row icon={Sparkles} title={data.access === 'disabled' ? 'AI is disabled' : data.access === 'byok'
+      ? 'Personal API key' : 'Managed by JARVIS'} subtitle={data.available
+      ? 'Assistant is available.' : 'Assistant is unavailable. You can still follow topics and read Radar.'} />
+    {data.daily && <>
+      <Label>TODAY · UTC</Label>
+      <Copy>{data.daily.requests.toLocaleString()}{data.daily.requestLimit != null ? ' / ' + data.daily.requestLimit.toLocaleString() : ''} requests</Copy>
+      <Copy>{data.daily.tokens.toLocaleString()}{data.daily.tokenLimit != null ? ' / ' + data.daily.tokenLimit.toLocaleString() : ''} reported tokens</Copy>
+    </>}
+    {data.mode === 'mock' && <Notice text="Local simulation. Usage is simulated." />}
     <Button label="View AI usage" kind="outline" onPress={() => router.push('/ai-usage')} />
   </View>;
 }

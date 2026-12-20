@@ -1,6 +1,9 @@
 import { useColorScheme } from 'react-native';
 
 export const dark = {
+  success: '#89D7BC',
+  settings: '#0B0B0C',
+  divider: '#212124',
   background: '#0C111C',
   surface: '#111722',
   raised: '#192334',
@@ -16,6 +19,9 @@ export const dark = {
 } as const;
 
 export const light: Record<keyof typeof dark, string> = {
+  success: '#116B55',
+  settings: '#FFFFFF',
+  divider: '#E6E6E8',
   background: '#F6F8FD',
   surface: '#FFFFFF',
   raised: '#ECF0FA',

@@ -8,7 +8,7 @@ const knex = require('knex');
 const { createApp } = require('../dist/app');
 const { readConfig } = require('../dist/config');
 const { MockProvider } = require('../dist/ai/providers');
-const { TopicJobs } = require('../dist/topics/jobs');
+const { TopicJobs, Fenced } = require('../dist/topics/jobs');
 const { coverageKey } = require('../dist/topics/types');
 
 const local = require('../knexfile.cjs');
@@ -83,7 +83,7 @@ before(async () => {
   [cyber] = await db('jarvis_topics').insert({ name: 'Cybersecurity', normalized_name: 'cybersecurity' }).returning('*');
   await db('jarvis_topic_aliases').insert({ topic_id: cyber.id, normalized_alias: 'cybersecurity', label: 'Cybersecurity', origin: 'canonical' });
   [oldTravel] = await db('jarvis_topics').insert({ name: 'Wisata', normalized_name: 'wisata' }).returning('id');
-  assert.deepEqual((await db.migrate.latest())[1], [migration, '202612200014_backgrounds.cjs', '202612210015_management.cjs']);
+  assert.deepEqual((await db.migrate.latest())[1], [migration, '202612200014_backgrounds.cjs', '202612210015_management.cjs', '202612220016_v2.cjs']);
   app = await createApp(db, config, true, provider);
   await app.listen(0, '127.0.0.1');
   origin = await app.getUrl();
@@ -308,7 +308,12 @@ test('background aliases, token prefixes and typos use public labels only, with 
   assert.equal((await json(owner, '/preferences')).notifications.briefingTime, '07:00');
   await finish(owner, { timezone: '+05:30' }, 400);
   await finish(owner, { briefingTime: '24:01' }, 400);
-  const manual = await finish(owner, { briefing: false, push: true });
+  await finish(owner, {}, 400);
+  const manual = await finish(owner, { briefing: false, push: true, selections: [{ topicId: cyber.id }],
+    otherInterests: ['Photography', 'photography', 'Marine habitats'] });
+  assert.deepEqual(manual.otherInterests, ['photography', 'Marine habitats']);
+  assert.equal(manual.backgroundName, null);
+  assert.equal((await json(owner, '/channels')).length, 1);
   assert.equal(manual.occupationStatus, 'student');
   assert.equal(manual.occupation, 'Marine ecology and habitat restoration');
   assert.equal(manual.timezoneAuto, false);
@@ -457,15 +462,31 @@ test('per-account wall time, quiet days, disabling, overlapping stories and conc
   assert.equal((await json(owner, '/briefings')).items.length, 1);
 });
 
-test('a shared follow cap permits repeat follows and existing users, with no legacy route bypass', async t => {
+test('public onboarding fences external search and enforces the shared follow cap across routes', async t => {
   const owner = await signup('LimitFixture');
   const limit = config.interests.followLimit;
   t.after(() => { config.interests.followLimit = limit; });
   config.interests.followLimit = 1;
-  await finish(owner, { selections: [{ topicId: cyber.id }] });
-  const prior = await follow(owner, { topicId: cyber.id });
-  assert.equal((await follow(owner, { topicId: cyber.id })).id, prior.id);
-  await json(owner, '/channels', 'POST', { topicId: oldTravel.id }, 409);
-  await json(owner, '/radar/watchlists', 'POST', { topic: 'Travel' }, 409);
+  const entry = await db('jarvis_topics as t').where({ 't.master': true })
+    .whereNotExists(db('jarvis_watchlists as w').whereRaw('w.topic_id=t.id').select(1)).first('t.id');
+  const before = calls.length;
+  const profile = await finish(owner, {
+    occupation: 'SWE', occupationStatus: 'working', sourceDiscoveryConsent: undefined,
+    selections: [{ topicId: entry.id }], otherInterests: ['Film photography'],
+  });
+  assert.equal(profile.backgroundName, 'Software Engineer');
+  assert.equal(profile.preferences.privacy.sourceDiscoveryConsent, false);
+  const jobs = new TopicJobs(db, config);
+  const lease = await jobs.claim(coverageKey(entry.id));
+  assert.ok(lease?.localOnly);
+  assert.equal(await jobs.authorized(lease), false);
+  await assert.rejects(jobs.reserve(lease, 'search:blocked', 'mock'), Fenced);
+  assert.equal(await db('jarvis_web_search_usage').where({ user_id: owner.userId }).first(), undefined);
+  assert.equal(calls.length, before);
+  await jobs.finish(lease, 'unavailable');
+  const prior = await follow(owner, { topicId: entry.id });
+  assert.equal((await follow(owner, { topicId: entry.id })).id, prior.id);
+  await json(owner, '/channels', 'POST', { topicId: cyber.id }, 409);
+  await json(owner, '/radar/watchlists', 'POST', { topic: 'Cybersecurity' }, 409);
   assert.ok((await json(steven, '/channels')).length > 1);
 });

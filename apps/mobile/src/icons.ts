@@ -52,3 +52,4 @@ export { default as X } from 'lucide-react-native/icons/x';
 export type { LucideIcon } from 'lucide-react-native';
 export { default as ChevronDown } from 'lucide-react-native/icons/chevron-down';
 export { default as ChevronUp } from 'lucide-react-native/icons/chevron-up';
+export { default as ChevronLeft } from 'lucide-react-native/icons/chevron-left';

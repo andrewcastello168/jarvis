@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
+import { BrainService } from '../ai/service';
 import { modelSchema, purposes } from '../ai/config';
 import { AccessGuard } from '../auth';
 import { CONFIG, DB, type Config } from '../config';
@@ -41,6 +42,7 @@ export class ProviderController {
   constructor(
     @Inject(DB) private readonly db: Knex,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly brain: BrainService,
   ) {}
 
   @Get()
@@ -51,6 +53,21 @@ export class ProviderController {
     return {
       vendors: vendors.options,
       purposes,
+      effective: Object.fromEntries(
+        purposes.map((purpose) => {
+          const selected = routes[purpose] ?? routes.default;
+          return [
+            purpose,
+            {
+              source: routes[purpose] ? 'Feature' : routes.default ? 'Global' : 'Deployment',
+              model: this.brain.route(purpose)?.id ?? null,
+              provider: selected?.provider ?? this.config.ai.mode,
+              available: this.brain.canRun(purpose),
+              disabled: selected === 'off',
+            },
+          ];
+        }),
+      ),
       routes,
       encryption: !!this.config.credentialKey,
       environment: this.config.ai.mode === 'inferhub' ? this.config.ai.routes : {},
@@ -58,6 +75,8 @@ export class ProviderController {
         key: row.key,
         name: row.name,
         enabled: row.enabled,
+        testedAt: row.tested_at,
+        testOk: row.test_ok,
         configured: !!row.credential || (row.key === 'inferhub' && !!this.config.ai.key),
         models: models.filter((model) => model.provider_key === row.key).map(readModel),
       })),
@@ -101,6 +120,8 @@ export class ProviderController {
             name: input.name,
             enabled: input.enabled,
             managed: true,
+            tested_at: null,
+            test_ok: null,
             credential: encrypted ?? null,
             secret_ref: encrypted ? 'encrypted' : (current?.secret_ref ?? null),
             updated_at: new Date(),
@@ -142,20 +163,24 @@ export class ProviderController {
   @HttpCode(200)
   async test(@Req() req: AuthenticatedRequest, @Param('vendor') raw: string) {
     const vendor = validate(vendors, raw);
-    const provider = await change(this.db, req, 'provider.checked', vendor, async (tx, owner) => {
+    const result = await change(this.db, req, 'provider.checked', vendor, async (tx, owner) => {
       if (!owner) throw denied();
-      const row = await tx('jarvis_providers').where({ key: vendor }).first();
-      if (!row) throw conflict('Save the provider first.');
-      return managedProvider(this.config, vendor, row.credential);
+      const row = await tx('jarvis_providers').where({ key: vendor, enabled: true }).forUpdate().first();
+      if (!row) throw conflict('Save and enable the provider first.');
+      const provider = managedProvider(this.config, vendor, row.credential);
+      if (!provider.available) throw conflict('Missing credential.');
+      const catalog = await provider.discover(AbortSignal.timeout(6000)).catch(() => null);
+      const models = await tx('jarvis_models')
+        .where({ provider_key: vendor, enabled: true })
+        .pluck<string[]>('model_id');
+      const missing = models.filter((id) => !catalog?.some((item) => item.id === id));
+      const ok = !!catalog && !missing.length;
+      await tx('jarvis_providers').where({ key: vendor }).update({ tested_at: new Date(), test_ok: ok });
+      return { available: catalog?.length ?? 0, missing, failed: !catalog };
     });
-    if (!('discover' in provider) || !provider.available) throw conflict('Missing credential.');
-    const catalog = await provider.discover(AbortSignal.timeout(6000)).catch(() => {
+    if (!('available' in result) || result.failed)
       throw conflict('Catalog request failed. Check the key and provider.');
-    });
-    const models = await this.db('jarvis_models')
-      .where({ provider_key: vendor, enabled: true })
-      .pluck<string[]>('model_id');
-    return { available: catalog.length, missing: models.filter((id) => !catalog.some((item) => item.id === id)) };
+    return result;
   }
 
   @Put('routes/:purpose')

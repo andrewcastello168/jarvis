@@ -12,7 +12,7 @@ import { InterestValidation } from './validation';
 export type Selection = { topicId: string; candidate?: never } | { candidate: string; topicId?: never };
 type Completion = {
   occupationStatus: string; occupation: string; timezone: string; timezoneAuto: boolean; selections: Selection[];
-  briefing: boolean; briefingTime: string; push: boolean; sourceDiscoveryConsent: boolean;
+  briefing: boolean; briefingTime: string; push: boolean; sourceDiscoveryConsent?: boolean; otherInterests?: string[];
 };
 type Target = { id?: string; name?: string };
 type Stored = Subscription & { name: string; description: string; onboarding_selection: boolean; state?: string; has_demand: boolean; collecting: boolean };
@@ -35,7 +35,8 @@ export class ChannelSubscriptions {
       .select(this.db.raw(`exists (select 1 from jarvis_watchlists d
         join jarvis_preferences p on p.user_id = d.user_id join jarvis_users u on u.id = d.user_id
         where d.topic_id = w.topic_id and d.enabled and d.discovery_key is not null and u.status = 'active'
-          and p.privacy->'sourceDiscoveryConsent' = 'true'::jsonb) as has_demand,
+          and (p.privacy->'sourceDiscoveryConsent' = 'true'::jsonb or (p.privacy->'sourceDiscoveryConsent' is null
+            and exists (select 1 from jarvis_profiles cp where cp.user_id=d.user_id and cp.channel_model)))) as has_demand,
         exists (select 1 from jarvis_topic_sources m join jarvis_sources s on s.id = m.source_id
           where m.topic_id = w.topic_id and m.status = 'active' and s.status = 'active'
           and s.consecutive_failures < 3) as collecting`));
@@ -194,7 +195,7 @@ export class ChannelSubscriptions {
         });
       }
       const count = await tx('jarvis_profiles').where({ user_id: owner }).whereNull('onboarded_at')
-        .update({ ...(input && { occupation: input.occupation || null, occupation_status: input.occupationStatus, timezone: input.timezone, timezone_auto: input.timezoneAuto }),
+        .update({ ...(input && { other_interests: input.otherInterests, occupation: input.occupation || null, occupation_status: input.occupationStatus, timezone: input.timezone, timezone_auto: input.timezoneAuto }),
           onboarded_at: new Date(), updated_at: new Date(), channel_model: true });
       if (count) await tx('jarvis_watchlists').where({ user_id: owner, onboarding_selection: true }).update({ onboarding_selection: false });
       return count > 0;

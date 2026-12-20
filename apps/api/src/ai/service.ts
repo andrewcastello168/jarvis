@@ -82,11 +82,16 @@ export class BrainService implements OnModuleInit {
   async accountMetadata(userId: string) {
     const info = this.metadata();
     if (!this.config.management.available) return info;
-    const row = await this.db('jarvis_users').where({ id: userId }).first('ai_access', 'personal_provider', 'personal_key');
+    const row = await this.db('jarvis_users').where({ id: userId }).first('ai_access', 'personal_provider', 'personal_key','ai_requests','ai_tokens');
+    const managed = row.ai_access === 'managed' ? await this.db('jarvis_token_usage').where({user_id:userId,access_mode:'managed'})
+      .whereRaw("created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'")
+      .first(this.db.raw('count(*) as requests, coalesce(sum(input_tokens+output_tokens),0) as tokens')) : undefined;
     const provider = this.selected('assistant_chat')?.provider ?? this.provider?.key;
     const allowed = row.ai_access === 'managed' || row.ai_access === 'byok' && this.config.management.allowByok &&
       !!row.personal_key && row.personal_provider === provider;
-    return { ...info, available: info.available && allowed, access: row.ai_access, personalProvider: row.personal_provider,
+    return { ...info, available: info.available && allowed, access: row.ai_access,
+      ...(managed && {daily:{requests:Number(managed.requests),tokens:Number(managed.tokens),
+        requestLimit:row.ai_requests,tokenLimit:row.ai_tokens}}), personalProvider: row.personal_provider,
       allowByok: this.config.management.allowByok, hasKey: !!row.personal_key,
       providers: [...new Set(this.config.management.models.map(model => model.provider))] };
   }

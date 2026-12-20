@@ -244,3 +244,7 @@ legend{font-weight:650;padding:0 7px}
 .signedin .td-title{font-size:12px;overflow-wrap:anywhere;white-space:normal}
 .signedin .wraptext{max-width:calc(100% - 44px)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.actions{display:flex;align-items:center;gap:8px}
+.actions + .notice,.notice + .actions{margin-top:16px}
+.card-head + .status-list{margin-top:8px}

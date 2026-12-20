@@ -19,8 +19,10 @@ export const credentials = z.strictObject({
 });
 export const registration = credentials.extend({ displayName: label(64) });
 export const refreshBody = z.strictObject({ refreshToken: z.string().max(100).optional() });
+export const otherInterests = z.array(label(80)).max(12).transform(items =>
+  [...new Map(items.map(item => [normalizeTopic(item), item])).values()]);
 export const profilePatch = z.strictObject({
-  deviceSync: z.literal(true).optional(),
+  otherInterests: otherInterests.optional(), deviceSync: z.literal(true).optional(),
   timezoneAuto: z.boolean().optional(), occupationStatus: occupationStatus.nullable().optional(),
   displayName: label(64).optional(), occupation: label(120).nullable().optional(),
   industry: label(120).nullable().optional(), description: label(1000).nullable().optional(), language: z.enum(languages).optional(), timezone: timezone.optional(),
@@ -41,6 +43,7 @@ export const onboarding = z.strictObject({
   path: ['interests'], message: 'Each interest must be unique.',
 });
 export const preferencesPatch = z.strictObject({
+  deliveryZone: timezone.optional(),
   theme: z.enum(['dark', 'light', 'system']).optional(),
   notifications: notificationPreferencesPatch.optional(),
   discovery: z.strictObject({ explore: z.boolean().optional() }).optional(),

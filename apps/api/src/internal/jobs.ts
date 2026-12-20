@@ -2,14 +2,13 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Controller, Injectable, Get, HttpCode, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { Knex } from 'knex';
-import { cleanup, operations, type Operation, scheduled } from './schedules';
+import { backlog, cleanup, operations, type Operation, scheduled } from './schedules';
 import { CONFIG, DB, type Config } from '../config';
 import { DiscoveryPoller } from '../discovery/poller';
 import { ApiError, validate, withinRequest } from '../http';
 import { PushDelivery } from '../proactive/delivery';
 import { ProactiveScheduler } from '../proactive/scheduler';
 import { RadarRanking } from '../radar/ranking';
-import { eligibleTopicJobs } from '../topics/jobs';
 import { TopicWorker } from '../topics/worker';
 
 @Injectable()
@@ -18,9 +17,17 @@ export class JobRunner {
     private readonly topics: TopicWorker, private readonly discovery: DiscoveryPoller, private readonly radar: RadarRanking,
     private readonly proactive: ProactiveScheduler, private readonly push: PushDelivery) {}
 
+  async backlog(operation: Operation) {
+    return backlog(this.db, operation, this.push.mode);
+  }
+
   async dispatch(operation: Operation, signal: AbortSignal, actor?: string) {
-    const result = await scheduled(this.db, this.config, operation, () => this.execute(operation, signal), actor);
-    if (result && operation === 'proactive' && !signal.aborted) {
+    let manual = !!actor;
+    const result = await scheduled(this.db, this.config, operation, isManual => {
+      manual = isManual;
+      return this.execute(operation, signal);
+    }, actor);
+    if (result && !manual && operation === 'proactive' && !signal.aborted) {
       // A just-generated push need not wait an additional Cron tick.
       await scheduled(this.db, this.config, 'notifications', () => this.execute('notifications', signal));
     }
@@ -80,29 +87,6 @@ export class InternalJobs {
     if (!timingSafeEqual(expected, Buffer.from(signature, 'hex'))) throw denied();
   }
 
-  private async count(query: Knex.QueryBuilder) {
-    const row = await this.db.from(query.clearSelect().select(this.db.raw('1')).limit(1001).as('due')).count('* as count').first();
-    return Number(row?.count);
-  }
-
-  private async backlog(operation: Operation) {
-    const now = new Date();
-    switch (operation) {
-      case 'cleanup': return { due: 0 };
-      case 'topics': return { due: await this.count(eligibleTopicJobs(this.db, now)) };
-      case 'discovery': return { due: await this.count(this.db('jarvis_sources').where({ status: 'active' }).where('next_poll_at', '<=', now)) };
-      case 'radar': return { due: await this.count(this.db('jarvis_radar_state as r')
-        .join('jarvis_profiles as p', 'p.user_id', 'r.user_id').join('jarvis_preferences as f', 'f.user_id', 'r.user_id')
-        .join('jarvis_users as u', 'u.id', 'r.user_id').where('u.status', 'active').whereNotNull('p.onboarded_at')
-        .whereRaw("f.privacy->'personalization' is distinct from 'false'::jsonb").where('r.next_run_at', '<=', now)) };
-      case 'proactive': return { due: await this.count(this.db('jarvis_proactive_state').where(q =>
-        q.where('next_briefing_at', '<=', now).orWhere('next_alert_at', '<=', now))) };
-      case 'notifications': return { due: await this.count(this.db('jarvis_notification_history')
-        .where('provider', this.push.mode).where(q => q.whereIn('state', ['queued', 'submitted']).where('next_at', '<=', now)
-          .orWhere(inner => inner.where('state', 'sending').where('lease_until', '<=', now)))) };
-    }
-  }
-
   @Post('jobs/:name')
   @HttpCode(200)
   run(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Param('name') name: string) {
@@ -110,7 +94,7 @@ export class InternalJobs {
     this.authorize(request, operation);
     return withinRequest(response, 25000, async signal => {
       const result = await this.jobs.dispatch(operation, signal);
-      return { operation, deadlineReached: signal.aborted, ...result, ...await this.backlog(operation), backlogCap: 1001 };
+      return { operation, deadlineReached: signal.aborted, ...result, ...await this.jobs.backlog(operation), backlogCap: 1001 };
     });
   }
 
@@ -121,7 +105,7 @@ export class InternalJobs {
       this.db.raw(`select c.relname as table, pg_total_relation_size(c.oid)::text as bytes from pg_class c
         join pg_namespace n on n.oid = c.relnamespace where n.nspname = current_schema() and c.relkind = 'r'
         order by pg_total_relation_size(c.oid) desc`),
-      Promise.all(operations.options.map(async name => [name, await this.backlog(name)])),
+      Promise.all(operations.options.map(async name => [name, await this.jobs.backlog(name)])),
       this.db.raw(`select (select count(*) from jarvis_articles)::text as articles,
         (select count(*) from jarvis_sources where status = 'active')::text as active_sources,
         (select pg_database_size(current_database()))::text as database_bytes`),
