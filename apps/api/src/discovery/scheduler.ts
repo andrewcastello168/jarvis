@@ -1,3 +1,4 @@
+import { scheduled } from '../internal/schedules';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
@@ -18,7 +19,7 @@ export class DiscoveryScheduler implements OnModuleInit, OnModuleDestroy {
     const poller = new DiscoveryPoller(this.db, settings, new SecureFeedHttp(settings.maxBytes));
     const tick = () => {
       if (this.running || this.stop.signal.aborted) return;
-      this.running = poller.runCycle(this.stop.signal).then(() => {}).catch(() => {
+      this.running = scheduled(this.db, this.config, 'discovery', () => poller.runCycle(this.stop.signal, undefined, { hourly: true })).then(() => {}).catch(() => {
         // Keep the next tick available without printing database, source, or transport details.
         console.error('JARVIS discovery polling cycle did not complete.');
       }).finally(() => { this.running = undefined; });

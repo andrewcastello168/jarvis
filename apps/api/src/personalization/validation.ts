@@ -64,9 +64,9 @@ export class InterestValidation {
     throw new ApiError(400, 'INVALID_INTEREST', 'Search for this interest and select it again.');
   }
 
-  async consent(owner: string) {
+  async consent(owner: string, purpose: 'interest_recommendation' | 'interest_validation' = 'interest_validation') {
     const row = await this.db('jarvis_preferences').where({ user_id: owner }).first('privacy');
-    return row?.privacy?.interestAiConsent === true && row.privacy.personalization !== false;
+    return row?.privacy?.interestAiConsent === true && row.privacy.personalization !== false && await this.brain.permitted(owner, purpose);
   }
 
   async byName(label: string, db: Knex = this.db) {

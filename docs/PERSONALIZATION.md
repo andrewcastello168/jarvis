@@ -80,6 +80,10 @@ Use one `topicId` or signed `candidate` per selection. The status values are `wo
 
 The earlier profile, interest, and watchlist routes remain for legacy clients. Accounts using the channel flow publish topics through the validated channels routes. Unresolved legacy nominations for those accounts are fenced from public discovery. Their private labels do not join the new public-interest flow. The migration reuses already-canonical subscriptions and copies eligible selections from the old explicit public interest picker without granting discovery permission. Manual interests, private watchlists, goal data, and memories remain stored.
 
+## Management and delivery
+
+The [Admin Console](ADMIN_CONSOLE.md) can override the initial recommendation, AI request, follow and daily briefing limits in the shared system configuration. The API checks its version on each authorized request and each scheduled job. Personal delivery times retain their exact HH:MM values. Supabase Cron must check each minute. See [the production runbook](PRODUCTION_V1.md) for deployment verification.
+
 ## Verification and rollout
 
 Cover different and equivalent roles, DB-first and AI supplementation, cache expiry and concurrent misses, alias reuse and distinct topics, custom validation, private input, unauthorized routes, concurrent follow and unfollow, failed discovery and lease recovery, shared article reuse, first briefings, empty onboarding, profile edits, legacy migration, repeated drafts, and operation with Lapse disabled.

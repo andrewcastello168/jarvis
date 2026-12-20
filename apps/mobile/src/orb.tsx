@@ -55,39 +55,39 @@ export function Orb({ size, active = false }: { size: number; active?: boolean }
         <Svg width={size} height={size} viewBox="0 0 240 240">
           <Defs>
             <RadialGradient id={`${id}halo`} cx="50%" cy="50%" rx="50%" ry="50%">
-              <Stop offset="0" stopColor="#A1D66B" stopOpacity="0.31" />
-              <Stop offset="0.58" stopColor="#5D9F59" stopOpacity="0.23" />
-              <Stop offset="1" stopColor="#5D9F59" stopOpacity="0" />
+              <Stop offset="0" stopColor="#919DFD" stopOpacity="0.31" />
+              <Stop offset="0.58" stopColor="#6472B5" stopOpacity="0.23" />
+              <Stop offset="1" stopColor="#6472B5" stopOpacity="0" />
             </RadialGradient>
             <RadialGradient id={`${id}sphere`} cx="66%" cy="32%" rx="71%" ry="76%">
-              <Stop offset="0" stopColor="#D7F2AA" stopOpacity="0.78" />
-              <Stop offset="0.23" stopColor="#8CC674" stopOpacity="0.69" />
-              <Stop offset="0.57" stopColor="#477960" stopOpacity="0.74" />
-              <Stop offset="0.83" stopColor="#193F36" stopOpacity="0.87" />
-              <Stop offset="1" stopColor="#0C2A22" stopOpacity="0.96" />
+              <Stop offset="0" stopColor="#D3DCFF" stopOpacity="0.78" />
+              <Stop offset="0.23" stopColor="#8995F1" stopOpacity="0.69" />
+              <Stop offset="0.57" stopColor="#505C9F" stopOpacity="0.74" />
+              <Stop offset="0.83" stopColor="#1A2243" stopOpacity="0.87" />
+              <Stop offset="1" stopColor="#111630" stopOpacity="0.96" />
             </RadialGradient>
             <RadialGradient id={`${id}light`} cx="31%" cy="72%" rx="65%" ry="57%">
-              <Stop offset="0" stopColor="#5DBCB0" stopOpacity="0.53" />
-              <Stop offset="0.72" stopColor="#305953" stopOpacity="0.1" />
-              <Stop offset="1" stopColor="#152B22" stopOpacity="0" />
+              <Stop offset="0" stopColor="#659FEA" stopOpacity="0.53" />
+              <Stop offset="0.72" stopColor="#333F77" stopOpacity="0.1" />
+              <Stop offset="1" stopColor="#171C36" stopOpacity="0" />
             </RadialGradient>
           </Defs>
           <Circle cx={120} cy={120} r={119} fill={`url(#${id}halo)`} />
-          <Circle cx={120} cy={120} r={87} fill={`url(#${id}sphere)`} stroke="#B1E0A3" strokeOpacity={0.56} strokeWidth={0.9} />
+          <Circle cx={120} cy={120} r={87} fill={`url(#${id}sphere)`} stroke="#A8B8FA" strokeOpacity={0.56} strokeWidth={0.9} />
           <Circle cx={120} cy={120} r={86.4} fill={`url(#${id}light)`} />
           <G transform="rotate(-27 120 120)">
-            {[21, 36, 50, 65, 78, 86].map((ry, index) => <Ellipse key={ry} cx={120} cy={120} rx={86} ry={ry} fill="none" stroke="#CEEBC1" strokeOpacity={0.15 + index * 0.025} strokeWidth={0.67} />)}
-            {[20, 37, 55, 71].map(rx => <Ellipse key={rx} cx={120} cy={120} rx={rx} ry={86} fill="none" stroke="#D0E9C0" strokeOpacity={0.22} strokeWidth={0.6} />)}
+            {[21, 36, 50, 65, 78, 86].map((ry, index) => <Ellipse key={ry} cx={120} cy={120} rx={86} ry={ry} fill="none" stroke="#C5CDFF" strokeOpacity={0.15 + index * 0.025} strokeWidth={0.67} />)}
+            {[20, 37, 55, 71].map(rx => <Ellipse key={rx} cx={120} cy={120} rx={rx} ry={86} fill="none" stroke="#CDD4FF" strokeOpacity={0.22} strokeWidth={0.6} />)}
           </G>
           <G transform="rotate(-34 120 120)">
-            <Ellipse cx={120} cy={120} rx={109} ry={41} fill="none" stroke="#CDF09F" strokeWidth={0.65} strokeOpacity={0.55} />
-            <Ellipse cx={120} cy={120} rx={105} ry={47} fill="none" stroke="#A4CFB0" strokeWidth={0.55} strokeOpacity={0.37} />
-            <Circle cx={228} cy={120} r={1.9} fill="#E8FFC6" />
-            <Circle cx={36} cy={94} r={1.35} fill="#DCFFAF" />
+            <Ellipse cx={120} cy={120} rx={109} ry={41} fill="none" stroke="#BEC7FF" strokeWidth={0.65} strokeOpacity={0.55} />
+            <Ellipse cx={120} cy={120} rx={105} ry={47} fill="none" stroke="#A1B0EA" strokeWidth={0.55} strokeOpacity={0.37} />
+            <Circle cx={228} cy={120} r={1.9} fill="#F1F4FF" />
+            <Circle cx={36} cy={94} r={1.35} fill="#DDE4FF" />
           </G>
-          <Path d="M 43 145 C 72 183 157 191 198 130" fill="none" stroke="#BBE9AA" strokeWidth={1} strokeOpacity={0.42} />
-          <Path d="M 62 58 C 99 32 166 41 190 86" fill="none" stroke="#DFFFBC" strokeWidth={1.15} strokeOpacity={0.64} />
-          {points.map(({ x, y, size: radius, opacity }, i) => <Circle key={i} cx={x} cy={y} r={radius} fill={i % 4 === 0 ? '#E8FFBB' : '#B8ECD0'} opacity={opacity} />)}
+          <Path d="M 43 145 C 72 183 157 191 198 130" fill="none" stroke="#B6BEFF" strokeWidth={1} strokeOpacity={0.42} />
+          <Path d="M 62 58 C 99 32 166 41 190 86" fill="none" stroke="#E1E7FF" strokeWidth={1.15} strokeOpacity={0.64} />
+          {points.map(({ x, y, size: radius, opacity }, i) => <Circle key={i} cx={x} cy={y} r={radius} fill={i % 4 === 0 ? '#E6EBFF' : '#ABCBFC'} opacity={opacity} />)}
         </Svg>
       </Animated.View>
     </View>

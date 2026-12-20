@@ -71,10 +71,14 @@ export class RadarController {
       rows.push(...matches.filter(item => item.score >= this.config.radar.threshold).slice(offset));
     }
     const selected = rows.slice(0, limit);
-    const items = await presentArticles(this.db, selected);
+    const [items, saved] = await Promise.all([
+      presentArticles(this.db, selected),
+      this.db('jarvis_feedback').where({ user_id: userId }).whereNotNull('bookmarked_at')
+        .whereIn('article_id', selected.map(row => row.id)).pluck<string[]>('article_id'),
+    ]);
     return { items: items.map((item, index) => {
       const row = selected[index];
-      return { ...item, relevance: { score: row.score, explanation: row.explanation, recommendationType: row.recommendation_type,
+      return { ...item, bookmarked: saved.includes(item.id), relevance: { score: row.score, explanation: row.explanation, recommendationType: row.recommendation_type,
         method: row.method, seenAt: row.seen_at } };
     }), hasMore: rows.length > limit };
   }
@@ -96,7 +100,8 @@ export class RadarController {
       runs >= this.config.radar.runsPerDay ? resetAt : 0);
     return {
       personalized: settings.personalized, consent: settings.consent, scoringAvailable: this.ranking.configured(),
-      schedulerEnabled: this.config.radar.enabled || !!this.config.cronSecret, running: !!row?.lease_until && +row.lease_until > now,
+      schedulerEnabled: (this.config.radar.enabled || !!this.config.cronSecret) &&
+        (!this.config.management.available || !!await this.db('jarvis_job_schedules').where({ name: 'radar', enabled: true }).first('name')), running: !!row?.lease_until && +row.lease_until > now,
       queued: !!row?.requested_at && (!row.last_ranked_at || +row.requested_at > +row.last_ranked_at),
       lastOutcome: row?.last_outcome ?? null, lastRankedAt: row?.last_ranked_at ?? null,
       nextRefreshAt: nextRequest > now ? new Date(nextRequest) : null,

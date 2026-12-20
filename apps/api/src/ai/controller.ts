@@ -29,7 +29,7 @@ export class BrainController {
   constructor(private readonly brain: BrainService, private readonly conversations: ConversationService, private readonly memory: MemoryWorker, private readonly radar: RadarRanking, private readonly topics: TopicWorker, private readonly proactive: ProactiveEngine, private readonly plugins: PluginRouting) {}
 
   @Get('config')
-  config() { return { ...this.brain.metadata(), localPlugins: this.plugins.localAvailable }; }
+  async config(@Req() req: AuthenticatedRequest) { return { ...await this.brain.accountMetadata(req.identity.userId), localPlugins: this.plugins.localAvailable }; }
 
   @Get('usage')
   usage(@Req() request: AuthenticatedRequest) { return this.brain.usage(request.identity.userId); }

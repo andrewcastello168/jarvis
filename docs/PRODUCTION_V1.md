@@ -54,13 +54,16 @@ pnpm --filter @jarvis/api db:migrate
 pnpm --filter @jarvis/api db:status
 ```
 
-The check reports the role, schema and driver TLS. For a pooled connection it separately reports PostgreSQL-side TLS as observed behind the pooler. Check the migration history first. A database ending at `202612060012_cleanup_null_guard.cjs` needs `202612120013_personalization.cjs` followed by `202612200014_backgrounds.cjs`. If 13 is present, only 14 is pending. Use Knex to apply pending files in order. Verify the topic catalog, the background dictionary and existing subscriptions. Keep earlier migration history intact. See [V1 Personalization](PERSONALIZATION.md).
+The check reports the role, schema and driver TLS. For a pooled connection it separately reports PostgreSQL-side TLS as observed behind the pooler. Check the migration history first. A database ending at `202612060012_cleanup_null_guard.cjs` needs `202612120013_personalization.cjs`, `202612200014_backgrounds.cjs` and `202612210015_management.cjs`. For newer databases verify the pending list first. Use Knex to apply pending files in order. Verify the topic catalog, the background dictionary and existing subscriptions. Keep earlier migration history intact. See [V1 Personalization](PERSONALIZATION.md).
 
 After migration, run these grants as the **migration role**. In this deployment the database admin `postgres` schedules Cron and needs access to the JARVIS tables and cleanup function. Replace that role only if using another verified operator. Repeat the grants after any future migration that creates runtime tables.
 
 ```sql
 grant select, insert, update, delete on all tables in schema jarvis to jarvis_api, postgres;
 revoke insert, update, delete on table jarvis.jarvis_backgrounds from jarvis_api;
+revoke insert, update, delete, truncate on table jarvis.jarvis_system from jarvis_api;
+grant update (settings, routes, version) on table jarvis.jarvis_system to jarvis_api;
+revoke update, delete, truncate on table jarvis.jarvis_admin_audit from jarvis_api;
 grant usage, select on all sequences in schema jarvis to jarvis_api;
 revoke all on table jarvis.jarvis_knex_migrations, jarvis.jarvis_knex_migrations_lock from jarvis_api;
 grant execute on function jarvis.jarvis_cleanup(boolean, integer),
@@ -68,6 +71,8 @@ grant execute on function jarvis.jarvis_cleanup(boolean, integer),
 ```
 
 Switch to the API role's pooler URL and run `pnpm --filter @jarvis/api db:check` again. Confirm the API can keep its schema under pooled connections and that table creation and writes to migration metadata are denied. Reserve DDL and migrations for the migration role. Keep the migration URL out of the Vercel project.
+
+Use the [Admin Console runbook](ADMIN_CONSOLE.md) for the separate web deployment and the one-time owner command. Only the migration connection should be able to assign the owner ID. Verify that the API role can insert audit events and cannot alter them.
 
 ## 4. Configure and manually deploy the Vercel API
 
@@ -80,6 +85,7 @@ Switch to the API role's pooler URL and run `pnpm --filter @jarvis/api db:check`
 | `JARVIS_DATABASE_URL` | Required. TLS pooler URI for the restricted API role. Knex uses a pool of up to three connections per function instance. |
 | `JARVIS_DATABASE_CA_BASE64` | Optional base64 PEM trust anchor for the configured pooler endpoint. |
 | `JARVIS_JWT_SECRET` | Required. Independent random 32 bytes encoded as 64 hex characters. Preserve it across compatible releases to retain sessions. |
+| `JARVIS_CREDENTIAL_KEY` | Independent random 32 bytes in hex. Required for provider and personal keys saved through the UI. Store only in the API secret manager. |
 | `JARVIS_CRON_SECRET` | Set before scheduling. Independent random 32 bytes encoded as 64 hex characters. Also set the Vault entry in step 5. |
 | `JARVIS_WEB_ORIGINS` | Set to an empty value for native-only operation. For web, set the comma-separated exact HTTPS app origins and keep app and API on the same site so the strict refresh cookie works. |
 | `JARVIS_AI_MODE`, `JARVIS_INFERHUB_API_KEY`, `JARVIS_AI_MODELS_JSON`, `JARVIS_AI_ROUTES_JSON` | Begin with `disabled`. For live Assistant, use `inferhub`, a restricted server key, one approved streaming model, and only the `assistant_chat` purpose. Set the documented model limits, capabilities, and positive price ceilings. |
@@ -102,16 +108,18 @@ Use a password manager or secret generator for each 64-hex key. The environment 
 2. Enable Supabase Cron, pg_net, Vault, and pgcrypto. Check that Cron interprets expressions in UTC and that pgcrypto is installed in the `extensions` schema. In the Supabase Vault UI, add `jarvis_api_origin` with the stable HTTPS API origin without a trailing slash and `jarvis_cron_secret` with the matching server signing secret. Keep Vault values out of SQL text, logs, and source control.
 3. Before activating schedules, use the diagnostics endpoint and a signed smoke call. Review [the checked-in Cron registration SQL](../ops/supabase/cron.sql). Run it as the Supabase operator authorized to read the Vault entries and run cleanup. It installs only JARVIS schedules. The dispatcher sends a timestamped HMAC per route and does not transmit the raw Vault secret to pg_net.
 
-| Job | UTC expression | Dispatch |
-| --- | --- | --- |
-| RSS collection | `0 * * * *` | `POST /internal/jobs/discovery` |
-| Radar | `10 * * * *` | `POST /internal/jobs/radar` |
-| Proactive | `*/5 * * * *` | `POST /internal/jobs/proactive` when a briefing or alert is due |
-| Notifications | `2-59/5 * * * *` | `POST /internal/jobs/notifications` for due sends, receipts or expired leases |
-| Topic discovery | `*/5 * * * *` | `POST /internal/jobs/topics`, only with eligible work and consent |
-| Cleanup | `0 20 * * *` | `jarvis.jarvis_cleanup(false, 1000)` in PostgreSQL |
+All six named Supabase Cron entries check every minute (`* * * * *`). Database due times, enabled flags and leases decide whether a tick dispatches a signed HTTP request. The job schedule in PostgreSQL controls the following initial intervals.
 
-Reapply the six named schedules after upgrading the API. Check `cron.job` for a single active entry per name and verify the project supports the proposed frequency. The five-minute SQL checks avoid an HTTP call when the queue is idle. New demand, retries and expired leases can be picked up on the next check. Incomplete coverage becomes eligible two hours after the last completed pass. The hosted topic worker processes at most two jobs per invocation. Successful periodic passes may incur new search costs within existing daily quotas. Leave external search disabled until reviewed.
+| Job | Default eligibility | Dispatch |
+| --- | --- | --- |
+| RSS collection | 60 minutes | `POST /internal/jobs/discovery` with source-specific due times |
+| Radar | 60 minutes | `POST /internal/jobs/radar` |
+| Proactive | Every minute | `POST /internal/jobs/proactive` when a briefing or alert is due |
+| Notifications | Every minute | `POST /internal/jobs/notifications` for due sends, receipts or expired leases |
+| Topic discovery | New demand each minute, incomplete coverage after 120 minutes | `POST /internal/jobs/topics` with eligible work and consent |
+| Cleanup | 1440 minutes | `POST /internal/jobs/cleanup` runs the existing bounded PostgreSQL cleanup |
+
+Reapply all six named schedules after upgrading the API. Check `cron.job` for a single active entry per name. The deployment must support one-minute checks for arbitrary local minute schedules. Verify job history and HTTP responses with a controlled delivery at a time such as 07:13 in the selected IANA zone. New demand, retries and expired leases can be picked up on the next check. Incomplete coverage becomes eligible two hours after the last completed pass. The hosted topic worker processes at most two jobs per invocation. Successful periodic passes may incur new search costs within existing daily quotas. Leave external search disabled until reviewed.
 
 The preferred local delivery time determines eligibility. Worker capacity, timeouts, cold starts, quiet hours, provider delays and backlog can delay delivery. A configured signing secret alone cannot activate Cron. Monitor signed job outcomes and the diagnostic backlog. A deployment with a coarser cadence processes work on its next available pass.
 

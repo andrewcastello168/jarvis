@@ -71,7 +71,7 @@ function VoiceScreen() {
       <IconButton icon={Settings2} label="Voice settings" onPress={settings} />
     </View>
     <View style={styles.hero}>
-      <View style={[styles.orbFrame, { width: size + 20, height: size + 20, backgroundColor: '#19251D', borderColor: '#425545' }]}>
+      <View style={[styles.orbFrame, { width: size + 20, height: size + 20, backgroundColor: '#151D33', borderColor: '#38496F' }]}>
         <Orb size={size} active={recording || stage === 'speaking'} />
       </View>
       <Waveform level={recording ? voice.level : undefined} />

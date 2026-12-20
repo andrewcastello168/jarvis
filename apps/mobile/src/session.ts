@@ -6,7 +6,7 @@ const storageKey = 'jarvis.phase-1b.refresh';
 const web = Platform.OS === 'web';
 
 type Tokens = { userId: string; accessToken: string; refreshToken?: string };
-type RequestOptions = { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown };
+type RequestOptions = { method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; body?: unknown };
 
 export class ApiFailure extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly retryable = status === 0 || status === 429 || status >= 500) { super(message); }
@@ -226,6 +226,11 @@ export class SessionClient {
       if (!refreshed || current?.userId !== initial.userId) throw sessionChanged();
       return execute(current.accessToken);
     }
+  }
+
+  async deleteAccount(password: string) {
+    await this.request('/account', { method: 'DELETE', body: { password, confirm: 'DELETE' } });
+    await this.serialize(() => this.clear());
   }
 
   async logout(allDevices: boolean) {

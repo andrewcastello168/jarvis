@@ -92,7 +92,8 @@ after(async () => {
 });
 
 test('hosted workers require scoped dispatch and disable timer configurations', async () => {
-  const hosted = readConfig({ ...env, VERCEL: '1', JARVIS_DISCOVERY_SCHEDULER: 'true', JARVIS_RADAR_SCHEDULER: 'true',
+  assert.throws(() => readConfig({ ...env, VERCEL: '1' }), /Mock services/);
+  const hosted = readConfig({ ...env, JARVIS_AI_MODE: 'disabled', JARVIS_AI_ROUTES_JSON: '{}', VERCEL: '1', JARVIS_DISCOVERY_SCHEDULER: 'true', JARVIS_RADAR_SCHEDULER: 'true',
     JARVIS_TOPIC_SCHEDULER: 'true', JARVIS_PROACTIVE_SCHEDULER: 'true' });
   assert.ok(hosted.serverless);
   for (const module of ['discovery', 'radar', 'topics', 'proactive']) assert.equal(hosted[module].enabled, false);

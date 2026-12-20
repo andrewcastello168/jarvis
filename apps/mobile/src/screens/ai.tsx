@@ -1,12 +1,12 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import type { UsageWindow } from '../brain';
+import type { AiMetadata, UsageWindow } from '../brain';
 import { Sparkles } from '../icons';
 import { errorMessage } from '../session';
-import { useJarvis } from '../state';
+import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
-import { BackButton, Button, Copy, Display, Label, LoadingView, Notice, PageHeading, Row, Screen, Tag } from '../ui';
+import { BackButton, Button, Copy, Display, Field, Label, LoadingView, Notice, PageHeading, Row, Screen, Tag } from '../ui';
 
 export function useAiResource<T>(load: () => Promise<T>) {
   const [data, setData] = useState<T>();
@@ -24,6 +24,34 @@ export function useAiResource<T>(load: () => Promise<T>) {
   return { data, error, retry };
 }
 
+function Credentials({ data, retry }: { data: AiMetadata; retry: () => void }) {
+  const { client } = useJarvis();
+  const action = useAction();
+  const [selected, choose] = useState('');
+  const [key, setKey] = useState('');
+  const choices = data.providers ?? [];
+  const provider = choices.find(name => name === selected) ?? choices.find(name => name === data.personalProvider) ?? choices[0];
+  const update = (remove: boolean) => action.run(async () => {
+    await client.request('/account/credential', { method: 'PUT', body: remove ? { remove } : { provider, key: key.trim() } });
+    setKey('');
+    retry();
+  });
+  return <>
+    {data.access === 'disabled' && <Notice text="AI is disabled for this account." />}
+    {data.hasKey && <Copy weight="bold">Personal key saved for {data.personalProvider}</Copy>}
+    {data.access === 'byok' && (data.allowByok && provider ? <>
+      <Label>PERSONAL API KEY</Label>
+      <Copy tone="muted">Only features routed to this provider can use your key. Usage is billed to your provider account.</Copy>
+      {choices.map(name => <Button key={name} label={name} selected={name === provider}
+        kind={name === provider ? 'primary' : 'outline'} onPress={() => { choose(name); setKey(''); }} />)}
+      <Field label="API key" value={key} onChangeText={setKey} secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false} />
+      <Button label={data.hasKey ? 'Replace key' : 'Save key'} disabled={key.trim().length < 12 || action.busy} onPress={() => update(false)} />
+    </> : <Notice text="Personal keys are unavailable. Check with your administrator." />)}
+    {data.hasKey && <Button label="Remove personal key" kind="outline" disabled={action.busy} onPress={() => update(true)} />}
+    {!!action.error && <Notice danger text={action.error} />}
+  </>;
+}
+
 export function AiModels() {
   const router = useRouter();
   const { ai } = useJarvis();
@@ -34,6 +62,7 @@ export function AiModels() {
   </View>;
   if (!data) return <LoadingView />;
   return <View style={styles.stack}>
+    <Credentials data={data} retry={retry} />
     <Tag>{data.mode === 'mock' ? 'Local simulation' : data.available ? 'Configured for chat' : 'Unavailable'}</Tag>
     <Row icon={Sparkles} title={data.provider?.name ?? 'AI provider'} subtitle={data.available
       ? 'The server selects an approved model for the Assistant.'
@@ -45,7 +74,7 @@ export function AiModels() {
         trailing={model.id === data.activeModel ? <Tag>Assistant</Tag> : undefined} />)}
     </View>}
     <Notice text={data.mode === 'mock' ? 'The local mock makes no external requests. Its token counts are simulated.' :
-      'InferHub and its upstream services process messages you send to Assistant. Recent chat may be included when personalization is enabled.'} />
+      'The configured provider processes messages you send to Assistant. Recent chat may be included when personalization is enabled.'} />
     <Button label="View AI usage" kind="outline" onPress={() => router.push('/ai-usage')} />
   </View>;
 }
@@ -71,6 +100,7 @@ function UsagePeriod({ window, currency, simulated }: { window: UsageWindow; cur
       <Metric label="Input tokens" value={window.inputTokens} />
       <Metric label="Output tokens" value={window.outputTokens} />
     </View>
+    {!!window.personalMicros && <Cost label="Personal key usage excluded from budget" value={dollars(window.personalMicros, currency)} />}
     {!simulated && <Cost label="Provider-confirmed" value={dollars(window.confirmedMicros, currency)} />}
     <Cost label={simulated ? 'Simulated estimate' : 'Estimated'} value={dollars(window.estimatedMicros, currency)} />
     {window.heldMicros > 0 && <Cost label="Held for unreported cost" value={dollars(window.heldMicros, currency)} />}

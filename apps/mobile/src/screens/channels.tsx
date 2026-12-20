@@ -128,15 +128,15 @@ export function usePreparingUpdates(preparing: boolean, refresh: () => void) {
   }, [online, preparing, refresh]));
 }
 
-export function Following({ explore }: { explore: () => void }) {
+export function Following({ explore, channels }: { channels: ReturnType<typeof useChannels>; explore: () => void }) {
   const router = useRouter();
   const { client, online } = useJarvis();
-  const channels = useChannels();
   const action = useAction();
   usePreparingUpdates(!!channels.data?.some(row => row.readiness === 'preparing'), channels.retry);
   if (channels.error) return <DataError message={channels.error} retry={channels.retry} />;
   if (!channels.data) return <LoadingView />;
   return <View style={styles.stack}>
+    {!!channels.data.length && <SectionHeading title={channels.data.length + ' followed topics'} action="Find topics" onPress={explore} />}
     {!channels.data.length && <StateView icon={Radio} title="Find a channel to follow"
       description="Choose the topics you want updates about." action="Explore interests" onPress={explore} />}
     {channels.data.map(channel => <View key={channel.id} style={styles.channelRow}>
@@ -152,9 +152,8 @@ export function Following({ explore }: { explore: () => void }) {
   </View>;
 }
 
-export function Explore() {
+export function Explore({ channels }: { channels: ReturnType<typeof useChannels> }) {
   const { client, online, account } = useJarvis();
-  const channels = useChannels();
   const [updated, setUpdated] = useState<Recommendations>();
   const action = useAction();
   const catalog = useAiResource(useCallback(() => client.request<Recommendations>('/channels/recommendations'), [client]));
@@ -206,6 +205,7 @@ export function ChannelScreen({ id }: { id: string }) {
 }
 
 export function MyInterests() {
+  const channels = useChannels();
   const [explore, setExplore] = useState(false);
   return <Screen full>
     <PageHeading title="My Interests" back={<BackButton fallback="/personal" />} />
@@ -213,7 +213,7 @@ export function MyInterests() {
       <Option label="Following" selected={!explore} onPress={() => setExplore(false)} />
       <Option label="Explore" selected={explore} onPress={() => setExplore(true)} />
     </View>
-    {explore ? <Explore /> : <Following explore={() => setExplore(true)} />}
+    {explore ? <Explore channels={channels} /> : <Following channels={channels} explore={() => setExplore(true)} />}
   </Screen>;
 }
 

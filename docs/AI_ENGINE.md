@@ -1,5 +1,7 @@
 # AI Engine
 
+With migration 15, an owner can configure fixed-origin providers and feature routes through the [Admin Console](ADMIN_CONSOLE.md). Explicit routes take priority over the deployment defaults below. Personal credentials are restricted to matching provider routes and recorded separately in the same ledger.
+
 V1 uses the structured purposes `interest_recommendation` and `interest_validation`. Map them in `JARVIS_AI_ROUTES_JSON` to an approved structured-output model in `JARVIS_AI_MODELS_JSON`. The existing InferHub adapter, pricing ceilings, budgets, and consent checks apply. See [V1 Personalization](PERSONALIZATION.md).
 
 Phase 2 connects Assistant chat to a provider-independent engine. `AiProvider` defines non-streaming completion, streamed text and token usage, optional catalog discovery, and cancellation via `AbortSignal`. Model configuration declares supported streaming and structured output, the output-limit parameter, token limits, timeout, enabled status, and price ceilings. Trusted backend callers can supply a JSON schema and a validation function. The engine checks the returned JSON against the caller’s validator before handing it back to the feature.

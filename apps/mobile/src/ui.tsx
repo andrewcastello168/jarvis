@@ -31,9 +31,10 @@ export function Display({ children, size = 46, italic = false, accent = false, s
   size?: number; italic?: boolean; accent?: boolean; style?: TextProps['style'];
 }>) {
   const { colors } = useJarvis();
+  const headingSize = Math.min(34, Math.round(size * 0.7));
   return <Text accessibilityRole="header" style={[{
     fontFamily: italic ? font.italic : font.display, color: accent ? colors.accent : colors.ink,
-    fontSize: size, lineHeight: size * 1.05, includeFontPadding: false,
+    fontSize: headingSize, lineHeight: Math.ceil(headingSize * 1.26), letterSpacing: -0.6, includeFontPadding: false,
   }, style]}>{children}</Text>;
 }
 
@@ -43,7 +44,7 @@ export function Rule() {
 }
 
 export function Button({ label, accessibilityLabel, expanded, selected, onPress, icon: Icon, kind = 'primary', disabled = false, style }: {
-  label: string; accessibilityLabel?: string; expanded?: boolean; selected?: boolean; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'outline' | 'quiet';
+  label: string; accessibilityLabel?: string; expanded?: boolean; selected?: boolean; onPress: () => void; icon?: LucideIcon; kind?: 'primary' | 'outline' | 'quiet' | 'danger';
   disabled?: boolean; style?: ViewStyle;
 }) {
   const { colors } = useJarvis();
@@ -55,10 +56,10 @@ export function Button({ label, accessibilityLabel, expanded, selected, onPress,
       onBlur={() => setFocused(false)} onPress={() => { tactile(); onPress(); }}
       style={({ pressed }) => [styles.button, {
         backgroundColor: primary ? colors.accent : pressed ? colors.raised : 'transparent',
-        borderColor: focused ? primary ? colors.ink : colors.accent : primary ? colors.accent : kind === 'outline' ? colors.border : 'transparent',
+        borderColor: kind === 'danger' ? colors.danger : focused ? primary ? colors.ink : colors.accent : primary ? colors.accent : kind === 'outline' ? colors.border : 'transparent',
         opacity: disabled ? 0.53 : pressed && primary ? 0.82 : 1,
       }, style]}>
-      <Text style={{ color: primary ? colors.onAccent : colors.ink, fontFamily: font.bold, fontSize: 14, flexShrink: 1 }}>{label}</Text>
+      <Text style={{ color: primary ? colors.onAccent : kind === 'danger' ? colors.danger : colors.ink, fontFamily: font.bold, fontSize: 14, flexShrink: 1 }}>{label}</Text>
       {Icon && <Icon size={17} strokeWidth={1.8} color={primary ? colors.onAccent : colors.accent} />}
     </Pressable>
   );
@@ -93,7 +94,7 @@ export function BackButton({ fallback = '/home' }: { fallback?: '/home' | '/welc
 export function Screen({ children, footer, full = false, followContent = false }: PropsWithChildren<{
   footer?: ReactNode; full?: boolean; followContent?: boolean;
 }>) {
-  const { colors, online, storageError, reducedMotion } = useJarvis();
+  const { colors, online, reducedMotion } = useJarvis();
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
   const focused = useIsFocused();
   const setScreenRef = useCallback((node: ComponentRef<typeof SafeAreaView> | null) => {
@@ -101,8 +102,7 @@ export function Screen({ children, footer, full = false, followContent = false }
   }, [focused]);
   const content = (
     <>
-      {!online && <Notice icon={WifiOff} text="You’re offline. Saved previews are available here." />}
-      {storageError && <Notice icon={CircleAlert} text="Local storage is unavailable. Changes may be lost when you leave." />}
+      {!online && <Notice icon={WifiOff} text="You’re offline. Reconnect to load updates and save changes." />}
       {children}
     </>
   );
@@ -183,7 +183,7 @@ export function Segments<T extends string>({ values, current, onChange, compact 
       <Pressable key={value} accessibilityRole="tab" aria-selected={Platform.OS === 'web' ? value === current : undefined}
         accessibilityState={{ selected: Platform.OS === 'web' ? undefined : value === current }}
         onFocus={() => setFocused(value)} onBlur={() => setFocused(null)} onPress={() => { tactile(); onChange(value); }}
-        style={({ pressed }) => [styles.segment, compact && { paddingHorizontal: tight ? 3 : 6 },
+        style={({ pressed }) => [styles.segment, compact && { flexGrow: 1, paddingHorizontal: 3 },
           tight && { flexGrow: 1 }, wrap && { flexBasis: fontScale > 1.35 ? '50%' : '33.33%' }, {
           borderBottomColor: value === current ? colors.accent : 'transparent',
           backgroundColor: pressed || focused === value ? colors.surface : 'transparent',

@@ -2,7 +2,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { AiFailure, type AiProvider, type CompletionRequest, type CompletionResponse, type StreamEvent, type TokenUsage } from './contracts';
 
-const base = 'https://api.inferhub.dev/v1';
+// Fixed origins and redirect rejection keep user and managed secrets bound to their vendor.
+const bases = { inferhub: 'https://api.inferhub.dev/v1', openai: 'https://api.openai.com/v1',
+  google: 'https://generativelanguage.googleapis.com/v1beta/openai', anthropic: 'https://api.anthropic.com/v1' };
 const maxResponseBytes = 2 * 1024 * 1024;
 const tokenCount = z.number().int().min(0).max(10_000_000);
 const usageSchema = z.object({
@@ -69,11 +71,10 @@ function normalizeError(status: number, errorClass?: string) {
 }
 
 export class InferHubProvider implements AiProvider {
-  readonly key = 'inferhub';
-  readonly name = 'InferHub';
+  get name() { return { inferhub: 'InferHub', openai: 'OpenAI', google: 'Google', anthropic: 'Anthropic' }[this.key]; }
   readonly simulated = false;
 
-  constructor(private readonly token?: string, private readonly transport: typeof fetch = fetch) {}
+  constructor(private readonly token?: string, private readonly transport: typeof fetch = fetch, readonly key: keyof typeof bases = 'inferhub') {}
 
   get available() { return !!this.token; }
 
@@ -88,14 +89,14 @@ export class InferHubProvider implements AiProvider {
     });
     const headers = {
       Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json',
-      'X-InferHub-Strict-Status': '1', 'X-InferHub-No-Queue': '1',
+      ...(this.key === 'inferhub' && { 'X-InferHub-Strict-Status': '1', 'X-InferHub-No-Queue': '1',
       'x-max-input-price': (model.inputMicrosPerMillion / 1_000_000).toFixed(6),
-      'x-max-output-price': (model.outputMicrosPerMillion / 1_000_000).toFixed(6),
+      'x-max-output-price': (model.outputMicrosPerMillion / 1_000_000).toFixed(6) }),
     };
     for (let attempt = 0; ; attempt++) {
       let response: Response;
       try {
-        response = await this.transport(`${base}/chat/completions`, { method: 'POST', signal, redirect: 'error', headers, body });
+        response = await this.transport(`${bases[this.key]}/chat/completions`, { method: 'POST', signal, redirect: 'error', headers, body });
       } catch {
         if (signal.aborted) throw signal.reason;
         throw new AiFailure('PROVIDER_UNAVAILABLE');
@@ -162,10 +163,17 @@ export class InferHubProvider implements AiProvider {
   }
 
   async discover(signal: AbortSignal) {
+    if (this.key === 'anthropic') {
+      if (!this.token) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
+      const result = await this.transport(bases.anthropic + '/models', { signal, redirect: 'error',
+        headers: { 'x-api-key': this.token, 'anthropic-version': '2023-06-01' } });
+      if (!result.ok) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
+      return z.object({ data: z.array(z.object({ id: z.string() })) }).parse(await readJson(result)).data;
+    }
     const headers = this.token ? { Authorization: `Bearer ${this.token}` } : undefined;
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await this.transport(`${base}/models`, { signal, redirect: 'error', headers });
+        const response = await this.transport(`${bases[this.key]}/models`, { signal, redirect: 'error', headers });
         if (!response.ok) {
           await response.body?.cancel().catch(() => {});
           throw normalizeError(response.status);

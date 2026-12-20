@@ -1,14 +1,15 @@
-import { AiModels } from './ai';
+import { useChannels } from './channels';
+import { AiModels, useAiResource } from './ai';
 import { VoiceSettings } from './voice-settings';
 import { NotificationSettings } from './notification-settings';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { AudioLines, Bell, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Radar, Sparkles, UserRound, type LucideIcon } from '../icons';
-import { useState } from 'react';
+import { AudioLines, Bell, Clock3, Puzzle, House, BookOpen, CircleAlert, CloudDownload, Earth, Info, LockKeyhole, Palette, Radar, Sparkles, UserRound, type LucideIcon } from '../icons';
+import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { languages } from '../data';
 import { useAction, useJarvis } from '../state';
 import { type Appearance, space } from '../theme';
-import { BackButton, Button, Copy, Notice, Option, PageHeading, Row, Screen, SectionHeading, StateView, Tag } from '../ui';
+import { BackButton, Button, Copy, Field, Notice, Option, PageHeading, Row, Screen, SectionHeading, StateView, Tag } from '../ui';
 
 const settings = [
   { id: 'account', title: 'Account', description: 'Profile and sign-in', icon: UserRound },
@@ -20,20 +21,98 @@ const settings = [
   { id: 'discovery', title: 'Discovery', description: 'Public sources and followed channels', icon: Radar },
   { id: 'privacy', title: 'Privacy and security', description: 'Personal context, memory, and chat retention', icon: LockKeyhole },
   { id: 'backup', title: 'Knowledge backup', description: 'Review what a backup would include', icon: CloudDownload },
-  { id: 'about', title: 'About', description: 'JARVIS Phase 7', icon: Info },
+  { id: 'about', title: 'About', description: 'About JARVIS', icon: Info },
 ] as const satisfies readonly { id: string; title: string; description: string; icon: LucideIcon }[];
 
 export function Settings() {
   const router = useRouter();
-  return <Screen full>
-    <PageHeading title="Settings" description="Make JARVIS work the way you prefer." back={<BackButton />} />
-    <SectionHeading title="Your experience" />
-    {settings.slice(0, 7).map(item => <Row key={item.id} icon={item.icon} title={item.title} subtitle={item.description}
-      onPress={() => router.push({ pathname: '/preference/[id]', params: { id: item.id } })} />)}
-    <View style={{ marginTop: space.xl }}><SectionHeading title="Data and app" /></View>
-    {settings.slice(7).map(item => <Row key={item.id} icon={item.icon} title={item.title} subtitle={item.description}
-      onPress={() => router.push({ pathname: '/preference/[id]', params: { id: item.id } })} />)}
+  const { colors, prefs, account, logout, savePreferences } = useJarvis();
+  const action = useAction();
+  const channels = useChannels();
+  const schedule = account?.preferences.notifications;
+  const name = prefs.profile.name;
+  const panel = { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 18, paddingHorizontal: 14 };
+  const open = (id: string) => router.push({ pathname: '/preference/[id]', params: { id } });
+  const rows = (ids: string[]) => settings.filter(item => ids.includes(item.id)).map(item =>
+    <Row key={item.id} icon={item.icon} title={item.title} onPress={() => open(item.id)} />);
+  return <Screen>
+    <PageHeading title="Settings" />
+    <View style={{ gap: 18 }}>
+      <View style={[panel, { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, gap: 12 }]}>
+        <View style={{ backgroundColor: colors.accentWash, borderRadius: 26, minWidth: 50, minHeight: 50, alignItems: 'center', justifyContent: 'center' }}>
+          <Copy tone="accent" weight="bold">{name.split(' ').slice(0, 2).map(part => part[0]).join('').toUpperCase()}</Copy>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Copy weight="bold" style={{ fontSize: 18, lineHeight: 24 }}>{name}</Copy>
+          <Copy tone="muted">{account?.user.email}</Copy>
+        </View>
+      </View>
+      <View>
+        <SectionHeading title="Personalization" />
+        <View style={panel}>
+          <Row icon={UserRound} title="Background" subtitle={account?.profile.occupation || 'Edit your profile'} onPress={() => router.push('/profile-edit')} />
+          <Row icon={Radar} title="Followed topics" subtitle={channels.data && channels.data.length + ' following'} onPress={() => router.push('/interests')} />
+          <Row icon={Bell} title="Daily briefing" subtitle={schedule?.briefing ?
+            schedule.briefingTime + ' · ' + prefs.profile.timezone.replaceAll('_', ' ') : 'Disabled'} onPress={() => open('notifications')} />
+        </View>
+      </View>
+      <View>
+        <SectionHeading title="Appearance" />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {(['system', 'light', 'dark'] as const).map(theme => <Button key={theme}
+            label={theme[0].toUpperCase() + theme.slice(1)} selected={prefs.appearance === theme}
+            style={{ flexGrow: 1 }} disabled={action.busy} kind={prefs.appearance === theme ? 'primary' : 'outline'}
+            onPress={() => action.run(() => savePreferences({ theme }))} />)}
+        </View>
+        {!!action.error && <Notice danger text={action.error} />}
+      </View>
+      <View>
+        <SectionHeading title="AI & integrations" />
+        <View style={panel}>
+          {rows(['models', 'voice'])}
+          <Row icon={Clock3} title="Lapse" subtitle="Subscriptions and renewals" onPress={() => router.push('/integration/lapse')} />
+          <Row icon={Puzzle} title="Connected apps" onPress={() => router.push('/plugins')} />
+        </View>
+      </View>
+      <View>
+        <SectionHeading title="Your workspace" />
+        <View style={panel}>
+          <Row icon={House} title="Dashboard" onPress={() => router.push('/home')} />
+          <Row icon={BookOpen} title="Memory, projects & timeline" onPress={() => router.push('/personal')} />
+          {rows(['language', 'notifications', 'discovery'])}
+        </View>
+      </View>
+      <View>
+        <SectionHeading title="Account & data" />
+        <View style={panel}>
+          <Row icon={UserRound} title="Account" subtitle="Manage sessions or delete your account" onPress={() => open('account')} />
+          {rows(['privacy', 'backup', 'about'])}
+        </View>
+      </View>
+      <Button label="Sign out" kind="outline" disabled={action.busy} onPress={() => action.run(() => logout(false))} />
+    </View>
   </Screen>;
+}
+
+function DeleteAccount() {
+  const { client } = useJarvis();
+  const { data, error, retry } = useAiResource(useCallback(() => client.request<{ protected: boolean }>('/account/access'), [client]));
+  const [confirm, setConfirm] = useState(false);
+  const [password, setPassword] = useState('');
+  const action = useAction();
+  if (error) return <Button label="Retry account check" kind="outline" onPress={retry} />;
+  if (!data) return null;
+  if (data.protected) return <Notice text="The system owner account is protected from deletion." />;
+  if (!confirm) return <Button label="Delete account" kind="danger" onPress={() => setConfirm(true)} />;
+  return <>
+    <Notice danger text="Permanently delete your profile, private conversations, memories, preferences and subscriptions on all devices. Limited audit and usage records may remain. This cannot be undone." />
+    <Field label="Current password" secureTextEntry autoCapitalize="none" autoCorrect={false}
+      value={password} onChangeText={setPassword} autoComplete="current-password" />
+    {!!action.error && <Notice danger text={action.error} />}
+    <Button label="Permanently delete account" kind="danger" disabled={action.busy || !password}
+      onPress={() => action.run(async () => { setPassword(''); await client.deleteAccount(password); })} />
+    <Button label="Cancel" kind="outline" disabled={action.busy} onPress={() => { setConfirm(false); setPassword(''); }} />
+  </>;
 }
 
 export function Preference() {
@@ -47,7 +126,7 @@ export function Preference() {
   const page = settings.find(entry => entry.id === id);
 
   if (!page) return <Screen full><BackButton fallback="/settings" />
-    <StateView icon={CircleAlert} title="Setting unavailable" description="This setting isn’t part of this preview." action="Back to Settings" onPress={() => router.replace('/settings')} />
+    <StateView icon={CircleAlert} title="Setting unavailable" description="Choose another setting or open your account." action="Back to Settings" onPress={() => router.replace('/settings')} />
   </Screen>;
 
   return <Screen full>
@@ -76,6 +155,7 @@ export function Preference() {
         <Button label={confirmAll ? 'Confirm sign out on all devices' : 'Sign out on all devices'} kind="quiet" disabled={action.busy}
           onPress={() => { if (confirmAll) action.run(() => logout(true)); else setConfirmAll(true); }} />
         {confirmAll && <Button label="Cancel" kind="quiet" disabled={action.busy} onPress={() => setConfirmAll(false)} />}
+        <DeleteAccount />
       </>}
       {page.id === 'models' && <AiModels />}
       {page.id === 'notifications' && <NotificationSettings />}
@@ -123,7 +203,8 @@ export function Preference() {
         {backup && <>
           <Row title="Profile and preferences" subtitle="Name, interests, goals, appearance, and language." />
           <Row title="Personal memory and projects" subtitle="Items saved to your JARVIS account." />
-          <Row title={`${prefs.saved.length} saved articles`} subtitle="Bookmarks from this preview." />
+          <Row title="Saved articles" subtitle="Review your bookmarked articles in Radar."
+            onPress={() => router.push({ pathname: '/radar', params: { view: 'Saved' } })} />
         </>}
       </>}
       {page.id === 'about' && <>

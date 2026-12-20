@@ -50,6 +50,9 @@ export class AuthService {
     const password = await hashPassword(input.password);
     try {
       const issued = await this.db.transaction(async trx => {
+        if (this.config.management.available && (await trx('jarvis_system').forShare().first('settings')).settings.registration === false) {
+          throw new ApiError(403, 'REGISTRATION_DISABLED', 'New registrations are closed.');
+        }
         const [user] = await trx<User>('jarvis_users').insert({ email: input.email, password_hash: password }).returning('*');
         await trx('jarvis_profiles').insert({ user_id: user.id, display_name: input.displayName });
         await trx('jarvis_preferences').insert({ user_id: user.id });

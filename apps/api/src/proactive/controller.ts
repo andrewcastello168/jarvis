@@ -56,7 +56,8 @@ export class ProactiveController {
   async latest(@Req() { identity }: AuthenticatedRequest) {
     const current = await settings(this.db, identity.userId);
     const now = new Date();
-    const schedulerEnabled = this.config.proactive.automaticPerDay > 0 && (this.config.proactive.enabled || !!this.config.cronSecret);
+    const schedulerEnabled = this.config.proactive.automaticPerDay > 0 && (this.config.proactive.enabled || !!this.config.cronSecret) &&
+      (!this.config.management.available || !!await this.db('jarvis_job_schedules').where({ name: 'proactive', enabled: true }).first('name'));
     const insight = current?.personalized && current.prefs.personalInsights ? await this.latestInsight(identity.userId) : null;
     if (!current?.prefs.briefing) return { state: 'disabled', briefing: null, nextAt: null, insight, schedulerEnabled,
       briefingLocalTime: current?.prefs.briefingTime ?? notificationDefaults.briefingTime };

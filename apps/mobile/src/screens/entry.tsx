@@ -29,18 +29,18 @@ export function Welcome() {
       <View style={styles.welcomeHeader}>
         <Brand />
       </View>
-      <View style={[styles.welcomeArt, { backgroundColor: '#18211C', borderColor: '#334334' }]}>
+      <View style={[styles.welcomeArt, { backgroundColor: '#111831', borderColor: '#283359' }]}>
         <View style={[styles.artCircle, { width: 254, height: 254 }]} />
         <View style={[styles.artCircle, { width: 306, height: 306 }]} />
-        <Orb size={Math.min(width * 0.7, 272)} />
+        <Orb size={Math.min(width * 0.57, 226)} />
       </View>
       <View style={styles.welcomeCopy}>
         <Label accent>YOUR PERSONAL INTELLIGENCE</Label>
         <View>
-          <Display size={width < 365 ? 55 : 64}>Make room for</Display>
-          <Display size={width < 365 ? 55 : 64} italic accent>what matters.</Display>
+          <Display size={width < 365 ? 42 : 49}>Stay informed.</Display>
+          <Display size={width < 365 ? 42 : 49} italic accent>Stay ahead.</Display>
         </View>
-        <Copy tone="muted" style={styles.welcomeBody}>A quieter place to get informed, collect ideas, and make the most of your day.</Copy>
+        <Copy tone="muted" style={styles.welcomeBody}>Follow the topics you care about and start each day with a personal briefing.</Copy>
       </View>
       <View style={styles.welcomeActions}>
         <Button label="Get started" icon={ArrowRight} onPress={() => router.push('/register')} />
@@ -185,7 +185,7 @@ export function Onboarding() {
       {step > 0 && <IconButton icon={ArrowLeft} label="Previous step" disabled={blocked}
         onPress={() => { Keyboard.dismiss(); setStep(step - 1); }} />}
       <Button label={action.busy && !loading ? 'Please wait…' : step === 2 ? 'Open Radar' : 'Continue'}
-        style={{ flex: 1 }} disabled={blocked || !online || step === 2 && !validTime(time)} icon={ArrowRight} onPress={advance} />
+        style={{ flex: 1 }} disabled={blocked || !online || step === 0 && !detail.trim() || step === 2 && !validTime(time)} icon={ArrowRight} onPress={advance} />
     </View>
   </View>;
 
@@ -195,8 +195,8 @@ export function Onboarding() {
       {steps.map((entry, index) => <View key={entry.label} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: index <= step ? colors.accent : colors.border }} />)}
     </View>
     <View style={styles.form}>
-      <Label accent>{steps[step].label.toUpperCase()}</Label>
       <Display size={40}>{steps[step].title}</Display>
+      <Copy tone="muted">{['We’ll use your background to personalize your experience.', 'Choose the topics you’d like to keep up with.', 'Get important updates on your schedule.'][step]}</Copy>
       {step === 0 && <>
         <BackgroundFields status={status} setStatus={setStatus} detail={detail} setDetail={setDetail} />
         <Rule />
@@ -205,7 +205,7 @@ export function Onboarding() {
         <Button label="Sign out" disabled={blocked} kind="quiet" onPress={() => action.run(() => logout(false))} />
       </>}
       {step === 1 && <>
-        <View style={styles.summary}>
+        <View style={[styles.summary, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, paddingHorizontal: 14, paddingBottom: expanded ? 14 : 0, borderRadius: 16 }]}>
           <Button label={`Your topics · ${selected.length}`} icon={expanded ? ChevronUp : ChevronDown}
             kind="quiet" style={{ justifyContent: 'space-between', paddingHorizontal: 0 }}
             expanded={expanded} onPress={() => setExpanded(!expanded)} />
@@ -215,7 +215,7 @@ export function Onboarding() {
         </View>
         <ChannelPicker selected={isSelected} select={toggle} busy={action.busy || loading} validating={setValidating}>
           {loading ? <LoadingView /> : page && <BatchTransition key={catalog.index}>
-            <Label>RECOMMENDED · {catalog.index + 1}</Label>
+            <Label>RECOMMENDED FOR YOU · {catalog.index + 1}</Label>
             <TopicChips items={page.recommended} selected={isSelected} select={toggle} />
             <View style={styles.controls}>
               {catalog.index > 0 && <IconButton icon={ArrowLeft} label="Previous recommendations" onPress={() => void showBatch(catalog.index - 1)} />}
@@ -234,9 +234,11 @@ export function Onboarding() {
         <Copy tone="muted">Allow searches for public topics you follow when coverage is missing.</Copy>
       </>}
       {step === 2 && <>
-        <Toggle label="Daily briefing" value={briefing} onChange={setBriefing} />
-        <DeliveryFields time={time} setTime={setTime} zone={zone} change={setZone} />
-        <Rule />
+        <View style={{ backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, padding: 14, borderRadius: 18, gap: 10 }}>
+          <Toggle label="Daily briefing" value={briefing} onChange={setBriefing} />
+          <DeliveryFields time={time} setTime={setTime} zone={zone} change={setZone} />
+          <Copy tone="accent" weight="bold">{!briefing ? 'Daily delivery is off' : validTime(time) ? `Every day at ${time} · ${zone.timezone.replaceAll('_', ' ')}` : 'Choose a delivery time'}</Copy>
+        </View>
         <Toggle label="Push notifications" value={push} onChange={setPush} />
         <Copy tone="muted">{Platform.OS === 'web' ? 'Push requires a supported phone. Your inbox works here.' :
           'Your inbox stays available even with push turned off.'}</Copy>
@@ -250,8 +252,8 @@ const styles = StyleSheet.create({
   wordmark: { fontFamily: font.bold, fontSize: 19, letterSpacing: 4.1, lineHeight: 26 },
   welcome: { flex: 1, gap: 22 },
   welcomeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  welcomeArt: { position: 'relative', borderWidth: 1, borderRadius: 24, minHeight: 253, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  artCircle: { position: 'absolute', borderWidth: StyleSheet.hairlineWidth, borderRadius: 190, borderColor: '#52654B', opacity: 0.5 },
+  welcomeArt: { position: 'relative', borderWidth: 1, borderRadius: 24, minHeight: 190, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  artCircle: { position: 'absolute', borderWidth: StyleSheet.hairlineWidth, borderRadius: 190, borderColor: '#697CDF', opacity: 0.5 },
   welcomeCopy: { gap: 12 },
   welcomeBody: { fontSize: 15, lineHeight: 23, maxWidth: 330 },
   welcomeActions: { gap: 9 },

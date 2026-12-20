@@ -1,5 +1,7 @@
+import type { Knex } from 'knex';
+import { scheduled } from '../internal/schedules';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { CONFIG, type Config } from '../config';
+import { DB, CONFIG, type Config } from '../config';
 import { RadarRanking } from './ranking';
 
 @Injectable()
@@ -8,13 +10,13 @@ export class RadarScheduler implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
 
-  constructor(@Inject(CONFIG) private readonly config: Config, private readonly ranking: RadarRanking) {}
+  constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config, private readonly ranking: RadarRanking) {}
 
   onModuleInit() {
     if (!this.config.radar.enabled) return;
     const tick = () => {
       if (this.running || this.stop.signal.aborted) return;
-      this.running = this.ranking.runOne(this.stop.signal).then(() => {}).catch(() => {
+      this.running = scheduled(this.db, this.config, 'radar', () => this.ranking.runBatch(this.stop.signal)).then(() => {}).catch(() => {
         console.error('JARVIS Radar ranking cycle did not complete.');
       }).finally(() => { this.running = undefined; });
     };

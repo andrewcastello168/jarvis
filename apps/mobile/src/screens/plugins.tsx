@@ -34,12 +34,12 @@ export function Plugins() {
       onPress={() => { tactile(); open(item.slug); }}
       style={({ pressed }) => [styles.feature, { opacity: pressed ? 0.83 : 1 }]}>
       <View style={styles.featureTop}>
-        <View style={styles.featureMark}><Clock3 size={31} color="#D4EEA1" strokeWidth={1.5} /></View>
-        <ArrowUpRight size={20} color="#D4EEA1" strokeWidth={1.6} />
+        <View style={styles.featureMark}><Clock3 size={31} color="#A4ADFF" strokeWidth={1.5} /></View>
+        <ArrowUpRight size={20} color="#A4ADFF" strokeWidth={1.6} />
       </View>
-      <Display size={41} style={{ color: '#F2F0E8' }}>{item.name}</Display>
-      <Copy style={{ color: '#C8D2C3' }}>{item.description}</Copy>
-      <Copy weight="bold" style={{ color: '#D4EEA1', fontSize: 12 }}>{status(item)}</Copy>
+      <Display size={41} style={{ color: '#EEF2F8' }}>{item.name}</Display>
+      <Copy style={{ color: '#CCD4E6' }}>{item.description}</Copy>
+      <Copy weight="bold" style={{ color: '#A4ADFF', fontSize: 12 }}>{status(item)}</Copy>
     </Pressable>)}
     <View style={{ marginTop: space.xl }}>
       <SectionHeading title="Planned integrations" />
@@ -88,7 +88,7 @@ function LapseDetail() {
       {!online && <Notice text="You’re offline. Connect to manage this integration." />}
       {item && <>
         <Tag>{status(item)}</Tag>
-        {item.mode === 'unavailable' ? <Notice text="Lapse account linking is unavailable. This server has no configured mock connection." /> :
+        {item.mode === 'unavailable' ? <Notice text="Lapse account linking isn’t available on this server. Your subscriptions and reminders stay in Lapse." /> :
           <Notice icon={Puzzle} text="Mock Lapse uses sample items. Real account linking is unavailable." />}
         {item.mode === 'mock' && !item.connected && <Button label="Connect mock Lapse" disabled={flow.busy || !online}
           onPress={() => perform(() => client.request('/plugins/lapse/connect', { method: 'POST', body: { mode: 'mock' } }))} />}
@@ -163,9 +163,9 @@ function CreateItem({ categories, disabled, cancel, submit }: {
 }
 
 const styles = StyleSheet.create({
-  feature: { marginTop: space.sm, borderWidth: 1, borderColor: '#405442', borderRadius: 23, padding: space.lg, gap: space.sm, backgroundColor: '#1C2A20' },
+  feature: { marginTop: space.sm, borderWidth: 1, borderColor: '#344363', borderRadius: 23, padding: space.lg, gap: space.sm, backgroundColor: '#192338' },
   featureTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  featureMark: { width: 58, height: 58, borderRadius: 17, backgroundColor: '#2B3B2A', alignItems: 'center', justifyContent: 'center' },
+  featureMark: { width: 58, height: 58, borderRadius: 17, backgroundColor: '#253557', alignItems: 'center', justifyContent: 'center' },
   details: { gap: space.md },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
 });

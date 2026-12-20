@@ -7,8 +7,8 @@ export type Purpose = typeof purposes[number];
 
 const modelId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*(\/[a-zA-Z0-9][a-zA-Z0-9._-]*)+$/);
 const money = z.number().int().min(0).max(1_000_000_000);
-const modelSchema = z.strictObject({
-  id: modelId,
+export const modelSchema = z.strictObject({
+  id: z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/),
   name: z.string().trim().min(1).max(80),
   enabled: z.boolean(),
   streaming: z.boolean(),
@@ -59,7 +59,7 @@ export function readAiConfig(env: NodeJS.ProcessEnv) {
   const value = parsed.data;
   const mode = value.JARVIS_AI_MODE;
   const models = value.JARVIS_AI_MODELS_JSON?.trim()
-    ? parseJson(z.array(modelSchema).max(50), value.JARVIS_AI_MODELS_JSON, 'JARVIS_AI_MODELS_JSON')
+    ? parseJson(z.array(modelSchema.refine(model => modelId.safeParse(model.id).success)).max(50), value.JARVIS_AI_MODELS_JSON, 'JARVIS_AI_MODELS_JSON')
     : mode === 'mock' ? [mockModel] : [];
   const routes: Partial<Record<Purpose, string>> = value.JARVIS_AI_ROUTES_JSON?.trim()
     ? parseJson(z.partialRecord(z.enum(purposes), modelId), value.JARVIS_AI_ROUTES_JSON, 'JARVIS_AI_ROUTES_JSON')

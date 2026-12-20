@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { Keyboard, ScrollView, Pressable, StyleSheet, View } from 'react-native';
 import type { OccupationStatus } from '../account';
-import { Check, ChevronRight, Earth } from '../icons';
+import { Check, Clock3, ChevronRight, Earth } from '../icons';
 import { useJarvis } from '../state';
 import { space } from '../theme';
-import { Button, Copy, Field, LoadingView, Notice, useTactile } from '../ui';
+import { Button, Copy, Field, IconButton, LoadingView, Notice, useTactile } from '../ui';
 import { useAiResource } from './ai';
 
 const occupations: Record<OccupationStatus, [string, string, string]> = {
@@ -115,10 +115,27 @@ export const validTime = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v
 export function DeliveryFields({ time, setTime, zone, change }: {
   time: string; setTime: (value: string) => void; zone: Zone; change: (zone: Zone) => void;
 }) {
+  const [picker, setPicker] = useState(false);
+  const parts = validTime(time) ? time.split(':') : ['00', '00'];
   return <View style={styles.stack}>
-    <Field label="Delivery time (24-hour)" maxLength={5} selectTextOnFocus value={time} placeholder="HH:MM" autoCorrect={false}
+    <Field after={<IconButton icon={Clock3} label={picker ? 'Close time picker' : 'Choose hour and minute'} onPress={() => {
+      Keyboard.dismiss(); setPicker(!picker);
+    }} />} label="Delivery time (24-hour)" maxLength={5} selectTextOnFocus value={time} placeholder="HH:MM" autoCorrect={false}
       keyboardType="numbers-and-punctuation" onChangeText={value => setTime(/^\d{3,4}$/.test(value) ? value.slice(0, 2) + ':' + value.slice(2) : value)}
       error={!validTime(time) ? 'Enter a time from 00:00 to 23:59.' : undefined} />
+    {picker && <View style={{ flexDirection: 'row', gap: space.sm }}>
+      {['Hour', 'Minute'].map((label, col) => <View key={label} style={{ flex: 1, gap: 4 }}>
+        <Copy tone="muted">{label}</Copy>
+        <ScrollView nestedScrollEnabled style={{ height: 154 }} contentOffset={{ x: 0, y: Number(parts[col]) * 48 }}>
+          {Array.from({ length: col ? 60 : 24 }, (_, i) => {
+            const value = String(i).padStart(2, '0');
+            return <Button key={value} label={value} accessibilityLabel={label + ' ' + value}
+              selected={parts[col] === value} style={{ height: 48 }} kind={parts[col] === value ? 'primary' : 'quiet'}
+              onPress={() => setTime(col ? parts[0] + ':' + value : value + ':' + parts[1])} />;
+          })}
+        </ScrollView>
+      </View>)}
+    </View>}
     <TimezonePicker zone={zone} change={change} />
   </View>;
 }
@@ -127,7 +144,7 @@ const styles = StyleSheet.create({
   left: { justifyContent: 'flex-start' },
   stack: { gap: space.lg },
   small: { gap: space.xs },
-  switchRow: { minHeight: 48, borderWidth: 1, borderRadius: 8, flexDirection: 'row', gap: space.md, alignItems: 'center' },
+  switchRow: { minHeight: 48, paddingHorizontal: 6, borderWidth: 1, borderRadius: 10, flexDirection: 'row', gap: space.md, alignItems: 'center' },
   track: { width: 46, height: 28, borderRadius: 14, justifyContent: 'center', paddingHorizontal: 4 },
   thumb: { width: 20, height: 20, borderRadius: 10 },
 });

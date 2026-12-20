@@ -10,12 +10,12 @@ export type Lease = Job & { token: string; actor: string };
 export class Deferred extends Error {}
 export class Fenced extends Error {}
 
-export function eligibleTopicJobs(db: Knex, now: Date, review = false) {
+export function eligibleTopicJobs(db: Knex, now: Date, review = false, minutes = 120) {
   return db<Job>('jarvis_topic_jobs as j').select<Job[]>('j.*').where('j.next_at', '<=', now)
     .where(builder => builder.whereIn('j.state', review ? ['review'] : ['pending', 'retry'])
       .modify(group => {
         if (!review) group.orWhere(q => q.where('j.kind', 'coverage').whereIn('j.state', ['complete', 'unavailable'])
-          .whereNot('j.coverage', 'covered').where('j.updated_at', '<=', new Date(+now - 2 * 3_600_000)));
+          .whereNot('j.coverage', 'covered').where('j.updated_at', '<=', new Date(+now - minutes * 60_000)));
       })
       .orWhere(inner => inner.where('j.state', 'running').where('j.lease_until', '<=', now)))
     .whereExists(db('jarvis_watchlists as w').join('jarvis_preferences as p', 'p.user_id', 'w.user_id')
@@ -23,7 +23,8 @@ export function eligibleTopicJobs(db: Knex, now: Date, review = false) {
       .whereNotNull('w.discovery_key').whereRaw(consentSql).whereRaw(`(
         (j.kind = 'resolve' and w.topic_id is null and j.key = 'resolve:' || w.discovery_key
           and not exists (select 1 from jarvis_profiles pr where pr.user_id = w.user_id and to_jsonb(pr)->>'channel_model' = 'true'))
-        or (j.kind = 'coverage' and j.topic_id = w.topic_id)
+        or (j.kind = 'coverage' and j.topic_id = w.topic_id and not exists
+          (select 1 from jarvis_topics t where t.id = j.topic_id and to_jsonb(t)->>'paused' = 'true'))
       )`).select(1));
 }
 
@@ -33,7 +34,9 @@ export class TopicJobs {
   async claim(key?: string, review = false): Promise<Lease | null> {
     return this.db.transaction(async tx => {
       const now = new Date();
-      const query = eligibleTopicJobs(tx, now, review);
+      const schedule = this.config.management.available ? await tx('jarvis_job_schedules').where({ name: 'topics' }).first() : null;
+      if (schedule && !schedule.enabled && !review) return null;
+      const query = eligibleTopicJobs(tx, now, review, schedule?.minutes);
       if (key) query.where('j.key', key);
       // Give first attempts priority, but let aged retries catch up.
       const job = await query.orderByRaw(`case when j.state in ('complete', 'unavailable') then 2

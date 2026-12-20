@@ -1,0 +1,10 @@
+{
+  "name": "@jarvis/admin",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc && node build.cjs",
+    "dev": "pnpm run build && node dev.cjs"
+  },
+  "devDependencies": { "typescript": "6.0.3" }
+}

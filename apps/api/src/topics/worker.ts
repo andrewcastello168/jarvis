@@ -1,3 +1,4 @@
+import { scheduled } from '../internal/schedules';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Knex } from 'knex';
@@ -66,7 +67,9 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     if (!this.config.topics.enabled) return;
     const tick = () => {
       if (this.scheduled || this.stop.signal.aborted) return;
-      this.scheduled = this.runOne(this.stop.signal).catch(() => {}).finally(() => { this.scheduled = undefined; });
+      this.scheduled = scheduled(this.db, this.config, 'topics', () => this.runOne(this.stop.signal).then(row => ({ outcomes: [row.state] }))).catch(() => {
+        console.error('JARVIS topic discovery cycle did not complete.');
+      }).finally(() => { this.scheduled = undefined; });
     };
     this.timer = setInterval(tick, this.config.topics.tickMs);
     this.timer.unref();

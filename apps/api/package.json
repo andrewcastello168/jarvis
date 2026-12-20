@@ -7,6 +7,7 @@
     "build": "nest build",
     "typecheck": "tsc --noEmit",
     "db:check": "node scripts/check-db.cjs",
+    "owner:provision": "pnpm run build && node scripts/provision-owner.cjs",
     "db:migrate": "knex --knexfile knexfile.cjs migrate:latest",
     "db:status": "knex --knexfile knexfile.cjs migrate:list",
     "db:rollback": "knex --knexfile knexfile.cjs migrate:rollback",

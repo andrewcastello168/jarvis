@@ -3,10 +3,10 @@ import { PluginCard } from './plugin-activity';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Bell, BookOpen, CalendarClock, CircleDot, Radio, Sparkles } from '../icons';
+import { Bell, BookOpen, CalendarClock, CircleDot, Radio, Sparkles, Radar } from '../icons';
 import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
-import { BackButton, Button, Copy, Display, ExternalButton, Label, LoadingView, Notice, PageHeading, Row, Screen, SectionHeading, StateView, Tag } from '../ui';
+import { BackButton, Button, Copy, Display, ExternalButton, Label, LoadingView, Notice, PageHeading, Row, Rule, Screen, SectionHeading, StateView, Tag } from '../ui';
 import { useAiResource } from './ai';
 import { DataError, type Article, type Page } from './discovery';
 import { listenForPushChanges, listenForPushTap } from '../push-platform';
@@ -91,26 +91,34 @@ export function InsightNote({ insight }: { insight: Insight }) {
 
 function BriefingBody({ data }: { data: BriefingData }) {
   const go = useTarget();
+  const { colors, prefs } = useJarvis();
   const hasUpdates = data.articles.length > 0 || !!data.insight || !!data.pluginActivity;
   if (data.status !== 'ready') {
     return <StateView icon={CalendarClock} title={briefStatus[data.status]}
       description={data.status === 'failed' ? 'JARVIS couldn’t finish this briefing.' : 'This briefing is waiting for a worker run.'} />;
   }
-  return <View style={styles.stack}>
-    <View style={styles.meta}>{data.method === 'mock' && <Tag>Simulated AI</Tag>}
-      {data.method === 'ai' && <Tag>AI-selected excerpts</Tag>}
-      {data.method === 'local' && <Tag>On-server selection</Tag>}
-    </View>
+  const time = data.generatedAt && new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: data.timezone,
+  }).format(new Date(data.generatedAt));
+  const hour = time ? Number(time.slice(0, 2)) : null;
+  const greeting = hour == null ? 'Hello' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const name = prefs.profile.name.trim().split(' ')[0];
+  return <View style={[styles.stack, { padding: 16, borderRadius: 20, borderWidth: 1, backgroundColor: colors.surface, borderColor: colors.border }]}>
+    <Copy tone="muted" weight="semibold">{time && time + ' · '}{data.kind === 'daily' ? 'Daily briefing' : 'Requested briefing'}</Copy>
+    <Display size={38}>{greeting}{name ? ', ' + name : ''}.</Display>
     {hasUpdates ? <>
+      <Copy>Here’s what needs your attention today.</Copy>
+      {data.pluginActivity && <><Rule /><PluginCard entry={data.pluginActivity} brief /></>}
       {data.articles.length > 0 && <View style={styles.stack}>
-        <SectionHeading title="From Radar" />
+        <Rule />
+        <View style={styles.meta}><Radar color={colors.accent} size={22} /><Copy weight="bold" style={{ fontSize: 17 }}>Your Radar</Copy></View>
         {data.articles.map(article => <View key={article.id}><Row icon={Radio} title={article.title}
           subtitle={[article.source?.name, article.excerpt].filter(Boolean).join('\n')} onPress={() => go({ kind: 'article', id: article.id })} />
           {article.url && <ExternalButton label={`Read at ${article.source?.name ?? 'original source'}`} url={article.url} />}
         </View>)}
       </View>}
       {data.insight && <InsightNote insight={data.insight} />}
-      {data.pluginActivity && <PluginCard entry={data.pluginActivity} brief />}
+      {data.method === 'ai' && <Tag>AI-selected excerpts</Tag>}
     </> : <StateView icon={CircleDot} title="A quiet briefing." description="There are no qualifying updates in this briefing." />}
   </View>;
 }
@@ -122,11 +130,11 @@ export function Briefing() {
   const action = useAction();
   const data = result.data;
   const time = data?.nextAt ? new Intl.DateTimeFormat(undefined, {
-    hour: 'numeric', minute: '2-digit', timeZone: prefs.profile.timezone,
+    hour: '2-digit', hourCycle: 'h23', minute: '2-digit', timeZone: prefs.profile.timezone,
   }).format(new Date(data.nextAt)) : '';
-  return <Screen full>
+  return <Screen>
     <PageHeading title="Daily briefing" description={data?.briefing ? dateLabel(data.briefing.localDate) : undefined}
-      back={<BackButton />} action={<Button label="History" kind="quiet" onPress={() => router.push('/briefing-history')} />} />
+      action={<Button label="History" kind="quiet" onPress={() => router.push('/briefing-history')} />} />
     <View style={styles.stack}>
       {!online && <Notice text="You’re offline. Connect to check for updates." />}
       {result.error && <DataError message={result.error} retry={result.refresh} />}
@@ -134,7 +142,7 @@ export function Briefing() {
       {data?.state === 'disabled' && <StateView icon={CalendarClock} title="Briefings are off." description="Enable your daily briefing in notification settings."
         action="Notification settings" onPress={() => router.push('/preference/notifications')} />}
       {data?.state === 'waiting' && <StateView icon={BookOpen} title="Today’s briefing isn’t ready."
-        description={data.schedulerEnabled ? `Today’s briefing is scheduled around ${time} local time.` : 'Briefings are processed by an operator run in this environment.'} />}
+        description={data.schedulerEnabled ? `Today’s briefing is scheduled around ${time} local time.` : 'Automatic delivery is unavailable. You can still review previous briefings in History.'} />}
       {data?.briefing && <BriefingBody data={data.briefing} />}
       {data && data.state !== 'disabled' && <Button kind="outline" label={progress(data.state) ? 'Check briefing status' :
         data.state === 'ready' ? 'Request a refresh' : 'Request briefing'}
@@ -143,6 +151,8 @@ export function Briefing() {
           else action.run(async () => { await client.request('/briefings/refresh', { method: 'POST' }); result.refresh(); });
         }} />}
       {!!action.error && <Notice danger text={action.error} />}
+      {data && data.state !== 'disabled' && <Row icon={CalendarClock} title="Briefing settings"
+        subtitle={[time, prefs.profile.timezone.replaceAll('_', ' ')].filter(Boolean).join(' · ')} onPress={() => router.push('/preference/notifications')} />}
     </View>
   </Screen>;
 }

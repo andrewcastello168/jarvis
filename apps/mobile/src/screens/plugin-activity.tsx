@@ -17,9 +17,27 @@ export function PluginCard({ entry, brief = false }: { entry: PluginActivity; br
   const router = useRouter();
   const { colors } = useJarvis();
   const { result } = entry;
+  if (brief && entry.state === 'succeeded' && result) return <View style={{ gap: 12 }}>
+    <View style={styles.kicker}>
+      <Clock3 size={20} color={colors.warning} />
+      <Copy weight="bold" style={{ flex: 1 }}>Upcoming expirations</Copy>
+      <Copy tone="muted">Lapse</Copy>
+    </View>
+    <View style={{ paddingHorizontal: 12, backgroundColor: colors.raised, borderRadius: 14 }}>
+      {result.items.map(item => {
+        const date = item.effectiveExpiryDate;
+        const days = date && result.from ? Math.round((Date.parse(date) - Date.parse(result.from)) / 86400000) : null;
+        const timing = days === 0 ? 'Expires today' : days === 1 ? 'Expires tomorrow' :
+          days && days > 0 ? 'Expires in ' + days + ' days' : item.category;
+        return <Row key={item.id} title={item.name} subtitle={date ? timing + ' · ' + readableDate(date) : timing} />;
+      })}
+      {!result.items.length && <Row title="No upcoming expirations" />}
+    </View>
+    <Copy tone="muted" style={{ fontSize: 12 }}>Simulated Lapse connection</Copy>
+  </View>;
   return <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <View style={styles.kicker}><Clock3 size={16} color={colors.accent} /><Label accent>MOCK LAPSE</Label></View>
-    <SectionHeading title={brief ? 'Upcoming expirations' : entry.label} />
+    <SectionHeading title={entry.label} />
     {entry.state !== 'succeeded' && <Copy tone="muted">{pluginState[entry.state]}</Copy>}
     {entry.state === 'succeeded' && entry.mutation && <Tag>Verified mock change</Tag>}
     {!result && entry.state === 'succeeded' && <Copy tone="muted">The item details are no longer available to this connection.</Copy>}
