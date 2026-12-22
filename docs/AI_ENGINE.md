@@ -72,7 +72,11 @@ For the InferHub preset, `adaptiveBidding: true` offers 5%, 25%, 50% and 100% of
 
 `GET /admin/ai` returns `inferhubBidDefaults`. The owner can omit both rates together in `PUT /admin/ai/providers/inferhub` when enabling adaptive bidding, or specify both as positive integer micros per million. Admin Web starts new InferHub models with automatic bidding and displays the limits in USD. Existing models default to fixed bids. Environment model JSON still requires both ceilings.
 
-InferHub’s `429 capacity_saturated` permits a retry at the same bid with a bounded delay (one by default, configurable from zero to three). Catalog reads can retry once. Ambiguous POST outcomes are surfaced for a deliberate user retry. A user retry starts a new request and reserves its own budget. [InferHub routing and pricing](https://inferhub.dev/docs)
+InferHub’s `429 capacity_saturated` in `error.code` or `error.error_class` permits a retry at the same bid after a bounded delay (one by default, configurable from zero to three). JARVIS reads `Retry-After` as seconds or an HTTP date. With no header it waits two seconds. It skips that retry for invalid hints, delays over ten seconds, waits that cannot fit within the model deadline, conflicting codes or indications of usage or output. Rate limits and generic 429s do not raise InferHub bids or retry the same model. An expressly configured managed fallback still requires an unbilled refusal before any output. An error reported inside an accepted stream cannot authorize a replay.
+
+In **AI Engine → Request logs**, `PROVIDER_SATURATED` identifies explicit capacity exhaustion, `PROVIDER_RATE_LIMITED` identifies a provider request limit and `PROVIDER_BUSY` covers unspecified 429s and legacy errors. Old rows cannot distinguish these cases. **No debit recorded** means JARVIS released its reservation. **Budget held** means the outcome is uncertain. Check the provider account to reconcile actual charges before retrying interrupted requests.
+
+Catalog reads can retry once. Ambiguous POST outcomes are surfaced for a deliberate user retry. A user retry starts a new request and reserves its own budget. [InferHub routing and pricing](https://inferhub.dev/docs)
 
 ## Privacy and scope
 

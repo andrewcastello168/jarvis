@@ -72,7 +72,13 @@ async function run() {
   http.providerRequest = async (url, init) => {
     assert.ok(url.startsWith('https://integration.example/v1/'));
     if (url.endsWith('/models')) return Response.json({ data: [{ id: 'isolated-model' }, { id: 'catalog-entry' }] });
-    assert.equal(JSON.parse(init.body).model, 'isolated-model');
+    const payload = JSON.parse(init.body);
+    assert.equal(payload.model, 'isolated-model');
+    if (payload.messages[0]?.content === 'Capacity test')
+      return Response.json(
+        { error: { error_class: 'capacity_saturated' } },
+        { status: 429, headers: { 'retry-after': '60' } },
+      );
     return Response.json({
       choices: [{ message: { content: 'Isolated transport reply' } }],
       usage: { prompt_tokens: 9, completion_tokens: 3 },
@@ -205,6 +211,12 @@ async function consoleUi(browser, tick) {
         await p.getByText(/Isolated transport reply/).waitFor();
         assert.match(await p.locator('#reply').innerText(), /Input 9 · Output 3 · Estimated cost/);
         await snapshot(p, 'admin-InferenceContract');
+        await label('Prompt').fill('Capacity test');
+        await click('Send prompt');
+        await p
+          .locator('dialog')
+          .getByText(/This model is at capacity/)
+          .waitFor();
         await click('Close');
         await snapshot(p, 'admin-Providers1360');
 
@@ -243,6 +255,9 @@ async function consoleUi(browser, tick) {
         await click('Close');
         for (const name of ['Models', 'Default settings', 'Request logs', 'Usage']) {
           await click(name);
+          if (name === 'Request logs') {
+            await p.locator('tr').filter({ hasText: 'PROVIDER_SATURATED' }).getByText('No debit recorded').waitFor();
+          }
           await p.waitForTimeout(200);
           await snapshot(p, 'admin-Engine-' + name.replaceAll(' ', '-'));
         }

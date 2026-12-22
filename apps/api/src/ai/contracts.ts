@@ -34,6 +34,8 @@ export const failures = {
   PROVIDER_MODEL: [502, 'Model unavailable or endpoint unsupported.', false],
   PROVIDER_UNAVAILABLE: [503, 'The AI provider is unavailable. Try again later.', true],
   PROVIDER_BUSY: [429, 'The AI provider is busy. Try again shortly.', true],
+  PROVIDER_SATURATED: [429, 'This model is at capacity. Try again later or ask the owner to switch models.', true],
+  PROVIDER_RATE_LIMITED: [429, 'The AI provider has limited requests. Wait before trying again.', true],
   PROVIDER_REJECTED: [422, 'The provider could not process this message.', false],
   INVALID_PROVIDER_RESPONSE: [502, 'The provider returned an incomplete or invalid response.', true],
   AI_TIMEOUT: [504, 'Generation timed out. You can try again.', true],
