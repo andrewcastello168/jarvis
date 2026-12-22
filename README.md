@@ -1,5 +1,7 @@
 # JARVIS
 
+Start with the [consumer V2 guide](docs/CONSUMER_V2.md) for migration 17, local workers, provider routing, delegated Lapse and deployment.
+
 JARVIS is a pnpm workspace with a NestJS API, an Expo Router mobile app and a responsive TypeScript admin console. The two clients share the existing authentication, PostgreSQL database and AI ledger.
 
 See [Admin Console](docs/ADMIN_CONSOLE.md) for secure owner setup, API permissions, model routing, browser checks and deployment. For local development, start the API and use `pnpm dev:admin` on `http://127.0.0.1:8092`. The console requires a provisioned owner or administrator.
@@ -93,7 +95,7 @@ See [Requirements](docs/REQUIREMENTS.md), [Architecture and routes](docs/ARCHITE
 
 ## Phase 2 Assistant
 
-Apply the Knex migrations with `pnpm --filter @jarvis/api db:migrate`. Set `JARVIS_AI_MODE=mock` in the ignored root `.env` and restart the API to try streaming locally without a provider key. Open Assistant to chat and Settings → AI providers and models → View AI usage to inspect your account. By default, AI is disabled.
+Apply migrations and configure a verified provider under Admin → AI Engine. Usage and request metadata are available there. Default development and production installs have no provider. The test adapters in older phase notes require an explicitly isolated test or development process.
 
 For live InferHub, configure the server-only key, the approved model list, price ceilings, and the Assistant purpose route. See [AI Engine](docs/AI_ENGINE.md) for the configuration fields, endpoints, budget behavior, and privacy boundary. Run `pnpm test` against local PostgreSQL to verify the engine without paid calls.
 
@@ -122,7 +124,7 @@ Apply local migrations and enable the daily briefing in notification settings. R
 
 ## Phase 6A plugins
 
-Apply local migrations, set `JARVIS_LAPSE_MODE=mock` with an independent `JARVIS_PLUGIN_KEY`, and connect Lapse in Settings → Lapse. Grant read access before asking Assistant about expirations. Set `JARVIS_LAPSE_MOCK_WRITES=true` to exercise the confirmation UI on synthetic items. Live linking requires the future delegated Lapse API. [Plugin Engine](docs/PLUGIN_ENGINE.md) · [Lapse integration contract](docs/LAPSE_INTEGRATION.md)
+Register the confidential JARVIS client with the Lapse operator, configure Admin → Integrations and authorize under Settings → Lapse. The delegated adapter is read-only. See the [Lapse integration contract](docs/LAPSE_INTEGRATION.md) and [local test instructions](docs/CONSUMER_V2.md).
 
 ## Voice Mode
 
