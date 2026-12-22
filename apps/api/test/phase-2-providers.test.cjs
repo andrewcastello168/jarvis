@@ -128,3 +128,15 @@ test('InferHub retries only documented unbilled capacity and catalog discovery i
   assert.deepEqual(await catalog.discover(signal), [{ id: 'vendor/not-approved' }]);
   await assert.rejects(catalog.complete(request, signal), { code: 'PROVIDER_UNAVAILABLE', unbilled: true });
 });
+
+test('an echoed key split across streaming frames never reaches the client', async()=>{
+  const key='isolated-secret-token';
+  const body=['ordinary text isolated-','secret-','token'].map(content=>
+    'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n').join('')+'data: [DONE]\n\n';
+  const adapter=new InferHubProvider(key,async()=>new Response(body,{headers:{'content-type':'text/event-stream'}}));
+  let received='';
+  await assert.rejects(async()=>{
+    for await(const part of adapter.stream(request,AbortSignal.timeout(3000))) if(part.type==='delta')received+=part.text;
+  },{code:'INVALID_PROVIDER_RESPONSE'});
+  assert.equal(received,'ordinary text ');
+});

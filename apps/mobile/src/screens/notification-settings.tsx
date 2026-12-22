@@ -22,6 +22,7 @@ type Times = Pick<Preferences, 'quietStart' | 'quietEnd'>;
 export function NotificationSettings({ schedule = false }: {schedule?: boolean}) {
   const { account, client, online, savePreferences } = useJarvis();
   const action = useAction();
+  const [details,setDetails]=useState(false);
   const [registration, setRegistration] = useState<PushRegistration>();
   const owner = account?.user.id;
   const prefs = account?.preferences.notifications;
@@ -40,7 +41,7 @@ export function NotificationSettings({ schedule = false }: {schedule?: boolean})
   if (schedule) return <View style={styles.stack}>
     <SectionHeading title="Schedule" />
     <BriefingSchedule retry={retry} />
-    <SectionHeading title="Delivery" />
+
     <Toggle label="Push notifications" value={prefs.push} onChange={value => {
       action.run(async () => {
         await savePreferences({notifications:{push:value}});
@@ -55,12 +56,21 @@ export function NotificationSettings({ schedule = false }: {schedule?: boolean})
     {!!action.error && <Notice text={action.error} danger />}
   </View>;
   return <View style={styles.stack}>
+    <Toggle label="Push notifications" value={push} onChange={value=>action.run(async()=>{
+      await savePreferences({notifications:{push:value}});
+      if(value&&Platform.OS!=='web')setRegistration(await syncPush({client,owner,enabled:true},true));
+      retry();
+    })}/>
+    <Toggle label="Daily briefing" value={prefs.briefing} onChange={briefing=>save({briefing})}/>
+    <Toggle label="New stories" value={prefs.radarAlerts} onChange={radarAlerts=>save({radarAlerts})}/>
+    <Button kind="quiet" label={details?'Fewer options':'Quiet hours and delivery'} expanded={details} onPress={()=>setDetails(!details)}/>
+    {details && <>
     <SectionHeading title="Quiet hours" />
     <Option label="Skip notifications for quiet briefings" selected={prefs.skipQuietBriefing} onPress={() => save({ skipQuietBriefing: !prefs.skipQuietBriefing })} />
     <Schedule initial={prefs} save={save} busy={action.busy || !online} />
     <Copy tone="muted">Give quiet hours the same start and end time to turn them off.</Copy>
     <SectionHeading title="Alerts" />
-    <Option label="High-relevance Radar alerts" selected={prefs.radarAlerts} onPress={() => save({ radarAlerts: !prefs.radarAlerts })} />
+
     <Option label="Personal insights" selected={prefs.personalInsights} onPress={() => save({ personalInsights: !prefs.personalInsights })} />
     <Copy tone="muted">Daily limit for Radar alerts and insights</Copy>
     <View style={styles.choices}>
@@ -73,10 +83,6 @@ export function NotificationSettings({ schedule = false }: {schedule?: boolean})
       <Copy tone="muted">The configured AI provider receives public snippets and match categories. Personal notes and project titles stay in JARVIS.</Copy>
     </>}
     <SectionHeading title="Device delivery" />
-    <Toggle label="Push notifications" value={prefs.push} onChange={() => {
-      setRegistration(undefined);
-      save({ push: !prefs.push });
-    }} />
     <Option label="Show public Radar titles on the lock screen" selected={prefs.lockScreenPreview} onPress={() => save({ lockScreenPreview: !prefs.lockScreenPreview })} />
     {Platform.OS === 'web' && <Notice text="Web supports the in-app notification center. Enable push on a supported native build." />}
     {status.data?.mode === 'mock' && <Notice text="Mock delivery records simulated tickets and receipts without sending a push." />}
@@ -84,6 +90,7 @@ export function NotificationSettings({ schedule = false }: {schedule?: boolean})
     {!!status.error && <Notice danger text={status.error} />}
     {!!status.data?.activeDevices && <Copy tone="muted">{status.data.activeDevices} registered {status.data.activeDevices === 1 ? 'device' : 'devices'}</Copy>}
     {latestAttempt && <Copy tone="muted">{latestAttempt.mode === 'mock' ? 'Simulated · ' : ''}{deliveryLabels[latestAttempt.state]}</Copy>}
+    </>}
     {canEnable && <Button label="Enable on this device" disabled={action.busy} kind="outline" onPress={enable} />}
     {registration === 'registered' && <Notice text="This device is registered for notifications." />}
     {registration === 'unavailable' && <Notice text="Push setup is unavailable on this build or server." />}

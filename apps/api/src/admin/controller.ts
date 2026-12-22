@@ -1,3 +1,5 @@
+import { endpointUrl } from '../discovery/urls';
+import { seal } from './security';
 import { randomUUID } from 'node:crypto';
 import {
   Body,
@@ -234,10 +236,60 @@ export class AdminController {
     return {
       enabled: plugin.status === 'approved',
       configured: this.plugins.live,
+      origin: this.config.plugins.oauth?.origin,
+      redirect: this.config.plugins.oauth?.redirect,
+      client: this.config.plugins.oauth?.client,
+      editable: !!this.config.plugins.key && !!this.config.credentialKey,
       simulated: this.config.plugins.mode === 'mock',
       testedAt: plugin.tested_at,
       testOk: plugin.test_ok,
     };
+  }
+
+  @Put('integrations/lapse/config')
+  configureLapse(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
+    const { origin, client, redirect, secret } = validate(
+      z.strictObject({
+        origin: z.string().max(512),
+        client: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+        redirect: z.string().max(512),
+        secret: z
+          .string()
+          .min(16)
+          .max(4096)
+          .regex(/^[!-~]+$/),
+      }),
+      body,
+    );
+    return change(this.db, req, 'integration.configured', 'lapse', async (tx, owner) => {
+      if (!owner) throw denied();
+      if (!this.config.plugins.key) throw conflict('Set the plugin encryption key first.');
+      try {
+        if (
+          endpointUrl(origin).origin !== origin ||
+          endpointUrl(redirect).origin + '/plugins/lapse/callback' !== redirect
+        )
+          throw Error();
+      } catch {
+        throw conflict('Provide the HTTPS issuer origin and exact JARVIS callback URL.');
+      }
+      const current = this.config.plugins.oauth;
+      if (
+        (origin !== current?.origin || client !== current?.client || redirect !== current?.redirect) &&
+        (await tx('jarvis_plugin_connections').where({ mode: 'live', state: 'active' }).first('id'))
+      )
+        throw conflict('Disconnect active accounts before changing issuer, client or callback.');
+      await tx('jarvis_system').update({
+        lapse_config: {
+          origin,
+          client,
+          redirect,
+          secret: seal(this.config.credentialKey, 'lapse/' + origin + '/' + client, secret),
+        },
+        version: tx.raw('version+1'),
+      });
+      await tx('jarvis_plugins').where({ slug: 'lapse' }).update({ tested_at: null, test_ok: null });
+    });
   }
 
   @Put('integrations/lapse')

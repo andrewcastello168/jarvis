@@ -1,6 +1,6 @@
 # JARVIS mobile design system
 
-The final mobile prototype defines the current visual direction. Use deep navy surfaces, a periwinkle accent, compact topic chips and simple Manrope headings. Keep the JARVIS orbit mark, animated orb and native Voice controls. The four primary destinations are Radar, Briefing, Assistant and Settings. The dashboard and personal workspace remain accessible in Settings.
+The 100-page JARVIS UI reference defines the current visual direction. Use deep navy surfaces, a periwinkle accent, compact topic chips and simple Manrope headings. Keep the JARVIS orbit mark, animated orb and native Voice controls. The four primary destinations are Radar, Briefing, Assistant and Settings. Keep profile details under Account, followed topics in Radar and memories under Privacy & data.
 
 ## Tokens
 
@@ -8,19 +8,19 @@ Source of truth is `apps/mobile/src/theme.ts`.
 
 | Role | Dark | Light |
 | --- | --- | --- |
-| Appearance canvas | `#0B0B0C` | `#FFFFFF` |
-| Appearance separator | `#212124` | `#E6E6E8` |
+| Appearance canvas | `#0C111C` | `#F6F8FD` |
+| Appearance separator | `#293447` | `#DCE3EE` |
 | Selected check | `#89D7BC` | `#116B55` |
 | Background | `#0C111C` | `#F6F8FD` |
-| Surface | `#111722` | `#FFFFFF` |
+| Surface | `#151D2A` | `#FFFFFF` |
 | Raised | `#192334` | `#ECF0FA` |
-| Ink | `#EEF2F8` | `#151C30` |
-| Muted | `#A4B2CB` | `#485875` |
+| Ink | `#F2F4FB` | `#151C30` |
+| Muted | `#A4B1C6` | `#59677E` |
 | Faint | `#92A1BC` | `#556485` |
-| Border | `#2A3549` | `#D1DBED` |
-| Accent | `#A4ADFF` | `#4353BA` |
+| Border | `#293447` | `#DCE3EE` |
+| Accent | `#B0B2FF` | `#504CB8` |
 | On accent | `#101632` | `#FFFFFF` |
-| Accent wash | `#222C4B` | `#E8EBFF` |
+| Accent wash | `#232D48` | `#E8EAFE` |
 | Danger | `#FFA8A2` | `#AD3029` |
 
 Use Manrope 400 for body, 500 for input, 600 for secondary controls and 700 for actions and headings. Body text starts at 14/21. Scale titles for narrow screens and allow text to wrap.
@@ -29,7 +29,7 @@ The spacing scale is 4, 8, 12, 16, 24, 32, and 40. Screen padding starts at 18 o
 
 ## Settings
 
-Group related rows under short headings. Use one Integrations entry. Keep the back control at the leading edge and the subpage title centered. Appearance uses three full-width radio rows with hairlines, a check for the selected mode and a chevron for the other modes. System follows the device. Keep Daily briefing separate from general notification controls.
+Group related rows under short headings. Use one direct Lapse entry under Connected apps. Keep the back control at the leading edge and the subpage title centered. Appearance uses three radio controls with theme previews on the shared canvas. System follows the device. Keep Daily briefing separate from general notification controls.
 
 ## Components
 

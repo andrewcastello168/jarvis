@@ -41,7 +41,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     }
   }
   const serverless = env.VERCEL === '1' || env.NODE_ENV === 'production';
-  if (serverless && [env.JARVIS_AI_MODE, env.JARVIS_WEB_SEARCH_MODE, env.JARVIS_PUSH_MODE, env.JARVIS_LAPSE_MODE].includes('mock')) {
+  if ((serverless || (env === process.env && !['development', 'test'].includes(env.NODE_ENV ?? ''))) && [env.JARVIS_AI_MODE, env.JARVIS_WEB_SEARCH_MODE, env.JARVIS_PUSH_MODE, env.JARVIS_LAPSE_MODE].includes('mock')) {
     throw new Error('Mock services are restricted to development and tests.');
   }
   return {

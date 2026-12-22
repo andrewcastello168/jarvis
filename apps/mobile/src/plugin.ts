@@ -22,7 +22,7 @@ export const pluginScopeTitle: Record<PluginScope, string> = {
   'items:renew': 'Confirm mock renewals', 'briefing:read': 'Include in daily briefing',
 };
 export const pluginState: Record<PluginActivity['state'], string> = {
-  pending: 'Needs confirmation', running: 'Checking action status', succeeded: 'Verified in mock Lapse',
+  pending: 'Needs confirmation', running: 'Checking action status', succeeded: 'Completed',
   failed: 'Action unavailable', denied: 'Permission required', cancelled: 'Cancelled',
   expired: 'Confirmation expired', ambiguous: 'Outcome unverified',
 };

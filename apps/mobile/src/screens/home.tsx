@@ -150,7 +150,7 @@ export function Home() {
     </View> : null}
     {connected.length > 0 && <View style={styles.section}>
       <SectionHeading title="Connected apps" action="Plugins" onPress={() => router.push('/plugins')} />
-      {connected.map(item => <Row key={item.slug} icon={Puzzle} title={item.name} subtitle="Mock connected"
+      {connected.map(item => <Row key={item.slug} icon={Puzzle} title={item.name} subtitle={item.mode==='mock'?'Test connection':'Connected'}
         onPress={() => router.push({ pathname: '/integration/[id]', params: { id: item.slug } })} />)}
     </View>}
   </Screen>;

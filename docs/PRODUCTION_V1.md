@@ -56,13 +56,13 @@ pnpm --filter @jarvis/api db:status
 
 The check reports the role, schema and driver TLS. For a pooled connection it separately reports PostgreSQL-side TLS as observed behind the pooler. Check the migration history first. A database ending at `202612060012_cleanup_null_guard.cjs` needs `202612120013_personalization.cjs`, `202612200014_backgrounds.cjs`, `202612210015_management.cjs` and `202612220016_v2.cjs`. For newer databases verify the pending list first. Use Knex to apply pending files in order. Verify the topic catalog, the background dictionary and existing subscriptions. Keep earlier migration history intact. See [V1 Personalization](PERSONALIZATION.md).
 
-After migration, run these grants as the **migration role**. In this deployment the database admin `postgres` schedules Cron and needs access to the JARVIS tables and cleanup function. Replace that role only if using another verified operator. Repeat the grants after any future migration that creates runtime tables.
+After migration 17, run these grants as the **migration role**. In this deployment the database admin `postgres` schedules Cron and needs access to the JARVIS tables and cleanup function. Replace that role only if using another verified operator. Repeat the grants after any future migration that creates runtime tables.
 
 ```sql
 grant select, insert, update, delete on all tables in schema jarvis to jarvis_api, postgres;
 revoke insert, update, delete on table jarvis.jarvis_backgrounds from jarvis_api;
 revoke insert, update, delete, truncate on table jarvis.jarvis_system from jarvis_api;
-grant update (settings, routes, version) on table jarvis.jarvis_system to jarvis_api;
+grant update (settings, routes, version, lapse_config) on table jarvis.jarvis_system to jarvis_api;
 revoke update, delete, truncate on table jarvis.jarvis_admin_audit from jarvis_api;
 grant usage, select on all sequences in schema jarvis to jarvis_api;
 revoke all on table jarvis.jarvis_knex_migrations, jarvis.jarvis_knex_migrations_lock from jarvis_api;
@@ -88,7 +88,7 @@ Use the [Admin Console runbook](ADMIN_CONSOLE.md) for the separate web deploymen
 | `JARVIS_CREDENTIAL_KEY` | Independent random 32 bytes in hex. Required for provider and personal keys saved through the UI. Store only in the API secret manager. |
 | `JARVIS_CRON_SECRET` | Set before scheduling. Independent random 32 bytes encoded as 64 hex characters. Also set the Vault entry in step 5. |
 | `JARVIS_WEB_ORIGINS` | Set to an empty value for native-only operation. For web, set the comma-separated exact HTTPS app origins and keep app and API on the same site so the strict refresh cookie works. |
-| `JARVIS_AI_MODE`, `JARVIS_INFERHUB_API_KEY`, `JARVIS_AI_MODELS_JSON`, `JARVIS_AI_ROUTES_JSON` | Begin with `disabled`. For live Assistant, use `inferhub`, a restricted server key, one approved streaming model, and only the `assistant_chat` purpose. Set the documented model limits, capabilities, and positive price ceilings. |
+| `JARVIS_AI_MODE`, `JARVIS_INFERHUB_API_KEY`, `JARVIS_AI_MODELS_JSON`, `JARVIS_AI_ROUTES_JSON` | Keep the environment fallback disabled when using [Admin-managed providers](CONSUMER_V2.md). The other variables support an existing InferHub deployment fallback. |
 | `JARVIS_AI_USER_DAILY_MICROS`, `JARVIS_AI_USER_MONTHLY_MICROS` | Example small caps `100000` and `2000000` ($0.10 and $2). |
 | `JARVIS_AI_APP_DAILY_MICROS`, `JARVIS_AI_APP_MONTHLY_MICROS` | Example small caps `200000` and `4000000` ($0.20 and $4). Check admission at your approved model's price and request size. Provider limits remain independent. |
 | `JARVIS_RADAR_AI_ENABLED`, `JARVIS_BRIEFING_AI_ENABLED` | Keep both `false` initially. Radar and daily briefings run with local selection. |
@@ -119,7 +119,7 @@ All six named Supabase Cron entries check every minute (`* * * * *`). Database d
 | Topic discovery | New demand each minute, incomplete coverage after 120 minutes | `POST /internal/jobs/topics` with eligible work and consent |
 | Cleanup | 1440 minutes | `POST /internal/jobs/cleanup` runs the existing bounded PostgreSQL cleanup |
 
-After migration 16 and the API upgrade, reapply all six named schedules. The minute checks also serve coalesced manual requests and idle heartbeat probes. Only an automatic run updates the heartbeat. See [V2 acceptance](V2_ACCEPTANCE.md) for staging evidence and limitations. Check `cron.job` for a single active entry per name. The deployment must support one-minute checks for arbitrary local minute schedules. Verify job history and HTTP responses with a controlled delivery at a time such as 07:13 in the selected IANA zone. New demand, retries and expired leases can be picked up on the next check. Incomplete coverage becomes eligible two hours after the last completed pass. The hosted topic worker processes at most two jobs per invocation. Successful periodic passes may incur new search costs within existing daily quotas. Leave external search disabled until reviewed.
+After migration 17 and the API upgrade, reapply all six named schedules. The minute checks also serve coalesced manual requests and idle heartbeat probes. Only an automatic run updates the heartbeat. See [V2 acceptance](V2_ACCEPTANCE.md) for staging evidence and limitations. Check `cron.job` for a single active entry per name. The deployment must support one-minute checks for arbitrary local minute schedules. Verify job history and HTTP responses with a controlled delivery at a time such as 07:13 in the selected IANA zone. New demand, retries and expired leases can be picked up on the next check. Incomplete coverage becomes eligible two hours after the last completed pass. The hosted topic worker processes at most two jobs per invocation. Successful periodic passes may incur new search costs within existing daily quotas. Leave external search disabled until reviewed.
 
 The preferred local delivery time determines eligibility. Worker capacity, timeouts, cold starts, quiet hours, provider delays and backlog can delay delivery. A configured signing secret alone cannot activate Cron. Monitor signed job outcomes and the diagnostic backlog. A deployment with a coarser cadence processes work on its next available pass.
 

@@ -1,20 +1,52 @@
+import { providerRequest } from '../discovery/http';
+import { endpointUrl } from '../discovery/urls';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { AiFailure, type AiProvider, type CompletionRequest, type CompletionResponse, type StreamEvent, type TokenUsage } from './contracts';
+import {
+  AiFailure,
+  type AiProvider,
+  type CompletionRequest,
+  type CompletionResponse,
+  type StreamEvent,
+  type TokenUsage,
+} from './contracts';
 
 // Fixed origins and redirect rejection keep user and managed secrets bound to their vendor.
-const bases = { inferhub: 'https://api.inferhub.dev/v1', openai: 'https://api.openai.com/v1',
-  google: 'https://generativelanguage.googleapis.com/v1beta/openai', anthropic: 'https://api.anthropic.com/v1' };
+export const bases = {
+  inferhub: 'https://api.inferhub.dev/v1',
+  openai: 'https://api.openai.com/v1',
+  google: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  anthropic: 'https://api.anthropic.com/v1',
+};
 const maxResponseBytes = 2 * 1024 * 1024;
 const tokenCount = z.number().int().min(0).max(10_000_000);
-const usageSchema = z.object({
-  prompt_tokens: tokenCount.optional(), completion_tokens: tokenCount.optional(),
-  prompt_tokens_details: z.object({ cached_tokens: tokenCount.optional() }).nullish(),
-  cost: z.union([z.number().finite(), z.string().regex(/^\d+(\.\d+)?$/).max(32).transform(Number)]).pipe(z.number().min(0).max(10_000)).optional(),
-}).refine(usage => usage.prompt_tokens_details?.cached_tokens === undefined ||
-  usage.prompt_tokens === undefined || usage.prompt_tokens_details.cached_tokens <= usage.prompt_tokens);
+const usageSchema = z
+  .object({
+    prompt_tokens: tokenCount.optional(),
+    completion_tokens: tokenCount.optional(),
+    prompt_tokens_details: z.object({ cached_tokens: tokenCount.optional() }).nullish(),
+    cost: z
+      .union([
+        z.number().finite(),
+        z
+          .string()
+          .regex(/^\d+(\.\d+)?$/)
+          .max(32)
+          .transform(Number),
+      ])
+      .pipe(z.number().min(0).max(10_000))
+      .optional(),
+  })
+  .refine(
+    (usage) =>
+      usage.prompt_tokens_details?.cached_tokens === undefined ||
+      usage.prompt_tokens === undefined ||
+      usage.prompt_tokens_details.cached_tokens <= usage.prompt_tokens,
+  );
 
-const providerError = z.object({ error: z.object({ code: z.string().optional(), error_class: z.string().optional() }) });
+const providerError = z.object({
+  error: z.object({ code: z.string().optional(), error_class: z.string().optional() }),
+});
 
 function unpackUsage(raw: unknown): TokenUsage | undefined {
   if (raw == null) return;
@@ -22,15 +54,19 @@ function unpackUsage(raw: unknown): TokenUsage | undefined {
   if (!result.success) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
   const value = result.data;
   return {
-    inputTokens: value.prompt_tokens, outputTokens: value.completion_tokens,
+    inputTokens: value.prompt_tokens,
+    outputTokens: value.completion_tokens,
     cachedTokens: value.prompt_tokens_details?.cached_tokens,
     confirmedMicros: value.cost === undefined ? undefined : Math.ceil(value.cost * 1_000_000),
   };
 }
 
 function decodeJson(raw: string): unknown {
-  try { return JSON.parse(raw); }
-  catch { throw new AiFailure('INVALID_PROVIDER_RESPONSE'); }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+  }
 }
 
 async function* readText(response: Response, limit: number) {
@@ -61,6 +97,10 @@ async function readJson(response: Response, limit = maxResponseBytes) {
 }
 
 function normalizeError(status: number, errorClass?: string) {
+  if (status === 401 || status === 403) return new AiFailure('PROVIDER_AUTH', true);
+  if (status === 404 || errorClass === 'model_not_found') return new AiFailure('PROVIDER_MODEL', true);
+  if (errorClass === 'insufficient_quota' || (status === 402 && errorClass !== 'no_provider_under_bid'))
+    return new AiFailure('PROVIDER_BALANCE', true);
   if (status === 429 || errorClass === 'rate_limit') return new AiFailure('PROVIDER_BUSY', status === 429);
   if (errorClass === 'upstream_timeout') return new AiFailure('AI_TIMEOUT');
   if (status === 400 || status === 422 || errorClass === 'invalid_request' || errorClass === 'content_refused') {
@@ -70,33 +110,107 @@ function normalizeError(status: number, errorClass?: string) {
   return new AiFailure('PROVIDER_UNAVAILABLE', status === 401 || status === 403);
 }
 
+const identifier = z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/);
+export const providerOptions = z.strictObject({
+  baseUrl: z
+    .string()
+    .max(1024)
+    .refine((x) => {
+      try {
+        return !/[?#\\]/.test(x) && endpointUrl(x).href.replace(/\/$/, '') === x;
+      } catch {
+        return false;
+      }
+    })
+    .optional(),
+  defaultModel: z.string().min(1).max(160).optional(),
+  organization: identifier.optional(),
+  project: identifier.optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  retries: z.number().int().min(0).max(3).optional(),
+  auth: z.enum(['bearer', 'api-key']).optional(),
+});
+export type ProviderOptions = z.infer<typeof providerOptions>;
+
 export class InferHubProvider implements AiProvider {
-  get name() { return { inferhub: 'InferHub', openai: 'OpenAI', google: 'Google', anthropic: 'Anthropic' }[this.key]; }
+  get name() {
+    return (
+      ({ inferhub: 'InferHub', openai: 'OpenAI', google: 'Google', anthropic: 'Anthropic' } as Record<string, string>)[
+        this.key
+      ] ?? 'OpenAI-compatible'
+    );
+  }
   readonly simulated = false;
+  private readonly base: string;
+  constructor(
+    private readonly token?: string,
+    private readonly transport: (url: string, init: RequestInit) => Promise<Response> = fetch,
+    readonly key: string = 'inferhub',
+    private readonly options: ProviderOptions = {},
+  ) {
+    if (key.startsWith('custom-')) {
+      const url = providerOptions.parse(options).baseUrl;
+      if (!url) throw Error('Endpoint required');
+      this.base = url;
+      this.transport = providerRequest;
+    } else {
+      this.base = bases[key as keyof typeof bases];
+      if (!Object.hasOwn(bases, key)) throw Error('Unknown provider');
+    }
+  }
+  private headers(): Record<string, string> {
+    return {
+      ...(this.token &&
+        (this.options.auth === 'api-key' ? { 'api-key': this.token } : { Authorization: 'Bearer ' + this.token })),
+      ...(this.options.organization && { 'OpenAI-Organization': this.options.organization }),
+      ...(this.options.project && { 'OpenAI-Project': this.options.project }),
+    };
+  }
 
-  constructor(private readonly token?: string, private readonly transport: typeof fetch = fetch, readonly key: keyof typeof bases = 'inferhub') {}
-
-  get available() { return !!this.token; }
+  get available() {
+    return !!this.token;
+  }
 
   private async chat(request: CompletionRequest, stream: boolean, signal: AbortSignal) {
     if (!this.token) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
     if (signal.aborted) throw new AiFailure('AI_CANCELLED', true);
     const { model, messages, structured } = request;
     const body = JSON.stringify({
-      model: model.id, messages, stream, [model.outputParameter]: model.maxOutputTokens,
+      model: model.id,
+      messages,
+      stream,
+      temperature: this.options.temperature,
+      [model.outputParameter]: model.maxOutputTokens,
       ...(stream && model.streamUsageOption ? { stream_options: { include_usage: true } } : {}),
-      ...(structured ? { response_format: { type: 'json_schema', json_schema: { name: structured.name, schema: structured.schema, strict: true } } } : {}),
+      ...(structured
+        ? {
+            response_format: {
+              type: 'json_schema',
+              json_schema: { name: structured.name, schema: structured.schema, strict: true },
+            },
+          }
+        : {}),
     });
     const headers = {
-      Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json',
-      ...(this.key === 'inferhub' && { 'X-InferHub-Strict-Status': '1', 'X-InferHub-No-Queue': '1',
-      'x-max-input-price': (model.inputMicrosPerMillion / 1_000_000).toFixed(6),
-      'x-max-output-price': (model.outputMicrosPerMillion / 1_000_000).toFixed(6) }),
+      ...this.headers(),
+      'Content-Type': 'application/json',
+      ...(this.key === 'inferhub' && {
+        'X-InferHub-Strict-Status': '1',
+        'X-InferHub-No-Queue': '1',
+        'x-max-input-price': (model.inputMicrosPerMillion / 1_000_000).toFixed(6),
+        'x-max-output-price': (model.outputMicrosPerMillion / 1_000_000).toFixed(6),
+      }),
     };
     for (let attempt = 0; ; attempt++) {
       let response: Response;
       try {
-        response = await this.transport(`${bases[this.key]}/chat/completions`, { method: 'POST', signal, redirect: 'error', headers, body });
+        response = await this.transport(`${this.base}/chat/completions`, {
+          method: 'POST',
+          signal,
+          redirect: 'error',
+          headers,
+          body,
+        });
       } catch {
         if (signal.aborted) throw signal.reason;
         throw new AiFailure('PROVIDER_UNAVAILABLE');
@@ -105,22 +219,36 @@ export class InferHubProvider implements AiProvider {
       const result = providerError.safeParse(await readJson(response, 16384).catch(() => null));
       const error = result.success ? result.data.error : undefined;
       const wait = Number(response.headers.get('retry-after') ?? '2');
-      if (attempt === 0 && response.status === 429 && error?.code === 'capacity_saturated' && wait >= 0 && wait <= 3) {
-        try { await delay(Math.max(wait, 0.1) * 1000, undefined, { signal }); }
-        catch { throw new AiFailure('AI_CANCELLED', true); }
+      if (
+        attempt < (this.options.retries ?? 1) &&
+        response.status === 429 &&
+        (error?.code === 'capacity_saturated' ||
+          (this.key !== 'inferhub' && this.options.retries && error?.code !== 'insufficient_quota')) &&
+        wait >= 0 &&
+        wait <= 3
+      ) {
+        try {
+          await delay(Math.max(wait, 0.1) * 1000, undefined, { signal });
+        } catch {
+          throw new AiFailure('AI_CANCELLED', true);
+        }
         continue;
       }
-      throw normalizeError(response.status, error?.code === 'no_provider_under_bid' ? error.code : error?.error_class);
+      throw normalizeError(response.status, error?.code ?? error?.error_class);
     }
   }
 
   async complete(request: CompletionRequest, signal: AbortSignal): Promise<CompletionResponse> {
     const json = await readJson(await this.chat(request, false, signal));
-    const result = z.object({
-      choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
-      usage: z.unknown().optional(),
-    }).safeParse(json);
+    const result = z
+      .object({
+        choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+        usage: z.unknown().optional(),
+      })
+      .safeParse(json);
     if (!result.success) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+    if (this.token && result.data.choices[0].message.content.includes(this.token))
+      throw new AiFailure('INVALID_PROVIDER_RESPONSE');
     return { text: result.data.choices[0].message.content, usage: unpackUsage(result.data.usage) };
   }
 
@@ -131,6 +259,9 @@ export class InferHubProvider implements AiProvider {
       throw new AiFailure('INVALID_PROVIDER_RESPONSE');
     }
     let buffer = '';
+    // A compatible gateway might echo a credential across several SSE frames.
+    // Retain only a possible matching suffix, releasing ordinary text immediately.
+    let pending = '';
     let data: string[] = [];
     for await (const part of readText(response, maxResponseBytes)) {
       buffer += part;
@@ -142,19 +273,35 @@ export class InferHubProvider implements AiProvider {
         if (line || !data.length) continue;
         const event = data.join('\n');
         data = [];
-        if (event.trim() === '[DONE]') return;
+        if (event.trim() === '[DONE]') {
+          if (pending) yield { type: 'delta', text: pending };
+          return;
+        }
         const json = decodeJson(event);
         const error = providerError.safeParse(json);
         if (error.success) throw normalizeError(0, error.data.error.error_class);
-        const result = z.object({
-          choices: z.array(z.object({ delta: z.object({ content: z.string().nullish() }).optional() })).optional(),
-          usage: z.unknown().optional(),
-        }).safeParse(json);
+        const result = z
+          .object({
+            choices: z.array(z.object({ delta: z.object({ content: z.string().nullish() }).optional() })).optional(),
+            usage: z.unknown().optional(),
+          })
+          .safeParse(json);
         if (!result.success || (result.data.choices === undefined && result.data.usage == null)) {
           throw new AiFailure('INVALID_PROVIDER_RESPONSE');
         }
         const text = result.data.choices?.[0]?.delta?.content;
-        if (text) yield { type: 'delta', text };
+        if (text) {
+          const combined = pending + text;
+          if (this.token && combined.includes(this.token)) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+          let start = this.token
+            ? combined.indexOf(this.token[0], Math.max(0, combined.length - this.token.length + 1))
+            : -1;
+          while (this.token && start >= 0 && !this.token.startsWith(combined.slice(start)))
+            start = combined.indexOf(this.token[0], start + 1);
+          pending = start < 0 ? '' : combined.slice(start);
+          const safe = start < 0 ? combined : combined.slice(0, start);
+          if (safe) yield { type: 'delta', text: safe };
+        }
         const usage = unpackUsage(result.data.usage);
         if (usage) yield { type: 'usage', usage };
       }
@@ -165,26 +312,34 @@ export class InferHubProvider implements AiProvider {
   async discover(signal: AbortSignal) {
     if (this.key === 'anthropic') {
       if (!this.token) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
-      const result = await this.transport(bases.anthropic + '/models', { signal, redirect: 'error',
-        headers: { 'x-api-key': this.token, 'anthropic-version': '2023-06-01' } });
-      if (!result.ok) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
-      return z.object({ data: z.array(z.object({ id: z.string() })) }).parse(await readJson(result)).data;
+      const result = await this.transport(bases.anthropic + '/models', {
+        signal,
+        redirect: 'error',
+        headers: { 'x-api-key': this.token, 'anthropic-version': '2023-06-01' },
+      });
+      if (!result.ok) throw normalizeError(result.status);
+      return z
+        .object({ data: z.array(z.object({ id: z.string() })) })
+        .parse(await readJson(result))
+        .data.filter((item) => !this.token || !item.id.includes(this.token));
     }
-    const headers = this.token ? { Authorization: `Bearer ${this.token}` } : undefined;
+    const headers = this.token ? this.headers() : undefined;
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await this.transport(`${bases[this.key]}/models`, { signal, redirect: 'error', headers });
+        const response = await this.transport(`${this.base}/models`, { signal, redirect: 'error', headers });
         if (!response.ok) {
           await response.body?.cancel().catch(() => {});
           throw normalizeError(response.status);
         }
-        const result = z.object({ data: z.array(z.object({ id: z.string().min(1).max(160) })).max(10000) })
+        const result = z
+          .object({ data: z.array(z.object({ id: z.string().min(1).max(160) })).max(10000) })
           .safeParse(await readJson(response));
         if (!result.success) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
-        return result.data.data;
+        return result.data.data.filter((item) => !this.token || !item.id.includes(this.token));
       } catch (error) {
         if (signal.aborted) throw signal.reason;
-        if (attempt || (error instanceof AiFailure && error.code !== 'PROVIDER_UNAVAILABLE')) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
+        if (error instanceof AiFailure && error.code !== 'PROVIDER_UNAVAILABLE') throw error;
+        if (attempt >= (this.options.retries ?? 1)) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
         await delay(200, undefined, { signal });
       }
     }
@@ -210,40 +365,64 @@ export class MockProvider implements AiProvider {
     signal.throwIfAborted();
     const evidence = request.messages.at(-1)?.content ?? '';
     const hint = request.messages[0]?.content.match(/Local relationship: (equivalent|different|archive)$/)?.[1];
-    const action = hint === 'equivalent' ? 'MERGE' : hint === 'different' ? 'UPDATE' : hint === 'archive' ? 'ARCHIVE' : 'CREATE';
+    const action =
+      hint === 'equivalent' ? 'MERGE' : hint === 'different' ? 'UPDATE' : hint === 'archive' ? 'ARCHIVE' : 'CREATE';
     let text = mockText;
-    if (request.structured?.name === 'jarvis_memory_decision') text = JSON.stringify({ action, confidence: 0.99, evidence });
-    else if (request.structured?.name === 'jarvis_plugin_route') text = JSON.stringify({ tool: 'lapse.items.upcoming' });
+    if (request.structured?.name === 'jarvis_memory_decision')
+      text = JSON.stringify({ action, confidence: 0.99, evidence });
+    else if (request.structured?.name === 'jarvis_plugin_route')
+      text = JSON.stringify({ tool: 'lapse.items.upcoming' });
     else if (request.structured?.name === 'jarvis_daily_briefing') {
       const items = JSON.parse(evidence) as { item: number; excerpts: string[] }[];
-      text = JSON.stringify({ items: items.map(row => ({ item: row.item, excerpt: row.excerpts.at(-1) ?? '' })) });
-    }
-    else if (request.structured?.name === 'jarvis_interest_recommendations') {
+      text = JSON.stringify({ items: items.map((row) => ({ item: row.item, excerpt: row.excerpts.at(-1) ?? '' })) });
+    } else if (request.structured?.name === 'jarvis_interest_recommendations') {
       const { occupation, limit } = JSON.parse(evidence) as { occupation: string; limit: number };
-      const recommendations = (occupation.includes('backend')
-        ? ['Backend Development', 'PostgreSQL', 'System Design', 'API Development', 'Distributed Systems', 'Node.js', 'Linux']
-        : occupation.includes('network') ? ['Network Security', 'Network Automation', 'Firewall Management']
-          : ['IT Governance', 'IT Infrastructure', 'Digital Strategy']).slice(0, limit);
-      text = JSON.stringify({ recommendations: recommendations.map(name => ({ existingTopicId: null, name })) });
-    }
-    else if (request.structured?.name === 'jarvis_interest_validation') text = JSON.stringify({ result: 'unresolved', existingTopicId: null });
-    else if (request.structured?.name === 'jarvis_topic_resolution') text = JSON.stringify({ decision: 'ambiguous', topicId: '' });
+      const recommendations = (
+        occupation.includes('backend')
+          ? [
+              'Backend Development',
+              'PostgreSQL',
+              'System Design',
+              'API Development',
+              'Distributed Systems',
+              'Node.js',
+              'Linux',
+            ]
+          : occupation.includes('network')
+            ? ['Network Security', 'Network Automation', 'Firewall Management']
+            : ['IT Governance', 'IT Infrastructure', 'Digital Strategy']
+      ).slice(0, limit);
+      text = JSON.stringify({ recommendations: recommendations.map((name) => ({ existingTopicId: null, name })) });
+    } else if (request.structured?.name === 'jarvis_interest_validation')
+      text = JSON.stringify({ result: 'unresolved', existingTopicId: null });
+    else if (request.structured?.name === 'jarvis_topic_resolution')
+      text = JSON.stringify({ decision: 'ambiguous', topicId: '' });
     else if (request.structured?.name === 'jarvis_topic_expansion') {
       const { name } = JSON.parse(evidence) as { name: string };
       text = JSON.stringify({ description: '', keywords: [], facets: [name], language: 'und' });
     } else if (request.structured?.name === 'jarvis_topic_source_relevance') {
       const { source, evidence: choices } = JSON.parse(evidence) as { source: { id: string }; evidence: string[] };
       text = JSON.stringify({ sourceId: source.id, relevant: false, evidence: choices[0] ?? '' });
-    }
-    else if (request.structured?.name === 'jarvis_radar_relevance') {
-      const candidates = JSON.parse(evidence) as { articleId: string; recommendationType: string; explanations: string[] }[];
-      text = JSON.stringify({ items: candidates.map(item => ({
-        articleId: item.articleId, score: item.recommendationType === 'direct' ? 88 : item.recommendationType === 'related' ? 76 : 70,
-        recommendationType: item.recommendationType, explanation: item.explanations[0],
-      })) });
+    } else if (request.structured?.name === 'jarvis_radar_relevance') {
+      const candidates = JSON.parse(evidence) as {
+        articleId: string;
+        recommendationType: string;
+        explanations: string[];
+      }[];
+      text = JSON.stringify({
+        items: candidates.map((item) => ({
+          articleId: item.articleId,
+          score: item.recommendationType === 'direct' ? 88 : item.recommendationType === 'related' ? 76 : 70,
+          recommendationType: item.recommendationType,
+          explanation: item.explanations[0],
+        })),
+      });
     } else if (request.structured) text = JSON.stringify({ summary: 'A little clarity' });
     const usage = {
-      inputTokens: request.messages.reduce((count, message) => count + Math.ceil(Buffer.byteLength(message.content) / 4), 0),
+      inputTokens: request.messages.reduce(
+        (count, message) => count + Math.ceil(Buffer.byteLength(message.content) / 4),
+        0,
+      ),
       outputTokens: Math.ceil(Buffer.byteLength(text) / 4),
       cachedTokens: 0,
     };

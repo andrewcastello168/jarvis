@@ -5,7 +5,9 @@ import { ApiError } from '../http';
 export const scopes = ['items:read','items:create','items:update','items:renew','briefing:read'] as const;
 export type Scope = typeof scopes[number];
 const date = z.iso.date().refine(value => value >= '0001-01-01');
-export const dateRange = z.strictObject({ from: date, to: date, categoryId: z.number().int().min(1).max(2147483647).optional() }).refine(value =>
+export const dateRange = z.strictObject({ from: date, to: date, categoryId: z.number().int().min(1).max(2147483647).optional(),
+  category: z.enum(['subscriptions','documents']).optional()
+}).refine(value => !value.category || !value.categoryId).refine(value =>
   value.to >= value.from && (Date.parse(value.to) - Date.parse(value.from)) / 86_400_000 <= 92,
 'Choose a date range of at most 93 days.');
 export const mockCategories = [{ id: 1, name: 'Subscriptions' }, { id: 2, name: 'Documents' }, { id: 3, name: 'Home' }];
@@ -56,11 +58,11 @@ export function action(tool: string, args: unknown): Call {
 }
 
 export const itemView = z.strictObject({
-  id: z.uuid(), version: z.uuid(), name: text, category: text, expiryType, effectiveExpiryDate: date.nullable(),
+  id: z.uuid(), version: z.union([z.uuid(), z.string().regex(/^[a-f0-9]{64}$/)]), name: text, category: text, expiryType, effectiveExpiryDate: date.nullable(),
   renewalMode: renewalMode.nullable(), canRenew: z.boolean(),
 });
 export const resultView = z.strictObject({
-  items: z.array(itemView).max(20), total: z.number().int().min(0).max(40), hasMore: z.boolean(),
+  items: z.array(itemView).max(20), total: z.number().int().min(0).max(160), hasMore: z.boolean(),
   from: date.optional(), to: date.optional(),
 });
 export type Result = z.output<typeof resultView>;

@@ -84,7 +84,7 @@ function publicGoal(row: GoalRow) {
 async function publicPreferences(db: Knex, row: PreferencesRow) {
   return {
     theme: row.theme, briefingConfigured: Object.hasOwn(row.notifications, 'briefing'), notifications: { ...notificationDefaults, ...row.notifications, briefingTime: await briefingTime(db, row.notifications) },
-    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, interestAiConsent: false, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
+    discovery: { explore: true, ...row.discovery }, privacy: { personalization: true, interestAiConsent: false, radarAiConsent: false, sourceDiscoveryConsent: false, pluginRoutingAi: false, personalMemory:true, automaticMemory: false, memoryAutoConfirm: false, conversationRetentionDays: 90, ...row.privacy },
     voice: { enabled: true, transcript: false, haptics: true, language: 'account', rate: 1, voiceId: null,
       autoPlayback: true, autoSubmit: false, continuous: false, ...row.voice },
   };

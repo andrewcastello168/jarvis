@@ -64,7 +64,7 @@ export function AiModels() {
   return <View style={styles.stack}>
     {data.access === 'byok' && data.allowByok && <Credentials data={data} retry={retry} />}
     <Row icon={Sparkles} title={data.access === 'disabled' ? 'AI is disabled' : data.access === 'byok'
-      ? 'Personal API key' : 'Managed by JARVIS'} subtitle={data.available
+      ? 'Personal API key' : 'Assistant'} subtitle={data.available
       ? 'Assistant is available.' : 'Assistant is unavailable. You can still follow topics and read Radar.'} />
     {data.daily && <>
       <Label>TODAY · UTC</Label>

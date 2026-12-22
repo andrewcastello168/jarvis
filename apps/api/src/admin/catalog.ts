@@ -125,11 +125,19 @@ export class CatalogController {
 
   @Post('topics/merge')
   merge(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
-    const { from, into, digest } = validate(z.strictObject({
-      from: uuid, into: uuid, digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-    }), body);
-    if (!digest) return this.db.transaction(tx => mergeTopics(tx, from, into));
-    return change(this.db, req, 'topic.merged', into, tx => mergeTopics(tx, from, into, digest), { from, into });
+    const { from, into, digest } = validate(
+      z.strictObject({
+        from: uuid,
+        into: uuid,
+        digest: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+      }),
+      body,
+    );
+    if (!digest) return this.db.transaction((tx) => mergeTopics(tx, from, into));
+    return change(this.db, req, 'topic.merged', into, (tx) => mergeTopics(tx, from, into, digest), { from, into });
   }
 
   @Post('topics/:id/discover')
@@ -156,6 +164,10 @@ export class CatalogController {
         's.status',
         's.consecutive_failures',
         's.next_poll_at',
+        's.connector',
+        's.last_successful_poll_at',
+        's.poll_interval_seconds',
+        's.last_poll_at',
         this.db.raw('(select max(validated_at) from jarvis_topic_sources where source_id=s.id) as validated_at'),
         this.db.raw(`array(select t.name from jarvis_topics t join jarvis_topic_sources m on t.id=m.topic_id
         where m.source_id=s.id and m.status='active') as channels,
@@ -175,13 +187,13 @@ export class CatalogController {
   @Post('sources')
   async source(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
     const { topicId, ...spec } = validate(
-      sourceSpec.pick({ name: true, endpoint: true }).extend({ topicId: uuid }),
+      sourceSpec.pick({ name: true, endpoint: true, intervalSeconds: true, connector: true }).extend({ topicId: uuid }),
       body,
     );
     const config = this.config.discovery;
     const validated = await validateSource(config, new SecureFeedHttp(config.maxBytes), sourceSpec.parse(spec)).catch(
       () => {
-        throw conflict('Use a reachable public HTTPS RSS or Atom feed.');
+        throw conflict('Use a reachable public HTTPS RSS, Atom or JSON Feed endpoint.');
       },
     );
     return change(this.db, req, 'source.validated', topicId, async (tx) => {
@@ -211,6 +223,47 @@ export class CatalogController {
       await markRadarDue(tx, topicId);
       return { id: source.id };
     });
+  }
+
+  @Patch('sources/:id/schedule')
+  schedule(@Req() req: AuthenticatedRequest, @Param('id') raw: string, @Body() body: unknown) {
+    const id = validate(uuid, raw);
+    const spec = validate(
+      z
+        .strictObject({
+          intervalSeconds: z.number().int().min(60).max(86400).optional(),
+          sync: z.literal(true).optional(),
+        })
+        .refine((v) => !!v.intervalSeconds || !!v.sync),
+      body,
+    );
+    return change(
+      this.db,
+      req,
+      spec.sync ? 'source.requested' : 'source.interval',
+      id,
+      async (tx) => {
+        const row = await tx('jarvis_sources').where({ id }).forUpdate().first();
+        if (!row || (spec.sync && row.status !== 'active')) throw conflict('Choose an active source.');
+        const due =
+          spec.sync && +row.next_poll_at > Date.now() && !(row.lease_expires_at && +row.lease_expires_at > Date.now());
+        if (spec.sync) {
+          const job = await tx('jarvis_job_schedules').where({ name: 'discovery' }).forUpdate().first();
+          if (!job?.enabled) throw conflict('Enable article polling in Background Jobs first.');
+          if (+job.next_at > Date.now())
+            await tx('jarvis_job_schedules').where({ name: 'discovery' }).update({ next_at: new Date() });
+        }
+        if (due || spec.intervalSeconds)
+          await tx('jarvis_sources')
+            .where({ id })
+            .update({
+              ...(due && { next_poll_at: new Date() }),
+              ...(spec.intervalSeconds && { poll_interval_seconds: spec.intervalSeconds }),
+              updated_at: new Date(),
+            });
+      },
+      spec,
+    );
   }
 
   @Patch('sources/:id')

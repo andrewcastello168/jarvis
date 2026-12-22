@@ -85,7 +85,18 @@ test('no privileged registration, one verified bootstrap even with simultaneous 
 });
 
 test('RBAC applies on every request and role changes, suspension and revocation invalidate existing sessions', async () => {
-  for (const path of ['overview', 'users', 'topics', 'sources', 'ai', 'system', 'jobs', 'audit', 'usage', 'integrations']) {
+  for (const path of [
+    'overview',
+    'users',
+    'topics',
+    'sources',
+    'ai',
+    'system',
+    'jobs',
+    'audit',
+    'usage',
+    'integrations',
+  ]) {
     await request(member, '/admin/' + path, 'GET', undefined, 403);
     await request(owner, '/admin/' + path);
   }
@@ -104,7 +115,7 @@ test('RBAC applies on every request and role changes, suspension and revocation 
   member = await login('member');
   assert.equal((await request(admin, '/admin/users?q=member')).length, 1);
   const refused = (await request(owner, '/admin/audit?q=user.updated')).find(
-    row => row.actor_id === admin.userId && row.target === owner.userId,
+    (row) => row.actor_id === admin.userId && row.target === owner.userId,
   );
   assert.deepEqual(refused.detail, { result: 'denied' });
   await change(owner, admin, { role: 'user' });
@@ -404,12 +415,22 @@ test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates gra
     challenge,
     revoked = false,
     expired = false;
-  const access = secret(), refresh = secret(), rotated = secret();
-  let rotations = 0, temporaryFailure = true;
+  const access = secret(),
+    refresh = secret(),
+    rotated = secret();
+  let rotations = 0,
+    temporaryFailure = true;
   const adapter = new LapseOAuth(
     settings.plugins.oauth,
     settings.plugins.key,
-    async (issuer, path, _signal, bearer, body) => {
+    async (issuer, path, _signal, bearer, body, basic) => {
+      if (body) {
+        assert.equal(
+          Buffer.from(basic, 'base64').toString(),
+          settings.plugins.oauth.client + ':' + settings.plugins.oauth.secret,
+        );
+        assert.equal(body.has('client_secret'), false);
+      }
       calls++;
       assert.equal(issuer, 'https://lapse.example');
       if (path === '/oauth/token') {
@@ -440,14 +461,38 @@ test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates gra
       if (path === '/integrations/v1/identity')
         return {
           status: 200,
-          data: { sub: 'private-subject', iss: issuer, aud: 'urn:lapse:integrations:v1', scope: 'items:read' },
+          data: { subject: 'private-subject', issuer },
         };
       if (expired) return { status: 401 };
       if (temporaryFailure) {
         temporaryFailure = false;
         return { status: 503 };
       }
-      return { status: 200, data: { items: [], total: 0, hasMore: false } };
+      const url = new URL(issuer + path);
+      assert.equal(url.searchParams.get('kind'), 'EXPIRATION');
+      if (url.pathname === '/integrations/v1/categories')
+        return { status: 200, data: { items: [{ id: 82, name: 'Subscriptions' }], nextCursor: null } };
+      if (url.searchParams.has('from')) assert.equal(url.searchParams.get('categoryId'), '82');
+      return {
+        status: 200,
+        data: {
+          items: [
+            {
+              id: randomUUID(),
+              version: 'a'.repeat(64),
+              itemKind: 'EXPIRATION',
+              name: 'Subscription',
+              category: null,
+              expiryType: 'RECURRING',
+              effectiveExpiryDate: '2027-01-01',
+              renewalMode: 'MANUAL',
+              canRenew: true,
+              notes: 'private',
+            },
+          ],
+          nextCursor: null,
+        },
+      };
     },
   );
   const service = new PluginService(db, settings, adapter);
@@ -457,6 +502,9 @@ test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates gra
     challenge = url.searchParams.get('code_challenge');
     return url.searchParams.get('state');
   };
+  const mismatch = await link();
+  assert.equal(await service.callback(mismatch, 'code', 'https://wrong.example'), false);
+  assert.equal(await service.callback(mismatch, 'code', settings.plugins.oauth.origin), false);
   const denied = await link();
   assert.equal(await service.callback(denied), false);
   assert.equal(await service.callback(denied, 'code'), false);
@@ -466,9 +514,12 @@ test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates gra
   assert.equal(await service.callback(cancelled, 'code'), false);
   assert.equal(calls, 0);
   const state = await link();
-  const results = await Promise.all([service.callback(state, 'code'), service.callback(state, 'code')]);
+  const results = await Promise.all([
+    service.callback(state, 'code', settings.plugins.oauth.origin),
+    service.callback(state, 'code', settings.plugins.oauth.origin),
+  ]);
   assert.deepEqual(results.sort(), [false, true]);
-  assert.equal(await service.callback(state, 'code'), false);
+  assert.equal(await service.callback(state, 'code', settings.plugins.oauth.origin), false);
   assert.equal(await service.canRead(admin.userId), false);
   assert.ok(await service.canRead(owner.userId));
   assert.equal(
@@ -486,6 +537,17 @@ test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates gra
     );
   assert.equal((await read()).state, 'failed');
   assert.equal((await read()).state, 'succeeded');
+  const parse = require('../dist/plugins/routing').parseTool;
+  const targeted = await service.run(
+    owner.userId,
+    randomUUID(),
+    parse('Which subscriptions renew this month?', '2027-01-01', true),
+    { origin: 'manual' },
+    AbortSignal.timeout(3000),
+  );
+  assert.equal(targeted.state, 'succeeded');
+  assert.equal(targeted.result.items[0].renewalMode, 'MANUAL');
+  assert.ok(!JSON.stringify(targeted).includes('private'));
   assert.equal(rotations, 1);
   const toggle = (who, enabled, status) => request(who, '/admin/integrations/lapse', 'PUT', { enabled }, status);
   await toggle(admin, false, 403);
@@ -507,7 +569,7 @@ test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates gra
     (await db('jarvis_plugin_connections').where({ user_id: owner.userId }).first()).credential_ciphertext,
     null,
   );
-  assert.ok(await service.callback(await link(), 'code'));
+  assert.ok(await service.callback(await link(), 'code', settings.plugins.oauth.origin));
   expired = true;
   assert.equal((await read()).state, 'failed');
   assert.equal(await service.canRead(owner.userId), false);
@@ -569,5 +631,239 @@ test('V2 actual scheduler timer dispatches 07:13 in Jakarta and New York with co
     await scheduler.onModuleDestroy();
     config.proactive.enabled = false;
     t.mock.timers.reset();
+  }
+});
+
+test('consumer provider discovery, test inference, safe fallback, ledger and retirement', async (t) => {
+  const model = {
+    id: 'vendor/test-id',
+    name: 'Test model',
+    enabled: true,
+    streaming: false,
+    structuredOutput: true,
+    maxInputTokens: 4096,
+    maxOutputTokens: 512,
+    timeoutMs: 3000,
+    inputMicrosPerMillion: 1000,
+    outputMicrosPerMillion: 2000,
+  };
+  const path = '/admin/ai/providers/custom-team';
+  const key = secret();
+  const settings = {
+    name: 'Team',
+    enabled: true,
+    key,
+    models: [model],
+    options: { baseUrl: 'https://ai.example/v1', project: 'project', retries: 0 },
+  };
+  for (const baseUrl of [
+    'https://localhost/ai',
+    'https://10.0.0.1/v1',
+    'http://ai.example',
+    'https://ai.example/v1?token=secret',
+    'https://user:pass@ai.example',
+  ]) {
+    await request(owner, path, 'PUT', { ...settings, options: { baseUrl } }, 400);
+  }
+  await request(admin, path, 'PUT', settings, 403);
+  await request(owner, path, 'PUT', settings);
+  await request(
+    owner,
+    path,
+    'PUT',
+    { ...settings, key: undefined, options: { baseUrl: 'https://different.example/v1' } },
+    409,
+  );
+  assert.doesNotMatch(JSON.stringify(await request(owner, '/admin/ai')), new RegExp(key));
+  const calls = [];
+  let fault = 0;
+  const answer = 'Sensitive reply';
+  const transport = async (url, init) => {
+    assert.ok(url.startsWith('https://ai.example/v1/'));
+    assert.equal(init.headers.Authorization, 'Bearer ' + key);
+    assert.equal(init.headers['OpenAI-Project'], 'project');
+    assert.equal(init.redirect, 'error');
+    if (url.endsWith('/models')) return Response.json({ data: [{ id: model.id }, { id: key }] });
+    calls.push(JSON.parse(init.body));
+    if (fault) return Response.json({ error: { message: key } }, { status: fault });
+    return Response.json({
+      choices: [{ message: { content: answer } }],
+      usage: { prompt_tokens: 8, completion_tokens: 3 },
+    });
+  };
+  t.mock.method(require('../dist/discovery/http'), 'providerRequest', transport);
+  const backup = t.mock.method(global, 'fetch', async () =>
+    Response.json({ choices: [{ message: { content: 'Second model' } }] }),
+  );
+  const catalog = await request(owner, path + '/test', 'POST', {});
+  assert.deepEqual(catalog.ids, [model.id]);
+  const probe = { model: model.id, prompt: 'Sensitive prompt' };
+  await request(admin, path + '/prompt', 'POST', probe, 403);
+  const result = await request(owner, path + '/prompt', 'POST', probe);
+  assert.equal(result.text, answer);
+  assert.equal(result.usage.inputTokens, 8);
+  assert.ok(result.latency >= 0);
+  const assistant = '/admin/ai/routes/assistant_chat';
+  const previous = (await request(owner, '/admin/ai')).routes.assistant_chat;
+  await request(owner, assistant, 'PUT', { route: { provider: 'custom-team', model: model.id } });
+  const send = await app
+    .get(BrainService)
+    .chat(owner.userId, randomUUID(), [{ role: 'user', content: 'Hi' }], AbortSignal.timeout(3000));
+  const parts = [];
+  await send.execute(async (text) => parts.push(text));
+  assert.deepEqual(parts, [answer]);
+  assert.ok(!calls.at(-1).stream);
+  await request(owner, assistant, 'PUT', { route: previous ?? 'inherit' });
+  const route = {
+    provider: 'custom-team',
+    model: model.id,
+    temperature: 0.4,
+    maxOutputTokens: 128,
+    fallback: { provider: 'openai', model: 'test-structured' },
+  };
+  const edit = (value) => request(owner, '/admin/ai/routes/daily_briefing', 'PUT', { route: value });
+  await edit(route);
+  await request(owner, path, 'DELETE', {}, 409);
+  fault = 429;
+  const fallback = await complete(owner);
+  assert.equal(fallback.text, 'Second model');
+  assert.equal(fallback.model.provider, 'openai');
+  assert.equal(calls.at(-1).temperature, 0.4);
+  assert.equal(calls.at(-1).max_tokens, 128);
+  fault = 503;
+  await assert.rejects(complete(owner), { code: 'PROVIDER_UNAVAILABLE' });
+  assert.equal(backup.mock.callCount(), 1);
+  const logs = await request(owner, '/admin/ai/logs');
+  assert.ok(logs.some((x) => x.purpose === 'provider_probe' && x.output_tokens === 3 && x.latency !== null));
+  assert.ok(logs.some((x) => x.error_code === 'PROVIDER_BUSY'));
+  assert.doesNotMatch(JSON.stringify([logs, await request(owner, '/admin/audit')]), new RegExp(key + '|Sensitive'));
+  await edit('inherit');
+  await request(owner, path, 'DELETE', {});
+  assert.equal((await db('jarvis_providers').where({ key: 'custom-team' }).first()).credential, null);
+  assert.ok((await request(owner, '/admin/ai/logs')).some((row) => row.provider_key === 'custom-team'));
+});
+
+test('public JSON Feed preserves attribution and dates, rejects invalid items and schedules once', async (t) => {
+  const { parseFeed } = require('../dist/discovery/connectors');
+  const data = {
+    version: 'https://jsonfeed.org/version/1.1',
+    title: 'Independent feed',
+    items: [
+      {
+        id: '1',
+        url: 'https://journal.example/json/story',
+        title: 'Research',
+        content_text: 'Abstract',
+        date_published: '2026-04-02T22:41:00Z',
+        image: 'https://journal.example/thumb.png',
+      },
+      { id: '2', url: 'javascript:alert(1)', title: 'Invalid' },
+      { id: '3', url: 'https://journal.example/no-date', title: 'Another story' },
+    ],
+  };
+  const url = new URL('https://journal.example/json');
+  const body = JSON.stringify(data);
+  const parsed = parseFeed(body, url, false);
+  assert.equal(parsed.kind, 'jsonfeed');
+  assert.equal(parsed.items.length, 2);
+  assert.equal(parsed.items[0].publishedAt.toISOString(), '2026-04-02T22:41:00.000Z');
+  assert.equal(parsed.items[1].publishedAt, null);
+  assert.equal(parsed.items[0].content, null);
+  assert.equal(parsed.items[0].image.url, data.items[0].image);
+  const { SecureFeedHttp } = require('../dist/discovery/http');
+  t.mock.method(SecureFeedHttp.prototype, 'fetch', async () => ({ url, status: 200, body }));
+  const { id: topicId } = await db('jarvis_topics').first('id');
+  const { id } = await request(
+    admin,
+    '/admin/sources',
+    'POST',
+    { connector: 'jsonfeed', endpoint: url.href, topicId, intervalSeconds: 900 },
+    201,
+  );
+  const schedule = '/admin/sources/' + id + '/schedule';
+  await request(admin, schedule, 'PATCH', { intervalSeconds: 600 });
+  await db('jarvis_sources')
+    .where({ id })
+    .update({ next_poll_at: new Date(Date.now() + 1000000) });
+  const sync = () => request(admin, schedule, 'PATCH', { sync: true });
+  await sync();
+  const source = await db('jarvis_sources').where({ id }).first();
+  assert.equal(source.poll_interval_seconds, 600);
+  assert.ok(+source.next_poll_at <= Date.now());
+  await sync();
+  assert.equal(+(await db('jarvis_sources').where({ id }).first()).next_poll_at, +source.next_poll_at);
+});
+
+test('memory pause hides recall and bulk clear is owner scoped, password rotation revokes all sessions', async () => {
+  const user = await signup('memorychecks');
+  const data = { content: 'I like mountain climbing', kind: 'preference' };
+  const other = await request(owner, '/memories', 'POST', data, 201);
+  await request(user, '/memories', 'POST', data, 201);
+  const context = app.get(require('../dist/assistant/context').ContextService);
+  const recall = () => context.retrieve(user.userId, 'mountain climbing');
+  assert.ok((await recall()).some((x) => x.source === 'memory'));
+  await request(user, '/preferences', 'PATCH', { privacy: { personalMemory: false } });
+  assert.equal((await recall()).length, 0);
+  await request(user, '/memories', 'DELETE', {}, 400);
+  await request(user, '/memories', 'DELETE', { confirm: 'CLEAR' }, 204);
+  assert.equal((await request(user, '/memories')).items.length, 0);
+  assert.equal((await request(owner, '/memories/' + other.id)).content, data.content);
+  const second = await login('memorychecks');
+  const replacement = secret();
+  await request(user, '/account/password', 'PUT', { current: secret(), password: replacement }, 403);
+  await request(user, '/account/password', 'PUT', { current: password, password: replacement }, 204);
+  await request(second, '/auth/me', 'GET', undefined, 401);
+  await request(null, '/auth/login', 'POST', { email: 'memorychecks@example.test', password: replacement });
+});
+
+test('owner can set Lapse issuer and rotate encrypted client credentials without publishing a connection', async () => {
+  config.plugins.key = randomBytes(32);
+  const spec = {
+    origin: 'https://auth.example',
+    client: 'jarvis',
+    redirect: 'https://api.example/plugins/lapse/callback',
+    secret: randomBytes(32).toString('base64url'),
+  };
+  const url = '/admin/integrations/lapse/config';
+  await request(admin, url, 'PUT', spec, 403);
+  await request(owner, url, 'PUT', { ...spec, origin: 'https://127.0.0.1' }, 409);
+  await request(owner, url, 'PUT', spec);
+  const state = await request(owner, '/admin/integrations');
+  assert.equal(state.configured, true);
+  assert.equal(state.origin, spec.origin);
+  assert.equal((await request(owner, '/plugins/lapse')).connected, false);
+  assert.doesNotMatch(
+    JSON.stringify([state, await db('jarvis_system'), await db('jarvis_admin_audit')]),
+    new RegExp(spec.secret),
+  );
+});
+
+test('reader restricts classification to source topics and summaries to publisher sentences', async (t) => {
+  const article = await db('jarvis_articles').where({ canonical_url: 'https://journal.example/forest' }).first();
+  const path = '/discovery/articles/' + article.id;
+  const excerpt = 'One green tree. An interview on photography.';
+  await db('jarvis_articles').where({ id: article.id }).update({ excerpt });
+  const brain = app.get(BrainService);
+  t.mock.method(brain, 'complete', async ({ purpose, structured, messages }) => {
+    const args = JSON.parse(messages[1].content);
+    if (purpose === 'article_summary') {
+      assert.deepEqual(args, ['One green tree.', 'An interview on photography.']);
+      assert.ok(!structured.validate({ sentences: [9] }));
+      return { structured: { sentences: [1, 1] } };
+    }
+    assert.equal(purpose, 'article_classification');
+    assert.ok(!structured.validate({ topics: [-1] }));
+    assert.ok(!structured.validate({ topics: [args.topics.length] }));
+    return { structured: { topics: [0] } };
+  });
+  assert.equal((await request(owner, path + '/summary', 'POST', {})).summary, 'An interview on photography.');
+  const result = await request(owner, path + '/classify', 'POST', {});
+  assert.equal(result.topics.length, 1);
+  assert.ok(await db('jarvis_topics').where({ name: result.topics[0], paused: false }).first());
+});
+
+test('production rejects all isolated integration switches', () => {
+  for (const key of ['JARVIS_LAPSE_MODE', 'JARVIS_WEB_SEARCH_MODE', 'JARVIS_PUSH_MODE', 'JARVIS_AI_MODE']) {
+    assert.throws(() => readConfig({ NODE_ENV: 'production', JARVIS_JWT_SECRET: secret(), [key]: 'mock' }));
   }
 });

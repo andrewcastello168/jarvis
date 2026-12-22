@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { ArrowUp, ArrowUpRight, AudioLines, RotateCcwClock as HistoryIcon, Orbit, Plus, Square } from '../icons';
+import { ArrowUp, ArrowUpRight, AudioLines, RotateCcwClock as HistoryIcon, Plus, Square } from '../icons';
 import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { useConversation } from '../assistant-session';
@@ -11,7 +11,7 @@ import { font, space } from '../theme';
 import { useAiResource } from './ai';
 import { PluginCard } from './plugin-activity';
 import { MarkdownResponse } from './markdown';
-import { Button, Copy, Display, IconButton, Label, LoadingView, Notice, PageHeading, Screen, Tag, useTactile } from '../ui';
+import { Button, Copy, Display, IconButton, Label, LoadingView, Notice, PageHeading, Screen, useTactile } from '../ui';
 
 export function Assistant() {
   const router = useRouter();
@@ -49,27 +49,20 @@ export function Assistant() {
       {pending ? <IconButton icon={Square} label="Stop generation" filled onPress={chat.stop} disabled={!chat.busy} /> :
         <IconButton icon={ArrowUp} label="Send message" filled disabled={!canSend} onPress={send} />}
     </View>
-    <Copy tone="muted" style={styles.composerNote}>{chat.chat?.archivedAt ? 'Archived conversation' : 'Saved to your JARVIS account'}</Copy>
+
   </View>;
 
   const headerActions = <View style={[styles.headerActions, compactHeader && styles.compactActions]}>
-    <IconButton icon={Plus} label="Start new conversation" disabled={!chat.id || chat.busy}
+    <IconButton plain icon={Plus} label="Start new conversation" disabled={!chat.id || chat.busy}
       onPress={() => { router.replace('/assistant'); setPrompt(''); }} />
-    <IconButton icon={HistoryIcon} label="Conversation history" onPress={() => router.push('/history')} />
-    <IconButton icon={AudioLines} label="Open Voice Mode" onPress={() =>
+    <IconButton plain icon={HistoryIcon} label="Conversation history" onPress={() => router.push('/history')} />
+    <IconButton plain icon={AudioLines} label="Open Voice Mode" onPress={() =>
       router.push(chat.chat?.channel === 'voice' ? { pathname: '/voice', params: { conversationId: chat.chat.id } } : '/voice')} />
   </View>;
   return <Screen footer={composer} followContent={conversations.length > 0}>
-    <PageHeading title="Assistant" description={chat.chat?.title ?? "A space to think things through."}
+    <PageHeading title="Assistant" description={chat.chat?.title}
       action={compactHeader ? undefined : headerActions} />
     {compactHeader && headerActions}
-    <View style={styles.context}>
-      <Tag>{metadata.data?.mode === 'mock' ? 'Local simulation' : 'Saved chat'}</Tag>
-      <View style={styles.contextHint}>
-        <Orbit size={14} color={colors.accent} />
-        <Copy tone="muted" style={{ fontSize: 12 }}>{account?.preferences.privacy.personalization === false ? 'Current message only' : 'Personal context allowed'}</Copy>
-      </View>
-    </View>
     {chat.sources.length > 0 && <Copy tone="muted" style={{ marginTop: 10, fontSize: 12 }}>
       Used context from {chat.sources.map(source => source === 'radar' ? 'Radar' : source).join(', ')}.
     </Copy>}
@@ -86,20 +79,21 @@ export function Assistant() {
     {chat.loading && <LoadingView />}
     {chat.chat?.archivedAt && <Notice text="Restore this conversation from History to reply." />}
     {chat.hasOlder && <Button kind="quiet" label="Load earlier messages" onPress={() => void chat.loadOlder()} />}
+    {metadata.data?.access==='byok'&&metadata.data.allowByok&&<Button kind="quiet" label="Personal API key" onPress={()=>router.push('/preference/models')} />}
     {(metadata.error || metadata.data?.available === false) && <View style={styles.serviceNote}>
-      <Notice danger text={metadata.error || (metadata.data?.localPlugins ? 'The AI provider is unavailable. Connected apps can still answer supported requests.' : 'The AI provider is unavailable.')} />
+      <Notice danger text={metadata.error || (metadata.data?.access==='byok'&&!metadata.data.hasKey ? 'Add your personal key to start a conversation.' : metadata.data?.localPlugins ? 'The AI provider is unavailable. Connected apps can still answer supported requests.' : 'Assistant isn’t connected. Ask the workspace owner to set up AI Engine in Admin.')} />
       <Button kind="outline" label="Check provider again" onPress={metadata.retry} />
     </View>}
     {metadata.data?.mode === 'inferhub' && <View style={styles.serviceNote}>
       <Copy tone="muted" style={{ fontSize: 12 }}>InferHub and its upstream services process messages and any permitted context used by Assistant.</Copy>
     </View>}
     {!chat.loading && !chat.error && conversations.length === 0 ? <View style={styles.empty}>
-      <View style={[styles.emptyMark, { backgroundColor: colors.accentWash, borderColor: colors.border }]}><OrbitMark size={43} /></View>
+      <OrbitMark size={54}/>
       <Display size={39}>What’s on your mind?</Display>
-      <Copy tone="muted">Start with a question or try one of these prompts.</Copy>
+
       <View style={styles.suggestions}>
         {suggestions.map(label => <Pressable key={label} accessibilityRole="button" onPress={() => { tactile(); setPrompt(label); input.current?.focus(); }}
-          style={({ pressed }) => [styles.suggestion, { borderColor: colors.border, backgroundColor: pressed ? colors.raised : colors.surface }]}>
+          style={({ pressed }) => [styles.suggestion, { borderColor: colors.border, backgroundColor: pressed ? colors.raised : 'transparent' }]}>
           <Copy weight="semibold" style={{ flex: 1 }}>{label}</Copy>
           <ArrowUpRight size={16} color={colors.accent} strokeWidth={1.7} />
         </Pressable>)}
@@ -142,10 +136,10 @@ const styles = StyleSheet.create({
   compactActions: { marginTop: -8, marginBottom: 8 },
   context: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
   contextHint: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  empty: { alignItems: 'flex-start', gap: 12, marginTop: 36 },
+  empty: { alignItems: 'center', gap: 12, marginTop: 36 },
   emptyMark: { width: 70, height: 70, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: 1, marginBottom: 2 },
   suggestions: { width: '100%', gap: 7, marginTop: 9 },
-  suggestion: { minHeight: 47, borderWidth: 1, borderRadius: 13, paddingHorizontal: 13, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  suggestion: { minHeight: 58, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: 3, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
   composer: { gap: 4 },
   composerBox: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, borderWidth: 1, borderRadius: 17, padding: 5 },
   composerInput: { flex: 1, minWidth: 0, minHeight: 44, maxHeight: 108, paddingVertical: 11, paddingHorizontal: 10, fontFamily: font.medium, fontSize: 16 },

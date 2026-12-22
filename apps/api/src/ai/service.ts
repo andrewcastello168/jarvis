@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { Target } from '../admin/runtime';
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
@@ -9,16 +11,27 @@ import { InferHubProvider, MockProvider } from './providers';
 
 export const AI_PROVIDER_OVERRIDE = Symbol('AI_PROVIDER_OVERRIDE');
 
-type EngineInput = { userId: string; requestId: string; purpose: Purpose; messages: Message[]; structured?: StructuredOutput; authorize?: () => Promise<boolean> };
+type EngineInput = {
+  userId: string;
+  requestId: string;
+  purpose: Purpose;
+  messages: Message[];
+  structured?: StructuredOutput;
+  authorize?: () => Promise<boolean>;
+};
 @Injectable()
 export class BrainService implements OnModuleInit {
   private readonly provider?: AiProvider;
   private readonly ledger: AiLedger;
 
-  constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    @Inject(AI_PROVIDER_OVERRIDE) override: AiProvider | null) {
+  constructor(
+    @Inject(DB) private readonly db: Knex,
+    @Inject(CONFIG) private readonly config: Config,
+    @Inject(AI_PROVIDER_OVERRIDE) override: AiProvider | null,
+  ) {
     const { mode, key } = config.ai;
-    this.provider = override ?? (mode === 'mock' ? new MockProvider() : mode === 'inferhub' ? new InferHubProvider(key) : undefined);
+    this.provider =
+      override ?? (mode === 'mock' ? new MockProvider() : mode === 'inferhub' ? new InferHubProvider(key) : undefined);
     this.ledger = new AiLedger(db, config.ai);
   }
 
@@ -37,10 +50,19 @@ export class BrainService implements OnModuleInit {
       available: !!provider?.available && !!route,
       provider: provider ? { name: provider.name, simulated: provider.simulated } : null,
       activeModel: route ?? null,
-      models: (selected ? this.config.management.models.filter(row => row.provider === selected.provider).map(row => row.model) : ai.models).filter(model => model.enabled).map(model => ({
-        id: model.id, name: model.name, streaming: model.streaming, structuredOutput: model.structuredOutput,
-        maxInputTokens: model.maxInputTokens, maxOutputTokens: model.maxOutputTokens,
-      })),
+      models: (selected
+        ? this.config.management.models.filter((row) => row.provider === selected.provider).map((row) => row.model)
+        : ai.models
+      )
+        .filter((model) => model.enabled)
+        .map((model) => ({
+          id: model.id,
+          name: model.name,
+          streaming: model.streaming,
+          structuredOutput: model.structuredOutput,
+          maxInputTokens: model.maxInputTokens,
+          maxOutputTokens: model.maxOutputTokens,
+        })),
     };
   }
 
@@ -56,15 +78,17 @@ export class BrainService implements OnModuleInit {
   private selected(purpose: Purpose) {
     const route = this.override(purpose);
     if (!route || route === 'off') return;
-    return this.config.management.models.find(row => row.provider === route.provider && row.model.id === route.model);
+    return this.config.management.models.find((row) => row.provider === route.provider && row.model.id === route.model);
   }
 
   route(purpose: Purpose) {
     if (this.override(purpose)) return this.selected(purpose)?.model;
     if (this.provider?.key === 'inferhub' && this.config.management.available) {
-      return this.config.management.models.find(row => row.provider === 'inferhub' && row.model.id === this.config.ai.routes[purpose])?.model;
+      return this.config.management.models.find(
+        (row) => row.provider === 'inferhub' && row.model.id === this.config.ai.routes[purpose],
+      )?.model;
     }
-    return this.config.ai.models.find(model => model.enabled && model.id === this.config.ai.routes[purpose]);
+    return this.config.ai.models.find((model) => model.enabled && model.id === this.config.ai.routes[purpose]);
   }
 
   canRun(purpose: Purpose) {
@@ -73,27 +97,60 @@ export class BrainService implements OnModuleInit {
 
   async permitted(userId: string, purpose: Purpose) {
     if (!this.config.management.available) return true;
-    const user = await this.db('jarvis_users').where({ id: userId, status: 'active' }).first('ai_access', 'personal_provider', 'personal_key');
+    const user = await this.db('jarvis_users')
+      .where({ id: userId, status: 'active' })
+      .first('ai_access', 'personal_provider', 'personal_key');
     const vendor = this.selected(purpose)?.provider ?? this.provider?.key;
-    return user?.ai_access === 'managed' || user?.ai_access === 'byok' && this.config.management.allowByok &&
-      !!user.personal_key && user.personal_provider === vendor;
+    return (
+      user?.ai_access === 'managed' ||
+      (user?.ai_access === 'byok' &&
+        this.config.management.allowByok &&
+        !!user.personal_key &&
+        user.personal_provider === vendor)
+    );
   }
 
   async accountMetadata(userId: string) {
     const info = this.metadata();
     if (!this.config.management.available) return info;
-    const row = await this.db('jarvis_users').where({ id: userId }).first('ai_access', 'personal_provider', 'personal_key','ai_requests','ai_tokens');
-    const managed = row.ai_access === 'managed' ? await this.db('jarvis_token_usage').where({user_id:userId,access_mode:'managed'})
-      .whereRaw("created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'")
-      .first(this.db.raw('count(*) as requests, coalesce(sum(input_tokens+output_tokens),0) as tokens')) : undefined;
+    const row = await this.db('jarvis_users')
+      .where({ id: userId })
+      .first('ai_access', 'personal_provider', 'personal_key', 'ai_requests', 'ai_tokens');
+    const managed =
+      row.ai_access === 'managed'
+        ? await this.db('jarvis_token_usage')
+            .where({ user_id: userId, access_mode: 'managed' })
+            .whereRaw("created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'")
+            .first(this.db.raw('count(*) as requests, coalesce(sum(input_tokens+output_tokens),0) as tokens'))
+        : undefined;
     const provider = this.selected('assistant_chat')?.provider ?? this.provider?.key;
-    const allowed = row.ai_access === 'managed' || row.ai_access === 'byok' && this.config.management.allowByok &&
-      !!row.personal_key && row.personal_provider === provider;
-    return { ...info, available: info.available && allowed, access: row.ai_access,
-      ...(managed && {daily:{requests:Number(managed.requests),tokens:Number(managed.tokens),
-        requestLimit:row.ai_requests,tokenLimit:row.ai_tokens}}), personalProvider: row.personal_provider,
-      allowByok: this.config.management.allowByok, hasKey: !!row.personal_key,
-      providers: [...new Set(this.config.management.models.map(model => model.provider))] };
+    const allowed =
+      row.ai_access === 'managed' ||
+      (row.ai_access === 'byok' &&
+        this.config.management.allowByok &&
+        !!row.personal_key &&
+        row.personal_provider === provider);
+    return {
+      ...info,
+      available: info.available && allowed,
+      access: row.ai_access,
+      ...(managed && {
+        daily: {
+          requests: Number(managed.requests),
+          tokens: Number(managed.tokens),
+          requestLimit: row.ai_requests,
+          tokenLimit: row.ai_tokens,
+        },
+      }),
+      personalProvider: row.personal_provider,
+      allowByok: this.config.management.allowByok,
+      hasKey: !!row.personal_key,
+      providers: [
+        ...new Set(
+          this.config.management.models.map((model) => model.provider).filter((id) => !id.startsWith('custom-')),
+        ),
+      ],
+    };
   }
 
   chat(userId: string, requestId: string, messages: Message[], signal: AbortSignal) {
@@ -102,44 +159,85 @@ export class BrainService implements OnModuleInit {
 
   async complete(input: EngineInput, signal: AbortSignal) {
     const run = await this.prepare(input, false, signal);
-    return { ...await run.execute(), model: run.model };
+    return { ...(await run.execute()), model: run.model };
   }
 
-  private async prepare(input: EngineInput, streaming: boolean, signal: AbortSignal) {
+  async probe(userId: string, requestId: string, target: Target, prompt: string) {
+    const run = await this.prepare(
+      { userId, requestId, purpose: 'provider_probe', messages: [{ role: 'user', content: prompt }] },
+      false,
+      AbortSignal.timeout(120000),
+      target,
+    );
+    return { model: run.model, ...(await run.execute()) };
+  }
+
+  private async prepare(input: EngineInput, streaming: boolean, signal: AbortSignal, forced?: Target) {
     if (this.config.management.available) await refreshManagement(this.db, this.config);
-    const model = this.route(input.purpose);
-    const selected = this.selected(input.purpose);
+    const route = this.override(input.purpose);
+    const params = route && route !== 'off' && input.purpose !== 'provider_probe' ? route : undefined;
+    const selected = forced
+      ? this.config.management.models.find((row) => row.provider === forced.provider && row.model.id === forced.model)
+      : this.selected(input.purpose);
+    const base = forced ? selected?.model : this.route(input.purpose);
+    const model = base && {
+      ...base,
+      maxOutputTokens: Math.min(base.maxOutputTokens, params?.maxOutputTokens ?? base.maxOutputTokens),
+    };
     let provider = this.provider;
     let access: string | undefined;
     if (this.config.management.available) {
-      const user = await this.db('jarvis_users').where({ id: input.userId, status: 'active' }).first('ai_access', 'personal_provider', 'personal_key');
+      const user = await this.db('jarvis_users')
+        .where({ id: input.userId, status: 'active' })
+        .first('ai_access', 'personal_provider', 'personal_key');
       if (!user || user.ai_access === 'disabled') throw new AiFailure('PROVIDER_UNAVAILABLE', true);
       access = user.ai_access;
+      if (input.purpose === 'provider_probe' && access !== 'managed') throw new AiFailure('PROVIDER_UNAVAILABLE', true);
       const vendor = selected?.provider ?? provider?.key;
-      const managed = selected ?? this.config.management.models.find(row => row.provider === vendor && row.model.id === model?.id);
+      const managed =
+        selected ?? this.config.management.models.find((row) => row.provider === vendor && row.model.id === model?.id);
       try {
         if (access === 'byok') {
-          if (!this.config.management.allowByok || !user.personal_key || !vendor || user.personal_provider !== vendor) throw Error();
+          if (!this.config.management.allowByok || !user.personal_key || !vendor || user.personal_provider !== vendor)
+            throw Error();
           provider = managedProvider(this.config, vendor, user.personal_key, input.userId);
-        } else if (managed) provider = managedProvider(this.config, managed.provider, managed.credential);
-      } catch { throw new AiFailure('PROVIDER_UNAVAILABLE', true); }
+        } else if (managed)
+          provider = managedProvider(this.config, managed.provider, managed.credential, undefined, {
+            ...managed.options,
+            temperature: params?.temperature ?? managed.options?.temperature,
+          });
+      } catch {
+        throw new AiFailure('PROVIDER_UNAVAILABLE', true);
+      }
     }
     if (!provider?.available || !model) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
-    if ((streaming && !model.streaming) || (input.structured && !model.structuredOutput)) {
+    if (input.structured && !model.structuredOutput) {
       throw new AiFailure('MODEL_CAPABILITY', true);
     }
     const schemaBytes = input.structured ? Buffer.byteLength(JSON.stringify(input.structured.schema)) + 32 : 0;
-    const inputBound = 32 + schemaBytes + input.messages.reduce((sum, message) => sum + Buffer.byteLength(message.content) + 16, 0);
+    const inputBound =
+      32 + schemaBytes + input.messages.reduce((sum, message) => sum + Buffer.byteLength(message.content) + 16, 0);
     if (!input.messages.length || inputBound > model.maxInputTokens) throw new AiFailure('INPUT_LIMIT', true);
     if (signal.aborted) throw new AiFailure('AI_CANCELLED', true);
-    const reservation = await this.ledger.reserve(input.userId, input.requestId, input.purpose, provider, model, access);
+    const policyVersion = this.config.management.version;
+    const reservation = await this.ledger.reserve(
+      input.userId,
+      input.requestId,
+      input.purpose,
+      provider,
+      model,
+      access,
+    );
     const request = { model, messages: input.messages, structured: input.structured };
     const deadline = AbortSignal.timeout(model.timeoutMs);
     const combined = AbortSignal.any([signal, deadline]);
 
+    const identity = { provider: provider.key, id: model.id };
     return {
-      model: { provider: provider.key, id: model.id },
-      execute: async (delta?: (text: string, signal: AbortSignal) => Promise<void>) => {
+      model: identity,
+      execute: async (
+        delta?: (text: string, signal: AbortSignal) => Promise<void>,
+      ): Promise<{ text: string; structured: unknown; usage: Awaited<ReturnType<AiLedger['settle']>> }> => {
         let usage: TokenUsage | undefined;
         let text = '';
         let bytes = 0;
@@ -154,14 +252,17 @@ export class BrainService implements OnModuleInit {
         };
         try {
           combined.throwIfAborted();
-          if (input.authorize && !await input.authorize()) throw new AiFailure('AI_CANCELLED', true);
+          if (input.authorize && !(await input.authorize())) throw new AiFailure('AI_CANCELLED', true);
           combined.throwIfAborted();
           dispatched = true;
-          if (streaming) {
+          if (streaming && model.streaming) {
             for await (const event of provider.stream(request, combined)) {
               combined.throwIfAborted();
               if (event.type === 'usage') {
-                usage = { ...usage, ...Object.fromEntries(Object.entries(event.usage).filter(([, value]) => value !== undefined)) };
+                usage = {
+                  ...usage,
+                  ...Object.fromEntries(Object.entries(event.usage).filter(([, value]) => value !== undefined)),
+                };
                 continue;
               }
               append(event.text);
@@ -171,15 +272,23 @@ export class BrainService implements OnModuleInit {
             const result = await provider.complete(request, combined);
             usage = result.usage;
             append(result.text);
+            combined.throwIfAborted();
+            if (delta && streaming) await delta(result.text, combined);
           }
           combined.throwIfAborted();
-          if (!text.trim() || (usage?.inputTokens ?? 0) > model.maxInputTokens ||
-            (usage?.outputTokens ?? 0) > model.maxOutputTokens) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+          if (
+            !text.trim() ||
+            (usage?.inputTokens ?? 0) > model.maxInputTokens ||
+            (usage?.outputTokens ?? 0) > model.maxOutputTokens
+          )
+            throw new AiFailure('INVALID_PROVIDER_RESPONSE');
           if (input.structured) {
             try {
               structured = JSON.parse(text);
               if (!input.structured.validate(structured)) throw new Error();
-            } catch { throw new AiFailure('INVALID_PROVIDER_RESPONSE'); }
+            } catch {
+              throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+            }
           }
         } catch (error) {
           const unbilled = !dispatched || (error instanceof AiFailure && error.unbilled && !text);
@@ -187,9 +296,43 @@ export class BrainService implements OnModuleInit {
           else if (deadline.aborted) failure = new AiFailure('AI_TIMEOUT', unbilled);
           else if (error instanceof AiFailure) failure = error;
           else failure = new AiFailure('PROVIDER_UNAVAILABLE', unbilled);
-          outcome = failure.code === 'AI_CANCELLED' ? 'cancelled' : failure.code === 'AI_TIMEOUT' ? 'timed_out' : 'failed';
+          outcome =
+            failure.code === 'AI_CANCELLED' ? 'cancelled' : failure.code === 'AI_TIMEOUT' ? 'timed_out' : 'failed';
         }
-        const accounting = await this.ledger.settle(reservation.id, reservation.reserved, reservation.minimum, model, outcome, usage, failure);
+        const accounting = await this.ledger.settle(
+          reservation.id,
+          reservation.reserved,
+          reservation.minimum,
+          model,
+          outcome,
+          usage,
+          failure,
+        );
+        // Only retry a definitely unbilled refusal before output. Never redirect a personal key.
+        if (
+          failure?.unbilled &&
+          !usage &&
+          !text &&
+          !forced &&
+          access === 'managed' &&
+          params?.fallback &&
+          ['PROVIDER_AUTH', 'PROVIDER_BUSY', 'PROVIDER_MODEL', 'PROVIDER_BALANCE', 'PROVIDER_UNAVAILABLE'].includes(
+            failure.code,
+          ) &&
+          !signal.aborted &&
+          this.override(input.purpose) === route
+        ) {
+          await refreshManagement(this.db, this.config);
+          if (policyVersion !== this.config.management.version) throw failure;
+          const attempt = await this.prepare(
+            { ...input, requestId: randomUUID() },
+            streaming,
+            combined,
+            params.fallback,
+          );
+          Object.assign(identity, attempt.model);
+          return attempt.execute(delta);
+        }
         if (failure) throw failure;
         return { text, structured, usage: accounting };
       },

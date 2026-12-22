@@ -154,6 +154,19 @@ export class MemoryService {
       .update({ context_suppressed: true });
   }
 
+  async clear(userId:string) {
+    await this.db.transaction(async tx=>{
+      await lockOwner(tx,userId);
+      await tx('jarvis_messages').where({user_id:userId}).whereIn('extraction_state',['pending','processing'])
+        .update({extraction_state:'skipped',extraction_after:null});
+      const entries=tx('jarvis_memories').where({user_id:userId});
+      const ids=await entries.clone().pluck('id');
+      for(let i=0;i<ids.length;i+=500) await this.suppressMessages(tx,userId,ids.slice(i,i+500));
+      await tx('jarvis_memory_provenance').where({user_id:userId}).delete();
+      await entries.update({body:null,status:'superseded',origin:'deleted',proposed_action:null,confirmed_at:null,expires_at:null,updated_at:new Date()});
+    });
+  }
+
   async remove(userId: string, id: string) {
     await this.db.transaction(async tx => {
       await lockOwner(tx, userId);
@@ -193,7 +206,7 @@ export class MemoryService {
     const privacy = await privacyFor(tx, userId, true);
     if (!match || output.action === 'SKIP' || output.evidence !== match.evidence ||
       (output.action === 'ARCHIVE') !== match.archiveRequested ||
-      privacy.automaticMemory !== true || privacy.personalization === false) return;
+      privacy.personalMemory===false || privacy.automaticMemory !== true || privacy.personalization === false) return;
     const owner = tx<MemoryRow>('jarvis_memories').where({ user_id: userId });
     const identity = memoryIdentity(userId, match.kind, match.evidence, match.key);
     const related = await owner.clone().where(builder => {

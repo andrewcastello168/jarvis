@@ -1,4 +1,7 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { providerOptions, bases } from '../ai/providers';
+import { AiFailure } from '../ai/contracts';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
 import { BrainService } from '../ai/service';
@@ -7,13 +10,14 @@ import { AccessGuard } from '../auth';
 import { CONFIG, DB, type Config } from '../config';
 import { type AuthenticatedRequest, validate } from '../http';
 import { AdminGuard, change } from './access';
-import { credential, managedProvider, readModel, vendors, type Route } from './runtime';
+import { credential, managedProvider, readModel, vendorId, vendors, type Route } from './runtime';
 import { conflict, denied, seal } from './security';
 
 const providerInput = z.strictObject({
   name: z.string().trim().min(1).max(80),
   enabled: z.boolean(),
   key: credential.optional(),
+  options: providerOptions.optional(),
   models: z
     .array(
       modelSchema.refine(
@@ -24,17 +28,17 @@ const providerInput = z.strictObject({
           model.enabled,
       ),
     )
-    .min(1)
     .max(50),
 });
-const routeInput = z.strictObject({ provider: vendors, model: z.string().max(160) });
+const target = z.strictObject({ provider: vendorId, model: z.string().min(1).max(160) });
+const routeInput = target.extend({
+  fallback: target.optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  maxOutputTokens: z.number().int().min(64).max(8192).optional(),
+});
 const reference = z.union([routeInput, z.literal('off'), z.literal('inherit')]);
 const compatible = (purpose: string, model: { streaming: boolean; structuredOutput: boolean }) =>
-  purpose === 'default'
-    ? model.streaming && model.structuredOutput
-    : purpose === 'assistant_chat'
-      ? model.streaming
-      : model.structuredOutput;
+  purpose === 'assistant_chat' || model.structuredOutput;
 
 @Controller('admin/ai')
 @UseGuards(AccessGuard, AdminGuard)
@@ -47,11 +51,12 @@ export class ProviderController {
 
   @Get()
   async catalog() {
-    const providers = await this.db('jarvis_providers').whereIn('key', vendors.options).orderBy('name');
+    const providers = await this.db('jarvis_providers').whereNot('key', 'mock').whereNull('retired_at').orderBy('name');
     const models = await this.db('jarvis_models').where({ enabled: true }).orderBy('model_id');
     const { routes } = await this.db('jarvis_system').first('routes');
     return {
       vendors: vendors.options,
+      bases,
       purposes,
       effective: Object.fromEntries(
         purposes.map((purpose) => {
@@ -74,6 +79,8 @@ export class ProviderController {
       providers: providers.map((row) => ({
         key: row.key,
         name: row.name,
+        options: row.options,
+        inferenceAt: row.inference_at,
         enabled: row.enabled,
         testedAt: row.tested_at,
         testOk: row.test_ok,
@@ -85,11 +92,13 @@ export class ProviderController {
 
   @Put('providers/:vendor')
   configure(@Req() req: AuthenticatedRequest, @Param('vendor') raw: string, @Body() body: unknown) {
-    const vendor = validate(vendors, raw);
+    const vendor = validate(vendorId, raw);
     const input = validate(providerInput, body);
     if (
       new Set(input.models.map((row) => row.id)).size !== input.models.length ||
-      input.models.some((row) => (vendor === 'inferhub' ? !row.id.includes('/') : row.id.includes('/')))
+      input.models.some((row) =>
+        vendor === 'inferhub' ? !row.id.includes('/') : !vendor.startsWith('custom-') && row.id.includes('/'),
+      )
     )
       throw conflict('Check model IDs for this provider.');
     if (vendor === 'anthropic' && input.models.some((row) => row.structuredOutput))
@@ -103,6 +112,13 @@ export class ProviderController {
         if (!owner) throw denied();
         await tx.raw('select pg_advisory_xact_lock(4849158, 2)');
         const current = await tx('jarvis_providers').where({ key: vendor }).first();
+        const options = input.options ?? current?.options ?? {};
+        if (!!options.baseUrl !== vendor.startsWith('custom-'))
+          throw conflict('Custom providers require their own HTTPS base URL.');
+        if (options.baseUrl !== current?.options?.baseUrl && !input.key)
+          throw conflict('Supply a new key when changing endpoint.');
+        if (options.defaultModel && !input.models.some((m) => m.id === options.defaultModel))
+          throw conflict('Select a configured default model.');
         const encrypted = input.key
           ? seal(this.config.credentialKey, 'provider/' + vendor, input.key)
           : current?.credential;
@@ -110,9 +126,13 @@ export class ProviderController {
           throw conflict('Add a credential before enabling this provider.');
         const { routes } = await tx('jarvis_system').first('routes');
         for (const [purpose, route] of Object.entries(routes as Record<string, Route>)) {
-          if (route === 'off' || route.provider !== vendor) continue;
-          const model = input.models.find((row) => row.id === route.model);
-          if (!input.enabled || !model || !compatible(purpose, model)) throw conflict('Update dependent routes first.');
+          if (route === 'off') continue;
+          for (const target of [route, route.fallback]) {
+            if (target?.provider !== vendor) continue;
+            const m = input.models.find((row) => row.id === target.model);
+            if (!input.enabled || !m || !compatible(purpose, m) || (route.maxOutputTokens ?? 0) > m.maxOutputTokens)
+              throw conflict('Update dependent routes first.');
+          }
         }
         await tx('jarvis_providers')
           .insert({
@@ -120,6 +140,9 @@ export class ProviderController {
             name: input.name,
             enabled: input.enabled,
             managed: true,
+            options,
+            retired_at: null,
+            inference_at: null,
             tested_at: null,
             test_ok: null,
             credential: encrypted ?? null,
@@ -129,30 +152,31 @@ export class ProviderController {
           .onConflict('key')
           .merge();
         await tx('jarvis_models').where({ provider_key: vendor }).update({ enabled: false });
-        await tx('jarvis_models')
-          .insert(
-            input.models.map((model) => ({
-              provider_key: vendor,
-              model_id: model.id,
-              name: model.name,
-              enabled: true,
-              capabilities: {
-                streaming: model.streaming,
-                structuredOutput: model.structuredOutput,
-                streamUsageOption: model.streamUsageOption,
-                outputParameter: model.outputParameter,
-              },
-              max_input_tokens: model.maxInputTokens,
-              max_output_tokens: model.maxOutputTokens,
-              timeout_ms: model.timeoutMs,
-              input_price_micros_per_million: model.inputMicrosPerMillion,
-              output_price_micros_per_million: model.outputMicrosPerMillion,
-              cached_price_micros_per_million: model.cachedMicrosPerMillion ?? null,
-              updated_at: new Date(),
-            })),
-          )
-          .onConflict(['provider_key', 'model_id'])
-          .merge();
+        if (input.models.length)
+          await tx('jarvis_models')
+            .insert(
+              input.models.map((model) => ({
+                provider_key: vendor,
+                model_id: model.id,
+                name: model.name,
+                enabled: true,
+                capabilities: {
+                  streaming: model.streaming,
+                  structuredOutput: model.structuredOutput,
+                  streamUsageOption: model.streamUsageOption,
+                  outputParameter: model.outputParameter,
+                },
+                max_input_tokens: model.maxInputTokens,
+                max_output_tokens: model.maxOutputTokens,
+                timeout_ms: model.timeoutMs,
+                input_price_micros_per_million: model.inputMicrosPerMillion,
+                output_price_micros_per_million: model.outputMicrosPerMillion,
+                cached_price_micros_per_million: model.cachedMicrosPerMillion ?? null,
+                updated_at: new Date(),
+              })),
+            )
+            .onConflict(['provider_key', 'model_id'])
+            .merge();
         await tx('jarvis_system').increment('version');
       },
       { models: input.models.map((row) => row.id), enabled: input.enabled, rotated: !!input.key },
@@ -162,25 +186,118 @@ export class ProviderController {
   @Post('providers/:vendor/test')
   @HttpCode(200)
   async test(@Req() req: AuthenticatedRequest, @Param('vendor') raw: string) {
-    const vendor = validate(vendors, raw);
+    const vendor = validate(vendorId, raw);
     const result = await change(this.db, req, 'provider.checked', vendor, async (tx, owner) => {
       if (!owner) throw denied();
       const row = await tx('jarvis_providers').where({ key: vendor, enabled: true }).forUpdate().first();
       if (!row) throw conflict('Save and enable the provider first.');
-      const provider = managedProvider(this.config, vendor, row.credential);
+      const provider = managedProvider(this.config, vendor, row.credential, undefined, row.options);
       if (!provider.available) throw conflict('Missing credential.');
-      const catalog = await provider.discover(AbortSignal.timeout(6000)).catch(() => null);
+      let error = '';
+      const catalog = await provider.discover(AbortSignal.timeout(10000)).catch((e) => {
+        error = e instanceof AiFailure ? e.message : 'Provider unavailable.';
+        return null;
+      });
       const models = await tx('jarvis_models')
         .where({ provider_key: vendor, enabled: true })
         .pluck<string[]>('model_id');
       const missing = models.filter((id) => !catalog?.some((item) => item.id === id));
       const ok = !!catalog && !missing.length;
       await tx('jarvis_providers').where({ key: vendor }).update({ tested_at: new Date(), test_ok: ok });
-      return { available: catalog?.length ?? 0, missing, failed: !catalog };
+      return {
+        error,
+        ids: catalog?.map((m) => m.id).filter((id) => /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/.test(id)) ?? [],
+        available: catalog?.length ?? 0,
+        missing,
+        failed: !catalog,
+      };
     });
     if (!('available' in result) || result.failed)
-      throw conflict('Catalog request failed. Check the key and provider.');
+      throw conflict('error' in result ? result.error : 'Catalog unavailable.');
     return result;
+  }
+
+  @Get('logs')
+  logs() {
+    return this.db('jarvis_token_usage')
+      .where({ simulated: false })
+      .select(
+        'created_at',
+        'provider_key',
+        'model_id',
+        'purpose',
+        'status',
+        'input_tokens',
+        'output_tokens',
+        'error_code',
+        'cost_kind',
+        this.db.raw("case when cost_kind in ('estimated','confirmed') then charged_micros end as cost"),
+        this.db.raw('round(extract(epoch from (finished_at-created_at))*1000) as latency'),
+      )
+      .orderBy('created_at', 'desc')
+      .limit(100);
+  }
+
+  @Delete('providers/:vendor')
+  retire(@Req() req: AuthenticatedRequest, @Param('vendor') raw: string) {
+    const key = validate(vendorId, raw);
+    return change(this.db, req, 'provider.retired', key, async (tx, owner) => {
+      if (!owner) throw denied();
+      const { routes } = await tx('jarvis_system').first('routes');
+      if (
+        Object.values(routes as Record<string, Route>).some(
+          (r) => r !== 'off' && (r.provider === key || r.fallback?.provider === key),
+        )
+      )
+        throw conflict('Update dependent routes first.');
+      if (
+        !(await tx('jarvis_providers').where({ key }).whereNull('retired_at').update({
+          enabled: false,
+          credential: null,
+          secret_ref: null,
+          managed: true,
+          options: {},
+          retired_at: new Date(),
+        }))
+      )
+        throw conflict('Provider unavailable.');
+      await tx('jarvis_models').where({ provider_key: key }).update({ enabled: false });
+      await tx('jarvis_system').increment('version');
+    });
+  }
+
+  @Post('providers/:vendor/prompt')
+  @HttpCode(200)
+  async prompt(@Req() req: AuthenticatedRequest, @Param('vendor') raw: string, @Body() body: unknown) {
+    const provider = validate(vendorId, raw);
+    const { model, prompt } = validate(
+      z.strictObject({ model: z.string().min(1).max(160), prompt: z.string().trim().min(1).max(2000) }),
+      body,
+    );
+    const started = Date.now();
+    const snapshot = await change(
+      this.db,
+      req,
+      'provider.prompt',
+      provider,
+      async (tx, owner) => {
+        if (!owner) throw denied();
+        const row = await tx('jarvis_providers').where({ key: provider, enabled: true }).first('updated_at');
+        if (!row) throw conflict('Provider unavailable.');
+        return { at: row.updated_at };
+      },
+      { model },
+    );
+    try {
+      const result = await this.brain.probe(req.identity.userId, randomUUID(), { provider, model }, prompt);
+      if ('at' in snapshot)
+        await this.db('jarvis_providers')
+          .where({ key: provider, updated_at: snapshot.at })
+          .update({ inference_at: new Date() });
+      return { ...result, latency: Date.now() - started };
+    } catch (e) {
+      throw conflict(e instanceof AiFailure ? e.message : 'Provider unavailable.');
+    }
   }
 
   @Put('routes/:purpose')
@@ -194,13 +311,22 @@ export class ProviderController {
       purpose,
       async (tx, owner) => {
         if (!owner) throw denied();
-        if (typeof route !== 'string') {
-          const row = await tx('jarvis_models as m')
-            .join('jarvis_providers as p', 'p.key', 'm.provider_key')
-            .where({ 'p.key': route.provider, 'm.model_id': route.model, 'm.enabled': true, 'p.enabled': true })
-            .first('m.capabilities');
-          if (!row || !compatible(purpose, row.capabilities)) throw conflict('Choose an enabled, compatible model.');
-        }
+        if (
+          typeof route !== 'string' &&
+          route.provider === route.fallback?.provider &&
+          route.model === route.fallback.model
+        )
+          throw conflict('Choose a distinct fallback.');
+        if (typeof route !== 'string')
+          for (const choice of [route, route.fallback]) {
+            if (!choice) continue;
+            const row = await tx('jarvis_models as m')
+              .join('jarvis_providers as p', 'p.key', 'm.provider_key')
+              .where({ 'p.key': choice.provider, 'm.model_id': choice.model, 'm.enabled': true, 'p.enabled': true })
+              .first('m.capabilities', 'm.max_output_tokens');
+            if (!row || (route.maxOutputTokens ?? 0) > row.max_output_tokens || !compatible(purpose, row.capabilities))
+              throw conflict('Choose an enabled, compatible model.');
+          }
         const { routes } = await tx('jarvis_system').first('routes');
         if (route === 'inherit') delete routes[purpose];
         else routes[purpose] = route;

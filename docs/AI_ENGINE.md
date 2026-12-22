@@ -1,6 +1,6 @@
 # AI Engine
 
-With migration 15, an owner can configure fixed-origin providers and feature routes through the [Admin Console](ADMIN_CONSOLE.md). Explicit routes take priority over the deployment defaults below. Personal credentials are restricted to matching provider routes and recorded separately in the same ledger.
+With migration 17, owners can configure fixed and custom providers, model capabilities, primary routes and optional fallback routes through the [Admin Console](ADMIN_CONSOLE.md). Follow [the current setup guide](CONSUMER_V2.md) for live configuration. The environment settings below remain available for existing deployments. Explicit routes take priority over the deployment defaults below. Personal credentials are restricted to matching provider routes and recorded separately in the same ledger.
 
 V1 uses the structured purposes `interest_recommendation` and `interest_validation`. Map them in `JARVIS_AI_ROUTES_JSON` to an approved structured-output model in `JARVIS_AI_MODELS_JSON`. The existing InferHub adapter, pricing ceilings, budgets, and consent checks apply. See [V1 Personalization](PERSONALIZATION.md).
 
@@ -8,9 +8,9 @@ Phase 2 connects Assistant chat to a provider-independent engine. `AiProvider` d
 
 ## Model routing
 
-A server-controlled map selects one enabled allowlisted model for each purpose. Phase 3 runs `assistant_chat` and the optional structured `memory_extraction` route. Phase 4B adds the optional structured `radar_scoring` route. Phase 5 adds the optional structured `daily_briefing` route. The future purpose keys are `article_classification` and `complex_reasoning`. Future features can call the engine with a purpose and bounded messages. Adding a provider entails an adapter and server configuration.
+A server-controlled map selects one enabled allowlisted model for each purpose. Phase 3 runs `assistant_chat` and the optional structured `memory_extraction` route. Phase 4B adds the optional structured `radar_scoring` route. Phase 5 adds the optional structured `daily_briefing` route. The reader can request `article_classification` and `article_summary` for one article. Shared ingestion remains deterministic. The console tester uses the ledger purpose `provider_probe`. Custom compatible hosts use the existing adapter.
 
-InferHub uses the fixed `https://api.inferhub.dev/v1` endpoint, Bearer authentication, and OpenAI-compatible chat completions. The adapter reads SSE frames, including in-stream errors and usage, and requires the stream terminator. It requests strict HTTP status, skips the upstream capacity queue, and sends the model’s maximum input and output price in dollars per million tokens on every request. Use exact model IDs with an upstream prefix. JARVIS makes no model substitutions. InferHub can route the approved model among its eligible serving publishers. [InferHub docs](https://inferhub.dev/docs)
+The existing InferHub adapter targets the fixed `https://api.inferhub.dev/v1` endpoint, Bearer authentication, and OpenAI-compatible chat completions. The adapter reads SSE frames, including in-stream errors and usage, and requires the stream terminator. It requests strict HTTP status, skips the upstream capacity queue, and sends the model’s maximum input and output price in dollars per million tokens on every request. Use exact model IDs with an upstream prefix. JARVIS makes no model substitutions. InferHub can route the approved model among its eligible serving publishers. [InferHub docs](https://inferhub.dev/docs)
 
 `pnpm --filter @jarvis/api ai:catalog` explicitly reads `GET /v1/models` and prints IDs for operator review. A call with the server key sees the catalog available to that key. Discovery makes no configuration changes, and adding a model to the catalog does not make it available to Assistant. Configure capabilities and verified price ceilings separately for each approved model. `streamUsageOption` sends OpenAI’s optional `include_usage` request field. Enable it only for a model whose compatibility you have verified. Reported token usage is read whenever present. [InferHub API reference](https://inferhub.dev/docs/api)
 
@@ -18,7 +18,7 @@ InferHub uses the fixed `https://api.inferhub.dev/v1` endpoint, Bearer authentic
 
 Create the Phase 1B environment as described in the README and run the current Knex migrations on the local Docker Compose PostgreSQL database.
 
-For local testing, set `JARVIS_AI_MODE=mock` in the ignored root `.env` and start the API. The mock is deterministic, uses no key, and makes zero external calls. Its usage is labeled simulated and the default model incurs zero charge. The default mode is `disabled`.
+For isolated local testing, set `NODE_ENV=development` and `JARVIS_AI_MODE=mock` in the ignored root `.env` and start the API. The mock is deterministic, uses no key, and makes zero external calls. Its usage is labeled simulated and the default model incurs zero charge. The default mode is `disabled`.
 
 For InferHub, use `JARVIS_AI_MODE=inferhub`, set `JARVIS_INFERHUB_API_KEY` on the server, populate the allowlist and route map, and restart the API. The key stays in the environment or secret manager. The database stores the reference `env:JARVIS_INFERHUB_API_KEY`. Missing credentials make chat unavailable without reserving budget. The provider URL is fixed in code. Enable egress to `api.inferhub.dev` in a restricted deployment. Standard tests never need that host.
 
