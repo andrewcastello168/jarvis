@@ -8,7 +8,7 @@ import { endpointUrl, publicLink } from './urls';
 
 export const intervalSeconds = z.number().int().min(60).max(86400);
 export const sourceSpec = z.strictObject({
-  endpoint: z.string().trim().min(1).max(2000), connector: z.enum(['rss', 'atom']).optional(),
+  endpoint: z.string().trim().min(1).max(2000), connector: z.enum(['rss', 'atom','jsonfeed']).optional(),
   name: z.string().trim().min(1).max(120).optional(), description: z.string().max(500).optional(),
   website: z.string().trim().min(1).max(2000).optional(),
   topics: z.array(z.string().trim().min(1).max(60)).max(12).default([]),

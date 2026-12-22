@@ -21,6 +21,9 @@ export interface AiProvider {
 }
 
 export const failures = {
+  PROVIDER_AUTH: [502, 'Provider authentication failed.', false],
+  PROVIDER_BALANCE: [502, 'Insufficient provider balance.', false],
+  PROVIDER_MODEL: [502, 'Model unavailable or endpoint unsupported.', false],
   PROVIDER_UNAVAILABLE: [503, 'The AI provider is unavailable. Try again later.', true],
   PROVIDER_BUSY: [429, 'The AI provider is busy. Try again shortly.', true],
   PROVIDER_REJECTED: [422, 'The provider could not process this message.', false],

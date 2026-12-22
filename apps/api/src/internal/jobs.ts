@@ -1,3 +1,4 @@
+import { MemoryWorker } from '../assistant/memory-worker';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Controller, Injectable, Get, HttpCode, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -13,9 +14,16 @@ import { TopicWorker } from '../topics/worker';
 
 @Injectable()
 export class JobRunner {
-  constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    private readonly topics: TopicWorker, private readonly discovery: DiscoveryPoller, private readonly radar: RadarRanking,
-    private readonly proactive: ProactiveScheduler, private readonly push: PushDelivery) {}
+  constructor(
+    @Inject(DB) private readonly db: Knex,
+    @Inject(CONFIG) private readonly config: Config,
+    private readonly topics: TopicWorker,
+    private readonly discovery: DiscoveryPoller,
+    private readonly radar: RadarRanking,
+    private readonly proactive: ProactiveScheduler,
+    private readonly push: PushDelivery,
+    private readonly memory: MemoryWorker,
+  ) {}
 
   async backlog(operation: Operation) {
     return backlog(this.db, operation, this.push.mode);
@@ -23,20 +31,31 @@ export class JobRunner {
 
   async dispatch(operation: Operation, signal: AbortSignal, actor?: string) {
     let manual = !!actor;
-    const result = await scheduled(this.db, this.config, operation, isManual => {
-      manual = isManual;
-      return this.execute(operation, signal);
-    }, actor);
+    const result = await scheduled(
+      this.db,
+      this.config,
+      operation,
+      (isManual) => {
+        manual = isManual;
+        return this.execute(operation, signal);
+      },
+      actor,
+    );
     if (result && !manual && operation === 'proactive' && !signal.aborted) {
       // A just-generated push need not wait an additional Cron tick.
       await scheduled(this.db, this.config, 'notifications', () => this.execute('notifications', signal));
+    }
+    if (result && !manual && operation === 'proactive' && this.config.serverless && !signal.aborted) {
+      // Delivery takes priority. Extraction leases survive interruptions independently.
+      await this.memory.runHosted(signal).catch(() => undefined);
     }
     return result ?? { outcomes: [], skipped: true };
   }
 
   private async execute(operation: Operation, signal: AbortSignal) {
     switch (operation) {
-      case 'cleanup': return cleanup(this.db);
+      case 'cleanup':
+        return cleanup(this.db);
       case 'topics': {
         const outcomes = [];
         for (let i = 0; i < 2 && !signal.aborted; i++) {
@@ -48,9 +67,10 @@ export class JobRunner {
       }
       case 'discovery': {
         const results = await this.discovery.runCycle(signal, undefined, { retainLogs: false, hourly: true });
-        return { outcomes: results.map(result => result.outcome) };
+        return { outcomes: results.map((result) => result.outcome) };
       }
-      case 'radar': return this.radar.runBatch(signal);
+      case 'radar':
+        return this.radar.runBatch(signal);
       case 'proactive': {
         const briefings = await this.proactive.run('briefings', signal);
         return { briefings, alerts: await this.proactive.run('alerts', signal) };
@@ -61,13 +81,17 @@ export class JobRunner {
       }
     }
   }
-
 }
 
 @Controller('internal')
 export class InternalJobs {
-  constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    private readonly jobs: JobRunner, private readonly push: PushDelivery) {}
+  constructor(
+    @Inject(DB) private readonly db: Knex,
+    @Inject(CONFIG) private readonly config: Config,
+    private readonly jobs: JobRunner,
+    private readonly push: PushDelivery,
+    private readonly memory: MemoryWorker,
+  ) {}
 
   private authorize(req: Request, operation?: Operation) {
     const key = this.config.cronSecret;
@@ -81,9 +105,15 @@ export class InternalJobs {
     }
     const time = req.get('x-jarvis-cron-timestamp') ?? '';
     const signature = req.get('x-jarvis-cron-signature') ?? '';
-    if (!/^\d{10}$/.test(time) || Math.abs(Date.now() / 1000 - Number(time)) > 90 ||
-      !/^[0-9a-fA-F]{64}$/.test(signature)) throw denied();
-    const expected = createHmac('sha256', secret).update('POST /internal/jobs/' + operation + ':' + time).digest();
+    if (
+      !/^\d{10}$/.test(time) ||
+      Math.abs(Date.now() / 1000 - Number(time)) > 90 ||
+      !/^[0-9a-fA-F]{64}$/.test(signature)
+    )
+      throw denied();
+    const expected = createHmac('sha256', secret)
+      .update('POST /internal/jobs/' + operation + ':' + time)
+      .digest();
     if (!timingSafeEqual(expected, Buffer.from(signature, 'hex'))) throw denied();
   }
 
@@ -92,9 +122,15 @@ export class InternalJobs {
   run(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Param('name') name: string) {
     const operation = validate(operations, name);
     this.authorize(request, operation);
-    return withinRequest(response, 25000, async signal => {
+    return withinRequest(response, 25000, async (signal) => {
       const result = await this.jobs.dispatch(operation, signal);
-      return { operation, deadlineReached: signal.aborted, ...result, ...await this.jobs.backlog(operation), backlogCap: 1001 };
+      return {
+        operation,
+        deadlineReached: signal.aborted,
+        ...result,
+        ...(await this.jobs.backlog(operation)),
+        backlogCap: 1001,
+      };
     });
   }
 
@@ -105,17 +141,30 @@ export class InternalJobs {
       this.db.raw(`select c.relname as table, pg_total_relation_size(c.oid)::text as bytes from pg_class c
         join pg_namespace n on n.oid = c.relnamespace where n.nspname = current_schema() and c.relkind = 'r'
         order by pg_total_relation_size(c.oid) desc`),
-      Promise.all(operations.options.map(async name => [name, await this.jobs.backlog(name)])),
+      Promise.all(operations.options.map(async (name) => [name, await this.jobs.backlog(name)])),
       this.db.raw(`select (select count(*) from jarvis_articles)::text as articles,
         (select count(*) from jarvis_sources where status = 'active')::text as active_sources,
         (select pg_database_size(current_database()))::text as database_bytes`),
-      this.db('jarvis_token_usage').whereRaw("created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'")
-        .groupBy('purpose', 'simulated', 'status').select('purpose', 'simulated', 'status').count('* as requests').sum('charged_micros as charged_micros'),
-      this.db('jarvis_web_search_usage').whereRaw("created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'")
-        .groupBy('provider', 'status').select('provider', 'status').count('* as requests'),
+      this.db('jarvis_token_usage')
+        .whereRaw("created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'")
+        .groupBy('purpose', 'simulated', 'status')
+        .select('purpose', 'simulated', 'status')
+        .count('* as requests')
+        .sum('charged_micros as charged_micros'),
+      this.db('jarvis_web_search_usage')
+        .whereRaw("created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'")
+        .groupBy('provider', 'status')
+        .select('provider', 'status')
+        .count('* as requests'),
       this.db.raw('select jarvis_cleanup(true, 250) as result'),
     ]);
-    return { relations: sizes.rows, backlog: Object.fromEntries(jobs), counts: counts.rows[0],
-      aiToday: ai, searchToday: search, cleanupDryRun: cleanup.rows[0].result };
+    return {
+      relations: sizes.rows,
+      backlog: Object.fromEntries(jobs),
+      counts: counts.rows[0],
+      aiToday: ai,
+      searchToday: search,
+      cleanupDryRun: cleanup.rows[0].result,
+    };
   }
 }

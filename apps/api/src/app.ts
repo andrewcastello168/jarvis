@@ -20,7 +20,7 @@ export async function createApp(db: Knex, config: Config, quiet = false, provide
     config.management.available = true;
     app.use(async (request: Request, _response: Response, next: NextFunction) => {
       try {
-        if (request.headers.authorization || request.path.startsWith('/internal/jobs/')) await refreshManagement(db, config);
+        if (request.path === '/plugins/lapse/callback' || request.headers.authorization || request.path.startsWith('/internal/jobs/')) await refreshManagement(db, config);
         next();
       } catch { next(new Error('Runtime policy unavailable.')); }
     });

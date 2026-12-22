@@ -86,17 +86,21 @@ export class LapseCallback {
   @Get('callback')
   async callback(@Query() query: unknown, @Res() response: Response) {
     const input = z.object({ state:z.string().regex(/^[a-zA-Z0-9_-]{43}$/),
-      code:z.string().min(1).max(2048).optional(),error:z.string().optional() }).safeParse(query);
+      iss:z.string().max(2048).optional(),code:z.string().min(1).max(2048).optional(),error:z.string().optional() }).safeParse(query);
     let linked = false;
     if (input.success) {
-      try { linked = await this.plugins.callback(input.data.state, input.data.error ? undefined : input.data.code); }
+      try { linked = await this.plugins.callback(input.data.state, input.data.error ? undefined : input.data.code, input.data.iss); }
       catch { /* No provider error, identity, state or credential reaches the response. */ }
     }
     response.setHeader('Cache-Control','no-store');
     response.setHeader('Referrer-Policy','no-referrer');
     response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
-    response.status(linked ? 200 : 400).type('text/plain').send(linked ?
-      'Lapse connected. Return to JARVIS to manage briefing access.' :
-      'Lapse was not connected. Return to JARVIS to try again.');
+    // A static deep link only opens the screen. The app checks its own grant
+    // through the authenticated API before it can show a connection.
+    const message = linked ? 'Lapse connected. Return to JARVIS to manage briefing access.' :
+      'Lapse was not connected. Return to JARVIS to try again.';
+    response.status(linked ? 200 : 400).type('html').send(
+      '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JARVIS</title>'+
+      '<main><h1>JARVIS</h1><p>'+message+'</p><a href="jarvis://integration/lapse">Return to JARVIS</a></main></html>');
   }
 }

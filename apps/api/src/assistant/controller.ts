@@ -91,6 +91,13 @@ export class AssistantController {
     return this.memory.patch(identity.userId, validate(id, key), validate(memoryPatch, body));
   }
 
+  @Delete('memories')
+  @HttpCode(204)
+  clearMemory(@Req() {identity}:AuthenticatedRequest,@Body() body:unknown) {
+    validate(z.strictObject({confirm:z.literal('CLEAR')}),body);
+    return this.memory.clear(identity.userId);
+  }
+
   @Delete('memories/:id')
   @HttpCode(204)
   deleteMemory(@Req() { identity }: AuthenticatedRequest, @Param('id') key: string) {

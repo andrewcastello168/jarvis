@@ -1,4 +1,4 @@
-export type ConnectorKind = 'rss' | 'atom';
+export type ConnectorKind = 'rss' | 'atom' | 'jsonfeed';
 export type ImageMetadata = { url: string; width?: number; height?: number };
 export type Article = {
   externalId: string | null; canonicalUrl: string; title: string; excerpt: string; content: string | null;

@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { AccessGuard, AuthRateLimit } from '../auth';
 import { CONFIG, DB, type Config } from '../config';
 import { ApiError, type AuthenticatedRequest, validate } from '../http';
-import { verifyPassword } from '../password';
+import { verifyPassword, hashPassword } from '../password';
 import { audit, denied, seal } from './security';
 import { credential, vendors } from './runtime';
 
@@ -54,24 +54,31 @@ export async function change<T>(
   detail: object = {},
 ) {
   const id = req.identity.userId;
-  return db.transaction(async (tx) => {
-    // Serialize permission changes with privileged writes, including role rechecks.
-    await tx('jarvis_system').forUpdate().first('singleton');
-    const admin = await actor(tx, id, true);
-    const result = await work(tx, admin.role === 'owner');
-    const outcome = result && typeof result === 'object' &&
-      (('ok' in result && result.ok === false) || ('failed' in result && result.failed === true) ||
-      ('missing' in result && Array.isArray(result.missing) && result.missing.length > 0)) ? 'failed' : 'success';
-    await audit(tx, id, action, target, { result: outcome, ...detail });
-    return result ?? { saved: true };
-  }).catch(async error => {
-    // The privileged write rolled back. Retain a bounded refusal event only,
-    // with no proposed settings, provider errors or credentials.
-    if (error instanceof ApiError && [403, 409].includes(error.getStatus())) {
-      await audit(db, id, action, target, { result: error.getStatus() === 403 ? 'denied' : 'conflict' });
-    }
-    throw error;
-  });
+  return db
+    .transaction(async (tx) => {
+      // Serialize permission changes with privileged writes, including role rechecks.
+      await tx('jarvis_system').forUpdate().first('singleton');
+      const admin = await actor(tx, id, true);
+      const result = await work(tx, admin.role === 'owner');
+      const outcome =
+        result &&
+        typeof result === 'object' &&
+        (('ok' in result && result.ok === false) ||
+          ('failed' in result && result.failed === true) ||
+          ('missing' in result && Array.isArray(result.missing) && result.missing.length > 0))
+          ? 'failed'
+          : 'success';
+      await audit(tx, id, action, target, { result: outcome, ...detail });
+      return result ?? { saved: true };
+    })
+    .catch(async (error) => {
+      // The privileged write rolled back. Retain a bounded refusal event only,
+      // with no proposed settings, provider errors or credentials.
+      if (error instanceof ApiError && [403, 409].includes(error.getStatus())) {
+        await audit(db, id, action, target, { result: error.getStatus() === 403 ? 'denied' : 'conflict' });
+      }
+      throw error;
+    });
 }
 
 @Controller('account')
@@ -116,6 +123,33 @@ export class AccountController {
         });
       await audit(tx, id, provider ? 'credential.saved' : 'credential.removed', id);
       return { configured: !!provider };
+    });
+  }
+
+  @Put('password')
+  @HttpCode(204)
+  async changePassword(
+    @Req() { identity }: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Body() body: unknown,
+  ) {
+    const id = identity.userId;
+    this.limiter.check(res, 'password:' + id, 5);
+    const { current, password } = validate(
+      z
+        .strictObject({ current: z.string().min(8).max(128), password: z.string().min(8).max(128) })
+        .refine((v) => v.password !== v.current),
+      body,
+    );
+    await this.db.transaction(async (tx) => {
+      const user = await tx('jarvis_users').where({ id, status: 'active' }).forUpdate().first('password_hash');
+      if (!user || !(await verifyPassword(current, user.password_hash)))
+        throw new ApiError(403, 'CHECK_PASSWORD', 'Check your password.');
+      await tx('jarvis_users')
+        .where({ id })
+        .update({ password_hash: await hashPassword(password) });
+      await tx('jarvis_sessions').where({ user_id: id }).whereNull('revoked_at').update({ revoked_at: new Date() });
+      await audit(tx, id, 'account.password_changed', id);
     });
   }
 

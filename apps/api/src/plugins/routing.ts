@@ -26,7 +26,7 @@ export function parseTool(value: string, today: string, live = false): Call | nu
   if (noAction.test(value)) return null;
   const requested = create.exec(value);
   if (requested) return action('lapse.items.create', { itemName: requested[1], expiryDate: requested[2], mcId: Number(requested[3]), expiryType: 'ONCE' });
-  if (/\b(create|add|update|edit|delete|remove|confirm|renew (?:it|this|the))\b/i.test(value)) return null;
+  if (/\b(create|add|update|edit|delete|remove|confirm|renew (?:it|this(?! month\b| week\b)|the))\b/i.test(value)) return null;
   const specificItem = /^show (?:lapse )?item ([a-f\d-]{36})[.!]?$/i.exec(value);
   if (specificItem) return action('lapse.items.get', { itemId: specificItem[1] });
   if (/^(?:list|show) (?:my )?(?:lapse )?(?:expiration )?items[.!]?$/i.test(value)) return action('lapse.items.list', {});
@@ -46,12 +46,11 @@ export function parseTool(value: string, today: string, live = false): Call | nu
   const range = explicit ? { from: explicit[1], to: explicit[2] } : exact ? { from: exact[1], to: exact[1] } :
     month ? nextMonth(today) : thisMonth ? { from: today.slice(0, 7) + '-01', to: daysAfter(nextMonth(today).from, -1) } :
       week ? { from: monday, to: daysAfter(monday, 6) } : { from: today, to: daysAfter(today, todayOnly ? 0 : days ? Number(days[1]) - 1 : 13) };
-  // Numeric category IDs belong to the local test catalog only. Never
-  // guess an account's category or widen a category-specific request.
-  if (live && /\b(subscriptions?|langganan|documents?|dokumen)\b/i.test(value)) return null;
-  const categoryId = /\b(subscriptions?|langganan)\b/i.test(value) ? 1 : /\b(documents?|dokumen)\b/i.test(value) ? 2 : undefined;
+  // Resolve names against the delegated catalog, never a presumed account ID.
+  const category = /\b(subscriptions?|langganan)\b/i.test(value) ? 'subscriptions' : /\b(documents?|dokumen)\b/i.test(value) ? 'documents' : undefined;
+  const filter = live ? { category } : { categoryId: category === 'subscriptions' ? 1 : category ? 2 : undefined };
   const summary = /\b(summari[sz]e|summary|how many|ringkas)\b/i.test(value);
-  return action(summary ? 'lapse.items.summary' : 'lapse.items.upcoming', { ...range, categoryId });
+  return action(summary ? 'lapse.items.summary' : 'lapse.items.upcoming', { ...range, ...filter });
 }
 
 @Injectable()
@@ -103,8 +102,8 @@ export class PluginRouting {
       const text = {
         pending: 'Review the proposed mock change before confirming.',
         succeeded: activity.mutation ? 'The mock action was verified.' : this.engine.live ? 'Here are your Lapse results.' : 'Here are the results from mock Lapse.',
-        denied: 'Grant the required permission in Plugins first.',
-        failed: activity.code === 'PLUGIN_CONNECTION' ? 'Please reconnect Lapse in Integrations.' : 'Lapse could not complete this request.',
+        denied: 'Check permissions in Settings → Lapse first.',
+        failed: activity.code === 'PLUGIN_CONNECTION' ? 'Please reconnect Lapse in Settings.' : 'Lapse could not complete this request.',
         running: 'The tool request is already being processed.',
         cancelled: 'The tool request was cancelled.',
         expired: 'The confirmation expired.',

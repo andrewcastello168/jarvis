@@ -49,20 +49,20 @@ function verifyResult(call: Call, raw: unknown, live: boolean) {
 
 @Injectable()
 export class PluginService {
-  private readonly adapter: PluginAdapter;
+  private get adapter(): PluginAdapter {
+    const {oauth,key} = this.config.plugins;
+    return this.override ?? (oauth && key ? new LapseOAuth(oauth,key) : mock);
+  }
 
   constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    @Inject(PLUGIN_ADAPTER_OVERRIDE) adapter: PluginAdapter | null) {
-    this.adapter = adapter ?? (config.plugins.oauth && config.plugins.key
-      ? new LapseOAuth(config.plugins.oauth, config.plugins.key) : mock);
-  }
+    @Inject(PLUGIN_ADAPTER_OVERRIDE) private readonly override: PluginAdapter | null) {}
 
   get enabled() { return !!this.config.plugins.key && this.config.plugins.mode === this.adapter.mode && this.adapter.slug === 'lapse'; }
   get live() { return this.enabled && this.adapter instanceof LapseOAuth; }
 
-  callback(state: string, code?: string) {
+  callback(state: string, code?: string, issuer?: string) {
     if (!(this.adapter instanceof LapseOAuth) || !this.live) throw unavailable();
-    return this.adapter.callback(this.db, state, code);
+    return this.adapter.callback(this.db, state, code, issuer);
   }
   async health() {
     return this.live && this.adapter instanceof LapseOAuth && await this.adapter.health();
@@ -142,6 +142,7 @@ export class PluginService {
   }
 
   async disconnect(user: string, slug: string, now = new Date()) {
+    let unconfirmed=false;
     await this.db.transaction(async tx => {
       await this.owner(tx, user);
       if (slug !== 'lapse') throw missing();
@@ -150,11 +151,15 @@ export class PluginService {
       if (this.live) await tx('jarvis_plugin_oauth').where({user_id:user,plugin_id:plugin.id}).delete();
       const row = await tx<Connection>('jarvis_plugin_connections').where({user_id:user,plugin_id:plugin.id,state:'active'}).first();
       if (!row) return;
-      if (row.mode === 'live' && plugin.status === 'approved' && this.adapter instanceof LapseOAuth)
-        await this.adapter.revoke(row).catch(() => undefined);
+      if (row.mode === 'live') {
+        if(plugin.status === 'approved' && this.adapter instanceof LapseOAuth) {
+          await this.adapter.revoke(row).catch(() => {unconfirmed=true;});
+        } else unconfirmed=true;
+      }
       await this.clear(tx, row, now);
       await this.log(tx, row, 'connection', 'disconnected', now);
     });
+    if(unconfirmed) throw new ApiError(502,'REVOKE_UNCONFIRMED','Disconnected in JARVIS. We couldn’t confirm revocation in Lapse. Review connected apps in your Lapse account.');
   }
 
   async changeScope(user: string, slug: string, scope: Scope, grant: boolean, now = new Date()) {
@@ -331,7 +336,8 @@ export class PluginService {
       }
       try {
         const execute = async (save:Knex.Transaction) => {
-          const raw = await abortable(this.adapter.execute(save, connection, call, profile?.timezone ?? 'UTC', now, signal), signal);
+          const operation = this.adapter.execute(save, connection, call, profile?.timezone ?? 'UTC', now, signal);
+          const raw = this.live ? await operation : await abortable(operation, signal);
           signal.throwIfAborted();
           return verifyResult(call, raw, this.live);
         };
@@ -347,7 +353,7 @@ export class PluginService {
           await this.settle(tx,row,'failed',now,'PLUGIN_CONNECTION');
           return;
         }
-        const known = error instanceof ApiError && ['PLUGIN_ITEM','PLUGIN_CAPACITY','PLUGIN_CONFLICT'].includes(String((error.getResponse() as { code?: string }).code));
+        const known = error instanceof ApiError && ['PLUGIN_ITEM','PLUGIN_CAPACITY','PLUGIN_CONFLICT','PLUGIN_ARGUMENTS'].includes(String((error.getResponse() as { code?: string }).code));
         const state = row.mutation && !known ? 'ambiguous' : parent.aborted ? 'cancelled' : 'failed';
         await this.settle(tx, row, state, now, known ? String((error.getResponse() as { code?: string }).code) : signal.aborted ? 'PLUGIN_TIMEOUT' : 'PLUGIN_RESPONSE');
       }
@@ -395,7 +401,7 @@ export class PluginService {
         if (state === 'pending' && row.sealed_arguments) change = action(row.tool, open(this.key, binding(row, 'args'), row.sealed_arguments)).args;
       } catch { /* Damaged or inaccessible sealed fields remain private. */ }
     }
-    return { id: row.id, plugin: 'Lapse', mode: this.live ? 'live' as const : 'mock' as const, tool: row.tool, label: tools[row.tool]?.label ?? 'Lapse action',
+    return { id: row.id, plugin: 'Lapse', mode: this.config.plugins.mode==='mock' ? 'mock' as const : 'live' as const, tool: row.tool, label: tools[row.tool]?.label ?? 'Lapse action',
       scope: row.scope, state, mutation: row.mutation, result, change, canConfirm: !!change && state === 'pending', confirmUntil: row.confirm_until,
       code: row.code, createdAt: row.created_at, dataAvailable: !!result };
   }

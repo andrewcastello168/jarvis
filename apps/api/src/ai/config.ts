@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 export const topicPurposes = ['topic_resolution', 'topic_expansion', 'topic_source_relevance'] as const;
 const interestPurposes = ['interest_recommendation', 'interest_validation'] as const;
-export const purposes = [...topicPurposes, ...interestPurposes, 'plugin_routing', 'assistant_chat', 'memory_extraction', 'article_classification', 'radar_scoring', 'daily_briefing', 'complex_reasoning'] as const;
-export type Purpose = typeof purposes[number];
+export const purposes = [...topicPurposes, ...interestPurposes, 'plugin_routing', 'assistant_chat', 'memory_extraction', 'article_classification', 'article_summary', 'radar_scoring', 'daily_briefing', 'complex_reasoning'] as const;
+export type Purpose = typeof purposes[number] | 'provider_probe';
 
 const modelId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*(\/[a-zA-Z0-9][a-zA-Z0-9._-]*)+$/);
 const money = z.number().int().min(0).max(1_000_000_000);
@@ -68,7 +68,7 @@ export function readAiConfig(env: NodeJS.ProcessEnv) {
   if (byId.size !== models.length) throw new Error('Duplicate model in JARVIS_AI_MODELS_JSON');
   for (const [purpose, id] of Object.entries(routes)) {
     const model = byId.get(id);
-    if (!model?.enabled || (purpose === 'assistant_chat' && !model.streaming) || (['memory_extraction', 'radar_scoring', 'daily_briefing', 'plugin_routing', ...topicPurposes, ...interestPurposes].includes(purpose) && !model.structuredOutput)) {
+    if (!model?.enabled || (purpose === 'assistant_chat' && !model.streaming) || (['article_summary','article_classification','memory_extraction', 'radar_scoring', 'daily_briefing', 'plugin_routing', ...topicPurposes, ...interestPurposes].includes(purpose) && !model.structuredOutput)) {
       throw new Error(`JARVIS_AI_ROUTES_JSON has no compatible enabled model for ${purpose}`);
     }
   }
