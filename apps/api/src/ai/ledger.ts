@@ -47,6 +47,7 @@ export class AiLedger {
         await trx('jarvis_models').insert(models.map(model => ({
           provider_key: provider.key, model_id: model.id, name: model.name, enabled: model.enabled,
           capabilities: {
+            adaptiveBidding: model.adaptiveBidding,
             streaming: model.streaming, structuredOutput: model.structuredOutput,
             streamUsageOption: model.streamUsageOption, outputParameter: model.outputParameter,
           },

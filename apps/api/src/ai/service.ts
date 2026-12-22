@@ -5,6 +5,7 @@ import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
 import { managedProvider, refreshManagement } from '../admin/runtime';
 import { type Purpose } from './config';
+import type { Bid } from './bids';
 import { AiFailure, type AiProvider, type Message, type StructuredOutput, type TokenUsage } from './contracts';
 import { AiLedger, type Outcome } from './ledger';
 import { InferHubProvider, MockProvider } from './providers';
@@ -186,6 +187,7 @@ export class BrainService implements OnModuleInit {
     };
     let provider = this.provider;
     let access: string | undefined;
+    let personalKey: string | undefined;
     if (this.config.management.available) {
       const user = await this.db('jarvis_users')
         .where({ id: input.userId, status: 'active' })
@@ -200,6 +202,7 @@ export class BrainService implements OnModuleInit {
         if (access === 'byok') {
           if (!this.config.management.allowByok || !user.personal_key || !vendor || user.personal_provider !== vendor)
             throw Error();
+          personalKey = user.personal_key;
           provider = managedProvider(this.config, vendor, user.personal_key, input.userId);
         } else if (managed)
           provider = managedProvider(this.config, managed.provider, managed.credential, undefined, {
@@ -228,7 +231,30 @@ export class BrainService implements OnModuleInit {
       model,
       access,
     );
-    const request = { model, messages: input.messages, structured: input.structured };
+    let acceptedBid: Bid | undefined;
+    const request = {
+      model,
+      messages: input.messages,
+      structured: input.structured,
+      onBidAccepted: (bid: Bid) => {
+        acceptedBid = bid;
+      },
+      authorizeRetry: async () => {
+        if (this.config.management.available) {
+          await refreshManagement(this.db, this.config);
+          if (policyVersion !== this.config.management.version) return false;
+          const current = await this.db('jarvis_users')
+            .where({ id: input.userId, status: 'active', ai_access: access })
+            .first('personal_key', 'personal_provider');
+          if (
+            !current ||
+            (access === 'byok' && (current.personal_key !== personalKey || current.personal_provider !== provider.key))
+          )
+            return false;
+        }
+        return !input.authorize || input.authorize();
+      },
+    };
     const deadline = AbortSignal.timeout(model.timeoutMs);
     const combined = AbortSignal.any([signal, deadline]);
 
@@ -303,7 +329,7 @@ export class BrainService implements OnModuleInit {
           reservation.id,
           reservation.reserved,
           reservation.minimum,
-          model,
+          acceptedBid ? { ...model, ...acceptedBid } : model,
           outcome,
           usage,
           failure,

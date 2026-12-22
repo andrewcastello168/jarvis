@@ -6,6 +6,7 @@ import type { Knex } from 'knex';
 import { z } from 'zod';
 import { BrainService } from '../ai/service';
 import { modelSchema, purposes } from '../ai/config';
+import { inferhubBidDefaults } from '../ai/bids';
 import { AccessGuard } from '../auth';
 import { CONFIG, DB, type Config } from '../config';
 import { type AuthenticatedRequest, validate } from '../http';
@@ -20,12 +21,26 @@ const providerInput = z.strictObject({
   options: providerOptions.optional(),
   models: z
     .array(
-      modelSchema.refine(
-        (model) =>
-          model.inputMicrosPerMillion > 0 &&
-          model.outputMicrosPerMillion > 0 &&
-          !model.id.startsWith('mock/') &&
-          model.enabled,
+      z.preprocess(
+        (raw) => {
+          if (
+            raw &&
+            typeof raw === 'object' &&
+            'adaptiveBidding' in raw &&
+            raw.adaptiveBidding === true &&
+            !('inputMicrosPerMillion' in raw) &&
+            !('outputMicrosPerMillion' in raw)
+          )
+            return { ...raw, ...inferhubBidDefaults };
+          return raw;
+        },
+        modelSchema.refine(
+          (model) =>
+            model.inputMicrosPerMillion > 0 &&
+            model.outputMicrosPerMillion > 0 &&
+            !model.id.startsWith('mock/') &&
+            model.enabled,
+        ),
       ),
     )
     .max(50),
@@ -57,6 +72,7 @@ export class ProviderController {
     return {
       vendors: vendors.options,
       bases,
+      inferhubBidDefaults,
       purposes,
       effective: Object.fromEntries(
         purposes.map((purpose) => {
@@ -94,6 +110,8 @@ export class ProviderController {
   configure(@Req() req: AuthenticatedRequest, @Param('vendor') raw: string, @Body() body: unknown) {
     const vendor = validate(vendorId, raw);
     const input = validate(providerInput, body);
+    if (vendor !== 'inferhub' && input.models.some((model) => model.adaptiveBidding))
+      throw conflict('Automatic bidding is available only for InferHub.');
     if (
       new Set(input.models.map((row) => row.id)).size !== input.models.length ||
       input.models.some((row) =>
@@ -161,6 +179,7 @@ export class ProviderController {
                 name: model.name,
                 enabled: true,
                 capabilities: {
+                  adaptiveBidding: model.adaptiveBidding,
                   streaming: model.streaming,
                   structuredOutput: model.structuredOutput,
                   streamUsageOption: model.streamUsageOption,

@@ -2,6 +2,7 @@ import { providerRequest } from '../discovery/http';
 import { endpointUrl } from '../discovery/urls';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
+import { inferhubBids } from './bids';
 import {
   AiFailure,
   type AiProvider,
@@ -94,6 +95,12 @@ async function readJson(response: Response, limit = maxResponseBytes) {
   let text = '';
   for await (const part of readText(response, limit)) text += part;
   return decodeJson(text);
+}
+
+function hasBillingEvidence(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const hasUsage = (value: object) => 'usage' in value || 'cost' in value || 'choices' in value;
+  return hasUsage(raw) || ('error' in raw && !!raw.error && typeof raw.error === 'object' && hasUsage(raw.error));
 }
 
 function normalizeError(status: number, errorClass?: string) {
@@ -191,17 +198,27 @@ export class InferHubProvider implements AiProvider {
           }
         : {}),
     });
-    const headers = {
-      ...this.headers(),
-      'Content-Type': 'application/json',
-      ...(this.key === 'inferhub' && {
-        'X-InferHub-Strict-Status': '1',
-        'X-InferHub-No-Queue': '1',
-        'x-max-input-price': (model.inputMicrosPerMillion / 1_000_000).toFixed(6),
-        'x-max-output-price': (model.outputMicrosPerMillion / 1_000_000).toFixed(6),
-      }),
-    };
-    for (let attempt = 0; ; attempt++) {
+    const adaptive = this.key === 'inferhub' && model.adaptiveBidding;
+    const bids = adaptive ? inferhubBids(model) : [model];
+    let tier = 0;
+    let capacityRetries = 0;
+    for (;;) {
+      // Every retry follows an explicit refusal before inference. Keep one deadline and reservation.
+      if (adaptive && (tier || capacityRetries) && request.authorizeRetry) {
+        if (signal.aborted || !(await request.authorizeRetry())) throw new AiFailure('AI_CANCELLED', true);
+      }
+      if (signal.aborted) throw new AiFailure('AI_CANCELLED', true);
+      const bid = bids[tier];
+      const headers = {
+        ...this.headers(),
+        'Content-Type': 'application/json',
+        ...(this.key === 'inferhub' && {
+          'X-InferHub-Strict-Status': '1',
+          'X-InferHub-No-Queue': '1',
+          'x-max-input-price': (bid.inputMicrosPerMillion / 1_000_000).toFixed(6),
+          'x-max-output-price': (bid.outputMicrosPerMillion / 1_000_000).toFixed(6),
+        }),
+      };
       let response: Response;
       try {
         response = await this.transport(`${this.base}/chat/completions`, {
@@ -215,12 +232,26 @@ export class InferHubProvider implements AiProvider {
         if (signal.aborted) throw signal.reason;
         throw new AiFailure('PROVIDER_UNAVAILABLE');
       }
-      if (response.ok) return response;
-      const result = providerError.safeParse(await readJson(response, 16384).catch(() => null));
+      if (response.ok) {
+        if (adaptive) request.onBidAccepted?.(bid);
+        return response;
+      }
+      const payload = await readJson(response, 16384).catch(() => null);
+      const result = providerError.safeParse(payload);
       const error = result.success ? result.data.error : undefined;
+      if (adaptive) {
+        const signals = [error?.code, error?.error_class].filter((value) => value !== undefined);
+        if (hasBillingEvidence(payload) || new Set(signals).size > 1 || (response.status === 402 && !signals[0]))
+          throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+        if (response.status === 402 && signals[0] === 'no_provider_under_bid') {
+          if (tier + 1 === bids.length) throw new AiFailure('PROVIDER_BID_LIMIT', true);
+          tier++;
+          continue;
+        }
+      }
       const wait = Number(response.headers.get('retry-after') ?? '2');
       if (
-        attempt < (this.options.retries ?? 1) &&
+        capacityRetries < (this.options.retries ?? 1) &&
         response.status === 429 &&
         (error?.code === 'capacity_saturated' ||
           (this.key !== 'inferhub' && this.options.retries && error?.code !== 'insufficient_quota')) &&
@@ -228,6 +259,7 @@ export class InferHubProvider implements AiProvider {
         wait <= 3
       ) {
         try {
+          capacityRetries++;
           await delay(Math.max(wait, 0.1) * 1000, undefined, { signal });
         } catch {
           throw new AiFailure('AI_CANCELLED', true);
