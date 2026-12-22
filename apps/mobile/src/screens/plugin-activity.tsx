@@ -39,13 +39,18 @@ export function PluginCard({ entry, brief = false }: { entry: PluginActivity; br
   return <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <View style={styles.kicker}><Clock3 size={16} color={colors.accent} /><Label accent>{entry.mode === 'mock' ? 'MOCK LAPSE' : 'LAPSE'}</Label></View>
     <SectionHeading title={entry.label} />
-    {entry.state !== 'succeeded' && <Copy tone="muted">{pluginState[entry.state]}</Copy>}
-    {entry.state === 'succeeded' && entry.mutation && <Tag>Verified mock change</Tag>}
+    {entry.state !== 'succeeded' && <Copy tone="muted">{
+      entry.code==='PLUGIN_CONNECTION'?'Your authorization expired. Reconnect Lapse in Settings.':
+      entry.code==='PLUGIN_ARGUMENTS'?'No unique category found. Try asking for all Lapse expirations.':
+      entry.code==='PLUGIN_TIMEOUT'||entry.code==='PLUGIN_RESPONSE'?'Lapse didn’t respond as expected. Try again later.':
+      pluginState[entry.state]
+    }</Copy>}
+    {entry.mode==='mock'&& entry.state === 'succeeded' && entry.mutation && <Tag>Verified mock change</Tag>}
     {!result && entry.state === 'succeeded' && <Copy tone="muted">The item details are no longer available to this connection.</Copy>}
     {result?.from && result.to && <Copy tone="muted">{readableDate(result.from)} – {readableDate(result.to)}</Copy>}
     {result && (result.items.length ? <>
       {result.items.map(item => <Row key={item.id} title={item.name}
-        subtitle={item.effectiveExpiryDate ? `${readableDate(item.effectiveExpiryDate)} · ${item.category}` : `No expiration · ${item.category}`} />)}
+        subtitle={item.effectiveExpiryDate ? `${readableDate(item.effectiveExpiryDate)} · ${item.renewalMode==='AUTOMATIC'?'Renews automatically':item.renewalMode==='MANUAL'?'Manual renewal':item.category}` : `No expiration · ${item.category}`} />)}
       {result.total > result.items.length && <Copy tone="muted">Showing {result.items.length} of {result.total} items.</Copy>}
     </> : <Copy tone="muted">No items match this request.</Copy>)}
     {entry.canConfirm && <Button kind="outline" label="Review action" onPress={() => router.push({ pathname: '/plugin-action/[id]', params: { id: entry.id } })} />}
@@ -77,7 +82,7 @@ export function PluginAction() {
     response.retry();
   });
   return <Screen full>
-    <PageHeading title={entry?.label ?? 'Plugin action'} description="Review this action before making a change." back={<BackButton fallback="/plugins" />} />
+    <PageHeading title={entry?.canConfirm?'Review change':'Lapse'} back={<BackButton fallback="/plugins" />} />
     <View style={styles.stack}>
       {response.error ? <DataError message={response.error} retry={response.retry} /> : !entry ? <LoadingView /> :
         entry.canConfirm && entry.change ? <>

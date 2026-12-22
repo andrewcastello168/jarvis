@@ -102,9 +102,9 @@ export function Authentication({ mode }: { mode: 'login' | 'register' }) {
 }
 
 const steps = [
-  { title: "Let's get to know you.", label: 'Background' },
-  { title: 'Make JARVIS yours.', label: 'Topics' },
-  { title: 'Stay one step ahead.', label: 'Daily briefing' },
+  { title: "About you", label: 'Background' },
+  { title: 'Choose your topics', label: 'Topics' },
+  { title: 'Daily briefing', label: 'Daily briefing' },
 ];
 
 function BatchTransition({ children }: PropsWithChildren) {
@@ -181,7 +181,7 @@ export function Onboarding() {
         onPress={() => { Keyboard.dismiss(); setStep(step - 1); }} />}
       <Button label={action.busy && !loading ? 'Please wait…' : step === 2 ? 'Open Radar' : 'Continue'}
         style={{ flex: 1 }} disabled={blocked || !online || step === 0 && (!detail.trim() || background.otherInterests.length > 12 || background.otherInterests.some(item => item.length > 80)) ||
-          step === 1 && !selected.length || step === 2 && briefing && !validTime(time)} icon={ArrowRight} onPress={advance} />
+          step === 1 && !selected.length || step === 2 && briefing && !validTime(time)} onPress={advance} />
     </View>
   </View>;
 
@@ -192,7 +192,7 @@ export function Onboarding() {
     </View>
     <View style={styles.form}>
       <Display size={40}>{steps[step].title}</Display>
-      <Copy tone="muted">{['We’ll use your background to personalize your experience.', 'Choose the topics you’d like to keep up with.', 'Get important updates on your schedule.'][step]}</Copy>
+      <Copy tone="muted" style={{marginBottom:step===1?0:28}}>{['Help JARVIS suggest stories that fit your interests.', 'Choose what you’d like to see in Radar.', 'Get a morning summary of the topics you follow.'][step]}</Copy>
       {step === 0 && <>
         <BackgroundFields status={status} setStatus={setStatus} detail={detail} setDetail={setDetail} />
         <InterestField value={signals} change={setSignals} />
@@ -209,7 +209,7 @@ export function Onboarding() {
         </View>
         <ChannelPicker selected={isSelected} select={toggle} busy={action.busy || loading} validating={setValidating}>
           {loading ? <LoadingView /> : page && <BatchTransition key={catalog.index}>
-            <Label>RECOMMENDED FOR YOU · {catalog.index + 1}</Label>
+
             <TopicChips items={page.recommended} selected={isSelected} select={toggle} />
             <View style={styles.controls}>
               {catalog.index > 0 && <IconButton icon={ArrowLeft} label="Previous recommendations" onPress={() => void showBatch(catalog.index - 1)} />}
@@ -225,7 +225,7 @@ export function Onboarding() {
         </ChannelPicker>
       </>}
       {step === 2 && <>
-        <View style={{ backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, padding: 14, borderRadius: 18, gap: 10 }}>
+        <View style={{gap:18,marginTop:16}}>
           <Toggle label="Daily briefing" value={briefing} onChange={on => {
             if (!on && !validTime(time)) setTime(account?.preferences.notifications.briefingTime || '07:00');
             setBriefing(on);
@@ -243,7 +243,7 @@ export function Onboarding() {
 
 const styles = StyleSheet.create({
   brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  wordmark: { fontFamily: font.bold, fontSize: 19, letterSpacing: 4.1, lineHeight: 26 },
+  wordmark: { fontFamily: font.bold, fontSize: 16, letterSpacing: 4.1, lineHeight: 26 },
   welcome: { flex: 1, gap: 22 },
   welcomeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   welcomeArt: { position: 'relative', borderWidth: 1, borderRadius: 24, minHeight: 190, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },

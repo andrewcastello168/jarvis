@@ -37,7 +37,7 @@ export function BackgroundFields({ status, setStatus, detail, setDetail }: {
   }, [term, client, online]);
   return <>
     <View style={styles.small}>
-      <Copy weight="bold">Occupation status</Copy>
+      <Copy tone="muted" weight="bold" style={{fontSize:13}}>Occupation</Copy>
       <Button kind="outline" label={name} expanded={open} accessibilityLabel={'Occupation status, ' + name} icon={ChevronRight}
         style={{ backgroundColor: colors.surface, minHeight: 50, justifyContent: 'space-between' }}
         onPress={() => { Keyboard.dismiss(); setEditing(false); setOpen(!open); }} />
@@ -84,7 +84,7 @@ export function InterestField({ value, change }: { value: string; change: (text:
       onPress={() => { edit(false); change(value.slice(0, value.lastIndexOf(',') + 1) + (value.includes(',') ? ' ' : '') + name); }} />)}
     {items.length > 12 || items.some(item => item.length > 80)
       ? <Notice danger text="Use up to 12 interests, each 80 characters or fewer." />
-      : <Copy tone="muted">Separate interests with commas. You’ll choose what to follow.</Copy>}
+      : <Copy tone="muted">Separate interests with commas.</Copy>}
   </View>;
 }
 

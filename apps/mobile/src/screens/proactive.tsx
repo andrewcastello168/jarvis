@@ -103,14 +103,12 @@ function BriefingBody({ data }: { data: BriefingData }) {
   const hour = time ? Number(time.slice(0, 2)) : null;
   const greeting = hour == null ? 'Hello' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const name = prefs.profile.name.trim().split(' ')[0];
-  return <View style={[styles.stack, { padding: 16, borderRadius: 20, borderWidth: 1, backgroundColor: colors.surface, borderColor: colors.border }]}>
-    <Copy tone="muted" weight="semibold">{time && 'Generated at ' + time + ' · '}{data.kind === 'daily' ? 'Daily briefing' : 'Requested briefing'}</Copy>
-    {!!data.scheduledTime && <Copy tone="muted" style={{fontSize:12}}>Scheduled for {data.scheduledTime} · {data.timezone.replaceAll('_', ' ')}</Copy>}
+  return <View style={[styles.stack,{marginTop:18}]}>
     <Display size={38}>{greeting}{name ? ', ' + name : ''}.</Display>
-    {data.lapseStatus === 'unavailable' && <Copy tone="muted">Lapse couldn’t be checked for this briefing. Check the connection in Settings → Integrations.</Copy>}
+    {data.lapseStatus === 'unavailable' && <Copy tone="muted">Lapse couldn’t be checked for this briefing. Check the connection in Settings → Lapse.</Copy>}
     {data.lapseStatus === 'empty' && <Copy tone="muted">Lapse returned no expirations for the seven days starting on this date.</Copy>}
     {hasUpdates ? <>
-      <Copy>Here’s what needs your attention today.</Copy>
+      {data.method==='local' && <Copy tone="muted">Factual digest from your sources</Copy>}
       {data.pluginActivity && <><Rule /><PluginCard entry={data.pluginActivity} brief /></>}
       {data.articles.length > 0 && <View style={styles.stack}>
         <Rule />
@@ -136,7 +134,7 @@ export function Briefing() {
     hour: '2-digit', hourCycle: 'h23', minute: '2-digit', timeZone: prefs.profile.timezone,
   }).format(new Date(data.nextAt)) : '';
   return <Screen>
-    <PageHeading title="Daily briefing" description={data?.briefing ? dateLabel(data.briefing.localDate) : undefined}
+    <PageHeading title="Briefing" description={data?.briefing ? dateLabel(data.briefing.localDate) : undefined}
       action={<Button label="History" kind="quiet" onPress={() => router.push('/briefing-history')} />} />
     <View style={styles.stack}>
       {!online && <Notice text="You’re offline. Connect to check for updates." />}
@@ -148,13 +146,13 @@ export function Briefing() {
         description={data.schedulerEnabled ? `Today’s briefing is scheduled around ${time} local time.` : 'Automatic delivery is unavailable. You can still review previous briefings in History.'} />}
       {data?.briefing && <BriefingBody data={data.briefing} />}
       {data && data.state !== 'disabled' && data.state !== 'ready' && <Button kind="outline" label={progress(data.state) ? 'Check briefing status' :
-        'Request briefing'}
+        'Get briefing now'}
         disabled={!online || action.busy} onPress={() => {
           if (progress(data.state)) result.refresh();
           else action.run(async () => { await client.request('/briefings/refresh', { method: 'POST' }); result.refresh(); });
         }} />}
       {!!action.error && <Notice danger text={action.error} />}
-      {data && data.state !== 'disabled' && <Row icon={CalendarClock} title="Briefing settings"
+      {data && data.state === 'waiting' && <Row icon={CalendarClock} title="Briefing settings"
         subtitle={[time, prefs.profile.timezone.replaceAll('_', ' ')].filter(Boolean).join(' · ')} onPress={() => router.push('/preference/briefing')} />}
     </View>
   </Screen>;
@@ -198,7 +196,7 @@ export function NotificationCenter() {
   const short = (value: string) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric',
     minute: '2-digit', timeZone: prefs.profile.timezone }).format(new Date(value));
   return <Screen full>
-    <PageHeading title="Notifications" description="Your briefings, alerts, and personal insights." back={<BackButton />} />
+    <PageHeading title="Updates" description="Your briefings, alerts, and personal insights." back={<BackButton />} />
     <View style={styles.stack}>
       <SectionHeading title={unread.data?.count ? `${unread.data.count} unread` : 'Updates'} />
       {!!unread.data?.count && <Button label="Mark all as read" disabled={action.busy || !online} kind="outline" onPress={() => action.run(async () => {
