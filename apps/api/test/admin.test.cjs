@@ -11,7 +11,12 @@ const { scheduled } = require('../dist/internal/schedules');
 const local = require('../knexfile.cjs');
 const schema = 'jarvis_admin_test_' + randomBytes(6).toString('hex');
 const secret = () => randomBytes(32).toString('hex');
-const config = readConfig({ JARVIS_JWT_SECRET: secret(), JARVIS_CREDENTIAL_KEY: secret(), JARVIS_AI_MODE: 'mock' });
+const config = readConfig({
+  JARVIS_AI_REQUESTS_PER_MINUTE: '20',
+  JARVIS_JWT_SECRET: secret(),
+  JARVIS_CREDENTIAL_KEY: secret(),
+  JARVIS_AI_MODE: 'mock',
+});
 const password = secret();
 let root, db, app, origin, owner, admin, member;
 const localFetch = fetch;
@@ -866,4 +871,93 @@ test('production rejects all isolated integration switches', () => {
   for (const key of ['JARVIS_LAPSE_MODE', 'JARVIS_WEB_SEARCH_MODE', 'JARVIS_PUSH_MODE', 'JARVIS_AI_MODE']) {
     assert.throws(() => readConfig({ NODE_ENV: 'production', JARVIS_JWT_SECRET: secret(), [key]: 'mock' }));
   }
+});
+
+test('InferHub defaults are optional only with adaptive bids, with one reservation and settlement per prompt', async (t) => {
+  const path = '/admin/ai/providers/inferhub';
+  const model = {
+    id: 'local/test',
+    name: 'Local',
+    structuredOutput: true,
+    enabled: true,
+    streaming: true,
+    maxInputTokens: 2000,
+    maxOutputTokens: 500,
+    timeoutMs: 3000,
+    adaptiveBidding: true,
+  };
+  const input = { name: 'InferHub', enabled: true, key: secret(), models: [model] };
+  await request(owner, '/admin/ai/providers/google', 'PUT', input, 409);
+  for (const invalid of [
+    { adaptiveBidding: false },
+    { inputMicrosPerMillion: 10 },
+    { inputMicrosPerMillion: 0, outputMicrosPerMillion: 10 },
+  ]) {
+    await request(owner, path, 'PUT', { ...input, models: [{ ...model, ...invalid }] }, 400);
+  }
+  await request(owner, path, 'PUT', input);
+  const catalog = await request(owner, '/admin/ai');
+  const saved = catalog.providers.find((p) => p.key === 'inferhub').models[0];
+  assert.equal(saved.adaptiveBidding, true);
+  assert.equal(saved.inputMicrosPerMillion, catalog.inferhubBidDefaults.inputMicrosPerMillion);
+  assert.equal(saved.outputMicrosPerMillion, catalog.inferhubBidDefaults.outputMicrosPerMillion);
+
+  const calls = [];
+  const records = () =>
+    db('jarvis_token_usage').where({ provider_key: 'inferhub', model_id: model.id }).orderBy('created_at');
+  t.mock.method(global, 'fetch', async (url, init) => {
+    calls.push(init.headers['x-max-input-price']);
+    const current = (await records()).at(-1);
+    assert.equal(current.status, 'reserved');
+    assert.equal(Number(current.reserved_micros), 800);
+    if (calls.length === 1 || calls.length > 3)
+      return Response.json({ error: { code: 'no_provider_under_bid' } }, { status: 402 });
+    return Response.json({
+      choices: [{ message: { content: 'OK' } }],
+      usage: { prompt_tokens: 1000, completion_tokens: 100, ...(calls.length === 3 && { cost: '0.000013' }) },
+    });
+  });
+  const probe = (status = 200) => request(owner, path + '/prompt', 'POST', { model: model.id, prompt: 'Test' }, status);
+  const estimated = await probe();
+  assert.deepEqual(calls, ['0.010000', '0.050000']);
+  assert.equal(estimated.usage.costKind, 'estimated');
+  assert.equal(estimated.usage.chargedMicros, 70);
+  const confirmed = await probe();
+  assert.equal(confirmed.usage.costKind, 'confirmed');
+  assert.equal(confirmed.usage.chargedMicros, 13);
+  const rejected = await probe(409);
+  assert.match(rejected.error.message, /price limit/);
+  assert.equal(calls.length, 7);
+  assert.deepEqual(
+    (await records()).map((row) => [row.cost_kind, Number(row.charged_micros)]),
+    [
+      ['estimated', 70],
+      ['confirmed', 13],
+      ['none', 0],
+    ],
+  );
+});
+
+test('InferHub bid exhaustion cannot trigger a fallback and policy edits stop additional offers', async (t) => {
+  const route = {
+    provider: 'inferhub',
+    model: 'local/test',
+    fallback: { provider: 'openai', model: 'test-structured' },
+  };
+  const path = '/admin/ai/routes/daily_briefing';
+  await request(owner, path, 'PUT', { route });
+  const calls = [];
+  let revoke = false;
+  t.mock.method(global, 'fetch', async (url, options) => {
+    calls.push(JSON.parse(options.body).model);
+    if (revoke) await request(owner, path, 'PUT', { route: 'off' });
+    return Response.json({ error: { code: 'no_provider_under_bid' } }, { status: 402 });
+  });
+  await assert.rejects(complete(owner), { code: 'PROVIDER_BID_LIMIT', unbilled: true });
+  assert.deepEqual(calls, Array(4).fill(route.model));
+  revoke = true;
+  calls.length = 0;
+  await assert.rejects(complete(owner), { code: 'AI_CANCELLED', unbilled: true });
+  assert.deepEqual(calls, [route.model]);
+  await request(owner, path, 'PUT', { route: 'inherit' });
 });

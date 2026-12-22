@@ -1,8 +1,15 @@
 import type { Model } from './config';
+import type { Bid } from './bids';
 
 export type Message = { role: 'user' | 'assistant' | 'system'; content: string };
 export type StructuredOutput = { name: string; schema: Record<string, unknown>; validate: (value: unknown) => boolean };
-export type CompletionRequest = { model: Model; messages: Message[]; structured?: StructuredOutput };
+export type CompletionRequest = {
+  model: Model;
+  messages: Message[];
+  structured?: StructuredOutput;
+  authorizeRetry?: () => Promise<boolean>;
+  onBidAccepted?: (bid: Bid) => void;
+};
 export type TokenUsage = {
   inputTokens?: number; outputTokens?: number; cachedTokens?: number; confirmedMicros?: number;
 };
@@ -23,6 +30,7 @@ export interface AiProvider {
 export const failures = {
   PROVIDER_AUTH: [502, 'Provider authentication failed.', false],
   PROVIDER_BALANCE: [502, 'Insufficient provider balance.', false],
+  PROVIDER_BID_LIMIT: [503, 'No provider accepted the price limit for this model.', false],
   PROVIDER_MODEL: [502, 'Model unavailable or endpoint unsupported.', false],
   PROVIDER_UNAVAILABLE: [503, 'The AI provider is unavailable. Try again later.', true],
   PROVIDER_BUSY: [429, 'The AI provider is busy. Try again shortly.', true],

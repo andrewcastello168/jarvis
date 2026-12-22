@@ -18,6 +18,7 @@ export const modelSchema = z.strictObject({
   maxInputTokens: z.number().int().min(256).max(32768),
   maxOutputTokens: z.number().int().min(64).max(8192),
   timeoutMs: z.number().int().min(250).max(120_000),
+  adaptiveBidding: z.boolean().optional(),
   inputMicrosPerMillion: money,
   outputMicrosPerMillion: money,
   cachedMicrosPerMillion: money.optional(),

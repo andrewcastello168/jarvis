@@ -143,6 +143,7 @@ type Model = {
   inputMicrosPerMillion: number;
   outputMicrosPerMillion: number;
   cachedMicrosPerMillion?: number;
+  adaptiveBidding?: boolean;
 };
 type TestResult = { testedAt: string | null; testOk: boolean | null };
 type ProviderOptions = {
@@ -179,6 +180,7 @@ type Vendor = TestResult & {
 type Engine = {
   providers: Vendor[];
   vendors: string[];
+  inferhubBidDefaults?: Pick<Model, 'inputMicrosPerMillion' | 'outputMicrosPerMillion'>;
   bases: Record<string, string>;
   effective: Record<
     string,
@@ -558,7 +560,11 @@ async function aiPage() {
               subtitle(m.name, m.id),
               esc(p.name),
               fmt(m.maxOutputTokens),
-              [m.streaming ? 'Streaming' : '', m.structuredOutput ? 'Structured output' : '']
+              [
+                m.streaming ? 'Streaming' : '',
+                m.structuredOutput ? 'Structured output' : '',
+                m.adaptiveBidding ? 'Low bid first' : '',
+              ]
                 .filter(Boolean)
                 .join(' · '),
               actions(
@@ -1191,7 +1197,70 @@ function manage(u: User) {
       : undefined,
   );
 }
-function modelForm(i: number, m?: Model) {
+function priceSummary(input: number, output: number) {
+  const usd = (value: number) =>
+    '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  return 'Price limits · ' + usd(input) + ' input / ' + usd(output) + ' output per 1M tokens';
+}
+
+function modelPricing(i: number, vendor: string, m?: Model) {
+  // An older server still requires explicit micro-dollar prices.
+  if (vendor !== 'inferhub' || !engine.inferhubBidDefaults)
+    return pair(
+      field(
+        i + '-inputMicrosPerMillion',
+        'Input price · µUSD / 1M',
+        m?.inputMicrosPerMillion,
+        'number',
+        'required min="1"',
+      ),
+      field(
+        i + '-outputMicrosPerMillion',
+        'Output price · µUSD / 1M',
+        m?.outputMicrosPerMillion,
+        'number',
+        'required min="1"',
+      ),
+    );
+  const limits = m ?? engine.inferhubBidDefaults;
+  const input = limits.inputMicrosPerMillion / 1e6;
+  const output = limits.outputMicrosPerMillion / 1e6;
+  const attrs = 'required min="0.000001" max="1000" step="0.000001"';
+  return (
+    '<div class="bids">' +
+    tick(i + '-adaptiveBidding', 'Start low and raise only if needed', m ? !!m.adaptiveBidding : true) +
+    '<details><summary>' +
+    priceSummary(input, output) +
+    '</summary>' +
+    '<p>With automatic bidding, JARVIS raises the offer only if the price is too low. Turn it off to bid these limits immediately.</p>' +
+    pair(
+      field(i + '-inputMicrosPerMillion', 'Max input · USD / 1M', input, 'number', attrs),
+      field(i + '-outputMicrosPerMillion', 'Max output · USD / 1M', output, 'number', attrs),
+    ) +
+    '</details></div>'
+  );
+}
+editor.addEventListener('input', (e) => {
+  if (!(e.target instanceof HTMLInputElement)) return;
+  const details = e.target.closest<HTMLDetailsElement>('.bids details');
+  if (!details) return;
+  const [input, output] = details.querySelectorAll<HTMLInputElement>('input');
+  details.querySelector('summary')!.textContent =
+    input.validity.valid && output.validity.valid
+      ? priceSummary(input.valueAsNumber, output.valueAsNumber)
+      : 'Check price limits';
+});
+editor.addEventListener(
+  'invalid',
+  (e) => {
+    if (!(e.target instanceof HTMLInputElement)) return;
+    const details = e.target.closest<HTMLDetailsElement>('.bids details');
+    if (details) details.open = true;
+  },
+  true,
+);
+
+function modelForm(i: number, vendor: string, m?: Model) {
   const input = (name: keyof Model, title: string, value: unknown, type = 'number') =>
     field(i + '-' + name, title, value, type, 'required ' + (type === 'number' ? 'min="1"' : 'maxlength="160"'));
   return (
@@ -1203,10 +1272,9 @@ function modelForm(i: number, m?: Model) {
       input('maxInputTokens', 'Input limit', m?.maxInputTokens ?? 8192),
       input('maxOutputTokens', 'Output limit', m?.maxOutputTokens ?? 1024),
     ) +
-    pair(
-      input('inputMicrosPerMillion', 'Input price · µUSD / 1M', m?.inputMicrosPerMillion),
-      input('outputMicrosPerMillion', 'Output price · µUSD / 1M', m?.outputMicrosPerMillion),
-    ) +
+    '<div data-pricing>' +
+    modelPricing(i, vendor, m) +
+    '</div>' +
     pair(
       input('timeoutMs', 'Timeout (ms)', m?.timeoutMs ?? 15000),
       select(
@@ -1272,32 +1340,31 @@ function provider(p?: Vendor, discovered?: string) {
       ) +
       tick('enabled', 'Enable provider', p?.enabled ?? false) +
       notice(
-        'Use the provider’s published identifiers, limits and rates. Test the catalog before routing. Credentials are write-only.',
+        'Use the provider’s published identifiers and supported limits. Test the catalog before routing. Credentials are write-only.',
       ) +
       '<div id="models">' +
-      (p?.models.map((m, i) => modelForm(i, m)).join('') || '') +
-      (discovered ? modelForm(modelIndex++) : '') +
+      (p?.models.map((m, i) => modelForm(i, p.key, m)).join('') || '') +
+      (p && discovered ? modelForm(modelIndex++, p.key) : '') +
       '</div>' +
       btn('Add model', 'add-model'),
     async (data) => {
+      const vendor = p?.key || String(data.get('vendor'));
       const models = Array.from(editor.querySelectorAll<HTMLElement>('[data-model]')).map((el) => {
         const i = el.dataset.model + '-';
         const model: Record<string, unknown> = { enabled: true };
         for (const name of ['id', 'name', 'outputParameter']) model[name] = data.get(i + name);
-        for (const name of [
-          'maxInputTokens',
-          'maxOutputTokens',
-          'inputMicrosPerMillion',
-          'outputMicrosPerMillion',
-          'timeoutMs',
-        ])
-          model[name] = Number(data.get(i + name));
+        for (const name of ['maxInputTokens', 'maxOutputTokens', 'timeoutMs']) model[name] = Number(data.get(i + name));
+        const bidding = vendor === 'inferhub' && !!engine.inferhubBidDefaults;
+        if (bidding) model.adaptiveBidding = data.has(i + 'adaptiveBidding');
+        for (const name of ['inputMicrosPerMillion', 'outputMicrosPerMillion']) {
+          const rate = Number(data.get(i + name));
+          model[name] = bidding ? Math.round(rate * 1e6) : rate;
+        }
         for (const name of ['streaming', 'structuredOutput', 'streamUsageOption']) model[name] = data.has(i + name);
         const cached = p?.models.find((m) => m.id === model.id)?.cachedMicrosPerMillion;
         if (cached != null) model.cachedMicrosPerMillion = cached;
         return model;
       });
-      const vendor = p?.key || String(data.get('vendor'));
       const key = vendor === 'custom' ? 'custom-' + crypto.randomUUID().slice(0, 16) : vendor;
       const opt = {
         baseUrl: key.startsWith('custom-') ? String(data.get('baseUrl')).trim().replace(/\/$/, '') : undefined,
@@ -1326,7 +1393,11 @@ function provider(p?: Vendor, discovered?: string) {
     base.required = !base.readOnly;
     base.value = engine.bases[type.value] ?? opt?.baseUrl ?? '';
   };
-  type.onchange = update;
+  type.onchange = () => {
+    update();
+    for (const el of editor.querySelectorAll<HTMLElement>('[data-model]'))
+      el.querySelector('[data-pricing]')!.innerHTML = modelPricing(Number(el.dataset.model), type.value);
+  };
   update();
   if (discovered) {
     const el = editor.querySelectorAll<HTMLInputElement>('[name$="-id"]');
@@ -1426,7 +1497,12 @@ async function action(name: string, value: string) {
       route(value);
       break;
     case 'add-model':
-      editor.querySelector('#models')!.insertAdjacentHTML('beforeend', modelForm(modelIndex++));
+      editor
+        .querySelector('#models')!
+        .insertAdjacentHTML(
+          'beforeend',
+          modelForm(modelIndex++, editor.querySelector<HTMLSelectElement>('#vendor')!.value),
+        );
       break;
     case 'remove-model':
       editor.querySelector('[data-model="' + value + '"]')?.remove();
@@ -1457,7 +1533,12 @@ async function action(name: string, value: string) {
           'Model identifier',
           available.map((id) => [id, id]),
           available[0],
-        ) + notice('Verify capabilities and rates before saving.'),
+        ) +
+          notice(
+            p.key === 'inferhub'
+              ? 'Review model capabilities and price limits before saving.'
+              : 'Verify capabilities and rates before saving.',
+          ),
         async (data) => {
           editor.close();
           provider(p, String(data.get('id')));
@@ -1486,7 +1567,7 @@ async function action(name: string, value: string) {
           const result = await api<{
             text: string;
             model: { id: string };
-            usage: { inputTokens?: number; outputTokens?: number };
+            usage: { inputTokens?: number; outputTokens?: number; costKind: string; chargedMicros: number };
             latency: number;
           }>('/admin/ai/providers/' + key + '/prompt', 'POST', Object.fromEntries(data));
           reply.textContent =
@@ -1498,6 +1579,12 @@ async function action(name: string, value: string) {
             (result.usage.inputTokens ?? '—') +
             ' · Output ' +
             (result.usage.outputTokens ?? '—') +
+            (result.usage.costKind === 'held'
+              ? ' · Cost unavailable (budget held)'
+              : ' · ' +
+                (result.usage.costKind === 'confirmed' ? 'Reported cost' : 'Estimated cost') +
+                ' $' +
+                (result.usage.chargedMicros / 1e6).toFixed(6)) +
             '\n\n' +
             result.text;
           reply.scrollIntoView({ block: 'nearest' });
