@@ -1533,3 +1533,23 @@ footer {
     font-size: 13px;
   }
 }
+
+.bids {
+  margin: 0 0 16px;
+  border-block: 1px solid var(--border);
+  padding: 6px 0;
+}
+.bids summary {
+  color: var(--brand);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 10px 0;
+}
+.bids p {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 0 0 14px;
+}
+.bids input[type='checkbox'] {
+  flex-shrink: 0;
+}
