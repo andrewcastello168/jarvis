@@ -163,13 +163,11 @@ export class ProviderController {
     const input = validate(providerInput, body);
     if (vendor !== 'inferhub' && input.models.some((model) => model.adaptiveBidding))
       throw conflict('Automatic bidding is available only for InferHub.');
-    if (
-      new Set(input.models.map((row) => row.id)).size !== input.models.length ||
-      input.models.some((row) =>
-        vendor === 'inferhub' ? !row.id.includes('/') : !vendor.startsWith('custom-') && row.id.includes('/'),
-      )
-    )
-      throw conflict('Check model IDs for this provider.');
+    if (new Set(input.models.map((row) => row.id)).size !== input.models.length)
+      throw conflict('Duplicate model ID. Edit the existing model in Model Library.');
+    // InferHub publishes both single-segment IDs and upstream/model IDs.
+    if (vendor !== 'inferhub' && !vendor.startsWith('custom-') && input.models.some((row) => row.id.includes('/')))
+      throw conflict('Choose a model ID without a slash for this provider.');
     if (vendor === 'anthropic' && input.models.some((row) => row.structuredOutput))
       throw conflict('Use the Anthropic compatibility endpoint for streaming chat only.');
     return change(

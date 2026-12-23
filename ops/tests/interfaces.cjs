@@ -21,6 +21,7 @@ const servers = [];
 const apiUrl = 'http://127.0.0.1:3102';
 const webOrigins = ['http://127.0.0.1:8091', 'http://127.0.0.1:8092'];
 const allowed = [apiUrl, ...webOrigins];
+const bareId = 'gemini-3.8-flash';
 const adminOnly = process.argv.includes('--admin-only');
 const unconfigured = process.argv.includes('--unconfigured');
 const config = readConfig({
@@ -68,6 +69,14 @@ async function run() {
   assert.equal(local.connection.database, 'jarvis_dev');
   const http = api('./dist/discovery/http');
   const savedRequest = http.providerRequest;
+  const savedFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    if (String(url).startsWith('https://api.inferhub.dev/')) {
+      assert.equal(url, 'https://api.inferhub.dev/v1/models');
+      return Response.json({ data: [{ id: bareId }, { id: 'ag/gemini-3.8-flash-high' }] });
+    }
+    return savedFetch(url, init);
+  };
   // Test the complete browser → Nest → ledger path without sending a key outside the test.
   http.providerRequest = async (url, init) => {
     assert.ok(url.startsWith('https://integration.example/v1/'));
@@ -149,6 +158,7 @@ async function run() {
         adminOnly ? () => db.migrate.latest() : null,
       );
   } finally {
+    global.fetch = savedFetch;
     http.providerRequest = savedRequest;
     await browser?.close();
     for (const server of servers) server.close();
@@ -353,6 +363,26 @@ async function consoleUi(browser, tick, upgrade) {
         await p.getByRole('heading', { name: 'InferHub' }).waitFor();
         await shot('Providers');
         await navigate('Model Library');
+        await label('Provider').selectOption('inferhub');
+        await click('+ Add model');
+        await p.locator('#syncCatalog').click();
+        await p.locator('#modelOptions').getByText(bareId, { exact: true }).waitFor();
+        await input.fill(bareId);
+        await input.press('ArrowDown');
+        await input.press('Enter');
+        assert.equal(await input.inputValue(), bareId);
+        assert.match(await p.locator('#modelPrice').innerText(), /Listed in catalog · Price unavailable/);
+        assert.equal(await label('Max input · USD / 1M').inputValue(), '0.2');
+        assert.equal(await label('Max output · USD / 1M').inputValue(), '0.8');
+        await click('Configure model');
+        await p.locator('dialog').waitFor({ state: 'hidden' });
+        await p.reload();
+        await label('Provider').selectOption('inferhub');
+        await p.locator('#libraryQuery').fill(bareId);
+        const savedEntry = p.locator('.ai-entry').filter({ has: p.getByText(bareId, { exact: true }) });
+        await savedEntry.getByRole('button', { name: 'Settings' }).waitFor();
+        await snapshot(p, 'InferHub-Saved');
+        await p.locator('#libraryQuery').fill('');
         for (const id of ['local/chat', 'local/backup']) {
           await click('+ Add model');
           await p.locator('#modelVendor').selectOption('inferhub');

@@ -1147,6 +1147,63 @@ test('ordered routes inherit, reject invalid targets and trace only eligible unb
   await request(owner, ai + '/providers/' + provider, 'DELETE', {});
 });
 
+test('InferHub preserves catalog IDs without a slash through configuration, routing and inference', async (t) => {
+  const path = '/admin/ai/providers/inferhub';
+  const id = 'gemini-3.8-flash';
+  const legacy = 'ag/gemini-3.8-flash-high';
+  const input = { name: 'InferHub', enabled: true, key: secret(), models: [] };
+  const sent = [];
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (url === 'https://api.inferhub.dev/v1/models') return Response.json({ data: [{ id }, { id: legacy }] });
+    assert.equal(url, 'https://api.inferhub.dev/v1/chat/completions');
+    sent.push(JSON.parse(options.body).model);
+    return Response.json({
+      choices: [{ message: { content: 'OK' } }],
+      usage: { prompt_tokens: 9, completion_tokens: 1 },
+    });
+  });
+  await request(owner, path, 'PUT', input);
+  const { ids } = await request(owner, path + '/test', 'POST', {});
+  assert.deepEqual(ids, [id, legacy]);
+  const models = ids.map((model) => ({
+    id: model,
+    name: model,
+    enabled: true,
+    streaming: false,
+    adaptiveBidding: true,
+    maxInputTokens: 8192,
+    maxOutputTokens: 1024,
+    timeoutMs: 15000,
+  }));
+  const save = (models, status = 200) =>
+    request(owner, path, 'PUT', { name: input.name, enabled: true, models }, status);
+  await save(models);
+  const saved = (await request(owner, '/admin/ai')).providers.find((p) => p.key === 'inferhub');
+  assert.deepEqual(
+    saved.models
+      .filter((m) => m.enabled)
+      .map((m) => m.id)
+      .sort(),
+    [legacy, id],
+  );
+  assert.equal(saved.prices[id], undefined);
+  assert.match((await save([models[0], models[0]], 409)).error.message, /duplicate/i);
+  await save([{ ...models[0], id: 'https://invalid.example' }], 400);
+  await save([{ ...models[0], id: 'mock/invalid' }], 400);
+  const route = '/admin/ai/routes/assistant_chat';
+  const previous = (await request(owner, '/admin/ai')).routes.assistant_chat;
+  await request(owner, route, 'PUT', { route: { provider: 'inferhub', model: id } });
+  assert.deepEqual(sent, []);
+  // Exercise the saved Assistant route with an independent user's request budget.
+  const user = await signup('inferhub-reader');
+  const run = await app
+    .get(BrainService)
+    .chat(user.userId, randomUUID(), [{ role: 'user', content: 'Test' }], AbortSignal.timeout(5000));
+  assert.equal((await run.execute()).text, 'OK');
+  assert.deepEqual(sent, [id]);
+  await request(owner, route, 'PUT', { route: previous ?? 'inherit' });
+});
+
 test('migration 18 upgrades old fallback JSON without resetting defaults or disabled features', async () => {
   const migration = require('../migrations/202612240018_ai_routing.cjs');
   const first = { provider: 'openai', model: 'one' };

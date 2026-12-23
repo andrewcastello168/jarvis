@@ -31,6 +31,18 @@ test('AI configuration rejects unapproved and incompatible routes without echoin
   }), /bid ceilings/);
 });
 
+test('InferHub accepts bare IDs while still enforcing the configured allowlist', () => {
+  const id = 'gemini-3.8-flash';
+  const config = {
+    JARVIS_AI_MODE: 'inferhub', JARVIS_AI_MODELS_JSON: JSON.stringify([{ ...model, id }]),
+    JARVIS_AI_ROUTES_JSON: JSON.stringify({ assistant_chat: id }),
+  };
+  assert.equal(readAiConfig(config).routes.assistant_chat, id);
+  assert.throws(() => readAiConfig({
+    ...config, JARVIS_AI_ROUTES_JSON: JSON.stringify({ assistant_chat: 'other-model' }),
+  }), /compatible enabled model/);
+});
+
 test('mock conforms to both completion and streaming contracts deterministically', async () => {
   const mock = new MockProvider(0);
   const signal = new AbortController().signal;
