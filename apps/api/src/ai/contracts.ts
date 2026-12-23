@@ -4,7 +4,10 @@ import type { Bid } from './bids';
 
 export type Message = { role: 'user' | 'assistant' | 'system'; content: string };
 export type StructuredOutput = { name: string; schema: Record<string, unknown>; validate: (value: unknown) => boolean };
+export const finishReasons = ['stop', 'length', 'content_filter', 'tool_calls', 'function_call'] as const;
+export type FinishReason = typeof finishReasons[number];
 export type Exchange = {
+  finish?: FinishReason;
   status?: number;
   hint?: string;
   settings?: string;
@@ -19,6 +22,7 @@ export type CompletionRequest = {
   messages: Message[];
   structured?: StructuredOutput;
   authorizeRetry?: () => Promise<boolean>;
+  onFinish?: (reason: FinishReason) => void;
   onExchange?: (entry: Exchange) => void;
   onBidAccepted?: (bid: Bid) => void;
 };
@@ -53,6 +57,9 @@ export const failures = {
   PROVIDER_SATURATED: [429, 'This model is at capacity. Try again later or ask the owner to switch models.', true],
   PROVIDER_RATE_LIMITED: [429, 'The AI provider has limited requests. Wait before trying again.', true],
   PROVIDER_REJECTED: [422, 'The provider could not process this message.', false],
+  OUTPUT_LIMIT_REACHED: [502, 'The model reached its reply limit before returning an answer. Ask the owner to check the output limit.', true],
+  EMPTY_PROVIDER_RESPONSE: [502, 'The model finished without returning an answer. Try another model or ask the owner to check its settings.', true],
+  INCOMPLETE_PROVIDER_STREAM: [502, 'The connection ended before the model finished sending its reply. Usage may still count.', true],
   INVALID_PROVIDER_RESPONSE: [502, 'The provider returned an incomplete or invalid response.', true],
   AI_TIMEOUT: [504, 'Generation timed out. You can try again.', true],
   AI_CANCELLED: [499, 'Generation stopped.', true],

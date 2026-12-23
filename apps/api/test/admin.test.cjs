@@ -1504,3 +1504,81 @@ test('Standard pricing persists, reserves budget and requires reported costs for
   assert.equal(calls.at(-1).headers['x-max-output-price'], '0.150000');
   await request(actor, routePath, 'PUT', { route: previous ?? 'inherit' });
 });
+
+test('General Assistant distinguishes empty answers, length limits and interrupted streams without replay', async (t) => {
+  const actor = await login('owner');
+  const user = await signup('stream-reader');
+  const path = '/admin/ai/routes/assistant_chat';
+  const previous = (await request(actor, '/admin/ai')).routes.assistant_chat;
+  const model = {
+    id: 'ds/deepseek-flash', name: 'DeepSeek', enabled: true, streaming: true, providerPricing: true,
+    maxInputTokens: 8192, maxOutputTokens: 1024, timeoutMs: 15000,
+  };
+  await request(actor, '/admin/ai/providers/inferhub', 'PUT', {
+    name: 'InferHub', enabled: true, key: secret(), models: [model],
+  });
+  const route = {
+    provider: 'inferhub', model: model.id, maxOutputTokens: 64,
+    fallbacks: [{ provider: 'openai', model: 'test-structured' }],
+  };
+  await request(actor, path, 'PUT', { route });
+  let calls = 0;
+  let finish;
+  let visible;
+  let done;
+  const hidden = 'sensitive-provider-field';
+  t.mock.method(global, 'fetch', async (url, init) => {
+    calls++;
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, model.id);
+    assert.equal(body.max_tokens, 64);
+    const events = [
+      { choices: [{ delta: { reasoning_content: hidden, content: visible }, finish_reason: finish }] },
+      { choices: [], usage: { prompt_tokens: 150, completion_tokens: 64, cost: 0.000010 } },
+    ];
+    return new Response(
+      events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join('') + (done ? 'data: [DONE]' : ''),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+  });
+  for (const [reason, text, terminal, code] of [
+    ['length', null, true, 'OUTPUT_LIMIT_REACHED'],
+    [hidden, '', true, 'EMPTY_PROVIDER_RESPONSE'],
+    ['stop', 'Partial', false, 'INCOMPLETE_PROVIDER_STREAM'],
+    ['stop', 'Complete answer', true, null],
+  ]) {
+    finish = reason;
+    visible = text;
+    done = terminal;
+    const expectedCalls = calls + 1;
+    const { id } = await request(user, '/conversations', 'POST', {}, 201);
+    const requestId = randomUUID();
+    const response = await localFetch(origin + '/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + user.accessToken },
+      body: JSON.stringify({ requestId, conversationId: id, message: 'Which engineering skills can I improve?' }),
+    });
+    const events = (await response.text()).trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(calls, expectedCalls);
+    const { turns } = await request(user, '/conversations/' + id);
+    const [row] = await request(actor, '/admin/ai/requests?q=' + requestId);
+    assert.equal(row.error_code, code);
+    assert.equal(row.cost_kind, 'confirmed');
+    assert.equal(Number(row.cost), 10);
+    assert.equal(Number(row.output_tokens), 64);
+    const [exchange] = row.exchanges;
+    assert.match(exchange.settings, /max_tokens=64 · stream=true/);
+    assert.equal(exchange.finish, reason === hidden ? undefined : reason);
+    if (code) {
+      assert.equal(events.at(-1).error.code, code);
+      assert.equal(turns[0].error.code, code);
+      assert.equal(turns[0].response, '');
+      assert.ok(exchange.hint);
+    } else {
+      assert.equal(events.at(-1).type, 'done');
+      assert.equal(turns[0].response, text);
+    }
+    assert.doesNotMatch(JSON.stringify({ row, turns, events }), /sensitive-provider-field/);
+  }
+  await request(actor, path, 'PUT', { route: previous ?? 'inherit' });
+});

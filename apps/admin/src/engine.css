@@ -293,6 +293,15 @@
   border-top: 1px solid var(--border);
   padding-top: 11px;
 }
+.ai .ai-step .ai-step-limits {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.ai #modelTimeoutHint {
+  margin: -6px 0 14px;
+}
 .ai .add-step {
   width: 100%;
   border-style: dashed;

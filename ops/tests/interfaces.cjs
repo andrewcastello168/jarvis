@@ -26,6 +26,7 @@ const geminiId = 'ag/gemini-3.8-flash-high';
 const adminOnly = process.argv.includes('--admin-only');
 const unconfigured = process.argv.includes('--unconfigured');
 const config = readConfig({
+  JARVIS_AI_REQUESTS_PER_MINUTE: '20',
   JARVIS_AI_MODE: adminOnly || unconfigured ? 'disabled' : 'mock',
   JARVIS_LAPSE_MODE: adminOnly || unconfigured ? 'disabled' : 'mock',
   JARVIS_PLUGIN_KEY: secret(),
@@ -94,6 +95,14 @@ async function run() {
           );
         }
         assert.deepEqual([...headers.keys()], ['authorization', 'content-type']);
+        if (body.messages[0].content === 'Limit check') {
+          return new Response(
+            'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n' +
+              'data: {"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":64,"cost":0.000010}}\n\n' +
+              'data: [DONE]',
+            { headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
         return new Response(
           ':heartbeat\n\ndata: {"choices":[{"delta":{"content":"Hasil dari 1 + 1 adalah **2**."}}]}\n\n' +
             'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":122,"cost":0.00001857}}\n\n' +
@@ -335,10 +344,11 @@ async function consoleUi(browser, tick, upgrade) {
           await p.locator('.ai-page').waitFor();
           await p.waitForTimeout(120);
         };
-        const shot = async (name) => {
+        const shot = async (name, focus) => {
           await ready();
           for (const width of [1360, 820, 390, 320]) {
             await p.setViewportSize({ width, height: width === 1360 ? 960 : 844 });
+            if (focus) await focus.evaluate((el) => el.scrollIntoView({ block: 'center' }));
             await p.waitForTimeout(65);
             await snapshot(p, 'Engine-' + name + '-' + width);
           }
@@ -467,6 +477,14 @@ async function consoleUi(browser, tick, upgrade) {
         await input.press('ArrowDown');
         await input.press('Enter');
         await pricing.selectOption('automatic');
+        const modelTimeout = label('Timeout (ms)');
+        assert.equal(await modelTimeout.inputValue(), '');
+        assert.equal(await modelTimeout.getAttribute('placeholder'), 'Default · 60 s');
+        for (const invalid of ['0', '249', '120001', '15000.5']) {
+          await modelTimeout.fill(invalid);
+          assert.equal(await modelTimeout.evaluate((el) => el.validity.valid), false);
+        }
+        await modelTimeout.fill('15000');
         assert.match(await p.locator('#modelPrice').innerText(), /At bid limits/);
         await shot('Automatic');
         await click('Configure model');
@@ -485,6 +503,9 @@ async function consoleUi(browser, tick, upgrade) {
         await click('Close');
         await gemini.getByRole('button', { name: 'Settings' }).click();
         assert.equal(await pricing.inputValue(), 'automatic');
+        assert.equal(await modelTimeout.inputValue(), '15000');
+        await modelTimeout.fill('');
+        assert.ok(await modelTimeout.evaluate((el) => el.validity.valid));
         await pricing.selectOption('standard');
         assert.ok(await label('Max input · USD / 1M').isHidden());
         assert.doesNotMatch(await p.locator('#modelPrice').innerText(), /At bid limits/);
@@ -493,6 +514,10 @@ async function consoleUi(browser, tick, upgrade) {
         await p.locator('dialog').waitFor({ state: 'hidden' });
         await p.reload();
         await ready();
+        await gemini.getByRole('button', { name: 'Settings' }).click();
+        assert.equal(await modelTimeout.inputValue(), '');
+        await shot('Timeout', modelTimeout);
+        await click('Close');
         await testGemini();
         await p.locator('#reply').getByText(/Hasil dari/).waitFor();
         assert.match(await p.locator('#reply').innerText(), /Input 9 · Output 122 · Reported cost/);
@@ -500,6 +525,17 @@ async function consoleUi(browser, tick, upgrade) {
         await click('Execution trace');
         await p.locator('dialog .ai-trace').getByText(/Standard · No bid/).first().waitFor();
         await shot('Standard-Trace');
+        await click('Close');
+        await gemini.locator('[data-action=ai-test]').click();
+        await label('Prompt').fill('Limit check');
+        await click('Send prompt');
+        await p.locator('#reply').getByText(/length limit without visible text/).waitFor();
+        await p.locator('#probeModel').getByText(/Reply limit reached/).waitFor();
+        await click('Execution trace');
+        const trace = p.locator('dialog .ai-trace');
+        await trace.getByText(/Finish reason · length/).waitFor();
+        assert.match(await trace.innerText(), /Sent max_tokens=1024 · stream=true/);
+        await shot('Reply-Limit', trace);
         await click('Close');
         for (const id of ['local/chat', 'local/backup']) {
           await click('+ Add model');
@@ -524,6 +560,20 @@ async function consoleUi(browser, tick, upgrade) {
         };
         await click('Choose primary model');
         await choose('isolated-model');
+        await p.locator('.ai-rules summary').click();
+        const limit = p.locator('.ai-step.primary [data-output-limit]');
+        await label('Max output tokens').fill('64');
+        assert.match(await limit.innerText(), /64 tokens · route/);
+        await label('Max output tokens').fill('');
+        assert.match(await limit.innerText(), /1,024 tokens · Model Library/);
+        const routeTimeout = label('Route timeout (ms)');
+        const timeoutSummary = p.locator('.ai-step.primary [data-timeout-limit]');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 60 s · Model Library');
+        await routeTimeout.fill('90000');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 60 s · Model Library');
+        await routeTimeout.fill('12000');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 12 s · route');
+        await p.locator('.ai-rules summary').click();
         await click('+ Add fallback');
         await label('Search models').fill('isolated-fast');
         await click('Configure');
@@ -540,12 +590,28 @@ async function consoleUi(browser, tick, upgrade) {
         await choose('backup');
         await p.locator('[data-action=ai-up]:enabled').first().click();
         const backups = p.locator('.ai-step.backup');
-        await backups.first().dragTo(backups.last());
+        assert.match(await backups.first().innerText(), /local\/backup/);
+        // Keep both drag handles in view even when cards grow with model metadata.
+        await backups.last().scrollIntoViewIfNeeded();
+        const handles = backups.locator('.ai-line b');
+        await handles.first().dragTo(handles.last());
         assert.match(await backups.first().innerText(), /local\/chat/);
         await click('Disable');
         await click('Enable');
         await click('Save route');
         await p.getByText('Routing updated').waitFor();
+        await p.reload();
+        await p.locator('.ai-rules summary').click();
+        assert.equal(await routeTimeout.inputValue(), '12000');
+        await routeTimeout.fill('');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 60 s · Model Library');
+        await click('Save route');
+        await p.getByText('Routing updated').waitFor();
+        await p.reload();
+        await p.locator('.ai-rules summary').click();
+        assert.equal(await routeTimeout.inputValue(), '');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 60 s · Model Library');
+        await p.locator('.ai-rules summary').click();
         await p.locator('#toast').filter({ hasText: 'Routing updated' }).waitFor({ state: 'hidden' });
         await shot('Routing');
         await p.locator('.ai-step.primary [data-action=ai-pick]').click();

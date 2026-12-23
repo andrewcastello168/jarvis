@@ -109,7 +109,7 @@ test('InferHub stream parses fragmented SSE, cumulative usage and error events',
   ]));
   await assert.rejects(async () => {
     for await (const event of partial.stream(request, signal)) { void event; }
-  }, { code: 'INVALID_PROVIDER_RESPONSE' });
+  }, { code: 'INCOMPLETE_PROVIDER_STREAM', unbilled: false });
 });
 
 test('InferHub retries only documented unbilled capacity and catalog discovery is explicit', async () => {
@@ -151,4 +151,61 @@ test('an echoed key split across streaming frames never reaches the client', asy
     for await(const part of adapter.stream(request,AbortSignal.timeout(3000))) if(part.type==='delta')received+=part.text;
   },{code:'INVALID_PROVIDER_RESPONSE'});
   assert.equal(received,'ordinary text ');
+});
+
+test('InferHub accepts explicit DONE at clean EOF, without inferring completion from usage alone', async () => {
+  for (const end of ['', '\n', '\r\n', '\n\n']) {
+    const frames = [
+      ':heartbeat\n\n',
+      'data: {"choices":[{"delta":{"content":"Hello s"}}]}\r\n\r\n',
+      'data: {"choices":[{"delta":null,"finish_reason":"stop"}]}\n\n',
+      'data: {"choices":null,"usage":{"completion_tokens":64,"cost":0.000010}}\n\n',
+      'data: [DO', 'NE]' + end,
+    ];
+    const provider = new InferHubProvider('secret', async () =>
+      new Response(new ReadableStream({
+        start(controller) {
+          for (const frame of frames) controller.enqueue(new TextEncoder().encode(frame));
+          controller.close();
+        },
+      }), { headers: { 'content-type': 'Text/Event-Stream; charset=utf-8' } }),
+    );
+    const events = [];
+    const finishes = [];
+    const input = { ...request, onFinish: (reason) => finishes.push(reason) };
+    for await (const event of provider.stream(input, AbortSignal.timeout(2000))) events.push(event);
+    assert.equal(events.map((e) => e.text).join(''), 'Hello s');
+    assert.equal(events.find((e) => e.usage).usage.confirmedMicros, 10);
+    assert.deepEqual(finishes, ['stop']);
+  }
+});
+
+test('a complete JSON answer to an InferHub streaming POST is used once with normal redaction', async () => {
+  let calls = 0;
+  let content = 'Visible answer';
+  let error;
+  const provider = new InferHubProvider('test-private-key', async () => {
+    calls++;
+    return Response.json({
+      error,
+      choices: [{ message: { content, reasoning_content: 'private' }, finish_reason: 'untrusted-text' }],
+      usage: { prompt_tokens: 150, completion_tokens: 64, cost: 0.000010 },
+    });
+  });
+  const events = [];
+  const read = async () => {
+    const input = { ...request, onFinish: () => assert.fail('unexpected finish reason') };
+    for await (const event of provider.stream(input, AbortSignal.timeout(2000))) events.push(event);
+  };
+  await read();
+  assert.equal(calls, 1);
+  assert.equal(events.find((e) => e.text).text, content);
+  assert.equal(events.find((e) => e.usage).usage.confirmedMicros, 10);
+  content = 'test-private-key';
+  await assert.rejects(read(), { code: 'INVALID_PROVIDER_RESPONSE', unbilled: false });
+  content = 'private';
+  error = { code: null, message: 'untrusted-text' };
+  await assert.rejects(read(), { code: 'INVALID_PROVIDER_RESPONSE', unbilled: false });
+  assert.equal(calls, 3);
+  assert.doesNotMatch(JSON.stringify(events), /private|untrusted/);
 });
