@@ -48,7 +48,11 @@ const usageSchema = z
   );
 
 const providerError = z.object({
-  error: z.object({ code: z.string().optional(), error_class: z.string().optional() }),
+  error: z.object({
+    code: z.string().optional(),
+    error_class: z.string().optional(),
+    type: z.string().optional().catch(undefined),
+  }),
 });
 
 function unpackUsage(raw: unknown): TokenUsage | undefined {
@@ -115,6 +119,29 @@ function hasBillingEvidence(raw: unknown): boolean {
       'response',
     ].some((k) => k in value);
   return hasUsage(raw) || ('error' in raw && !!raw.error && typeof raw.error === 'object' && hasUsage(raw.error));
+}
+
+// InferHub may describe no_capacity with the broader rate_limit class.
+// This says nothing about billing or why the offers were unavailable.
+function capacityFailure(payload: unknown, error: z.output<typeof providerError>['error'], capped: boolean) {
+  const signals = [error.type, error.code, error.error_class];
+  if (!signals.includes('no_capacity')) return;
+  if (
+    hasBillingEvidence(payload) ||
+    [error.code, error.error_class].some(
+      (value) =>
+        value && !['no_capacity', 'rate_limit', 'rate_limit_exceeded', 'capacity_saturated'].includes(value),
+    )
+  )
+    return new AiFailure('INVALID_PROVIDER_RESPONSE');
+  return new AiFailure(
+    'PROVIDER_SATURATED',
+    false,
+    'InferHub has no available offers for this model (no_capacity). ' +
+      (capped
+        ? 'Bid limits can narrow availability. Review pricing in Model Library or try later.'
+        : 'No bid limits were sent. Try later or select another model.'),
+  );
 }
 
 function normalizeError(status: number, errorClass?: string) {
@@ -222,7 +249,9 @@ export class InferHubProvider implements AiProvider {
           }
         : {}),
     });
-    const adaptive = this.key === 'inferhub' && model.adaptiveBidding;
+    const inferhub = this.key === 'inferhub';
+    const capped = inferhub && !model.providerPricing;
+    const adaptive = capped && model.adaptiveBidding;
     const bids = adaptive ? inferhubBids(model) : [model];
     let tier = 0;
     const expiresAt = Date.now() + model.timeoutMs;
@@ -237,7 +266,7 @@ export class InferHubProvider implements AiProvider {
       const headers = {
         ...this.headers(),
         'Content-Type': 'application/json',
-        ...(this.key === 'inferhub' && {
+        ...(capped && {
           'X-InferHub-Strict-Status': '1',
           'X-InferHub-No-Queue': '1',
           'x-max-input-price': (bid.inputMicrosPerMillion / 1_000_000).toFixed(6),
@@ -252,8 +281,9 @@ export class InferHubProvider implements AiProvider {
           decision,
           ...(hint && { hint }),
           ...(settings && { settings }),
+          ...(inferhub && { pricing: !capped ? 'standard' : adaptive ? 'automatic' : 'fixed', stream }),
           bid:
-            this.key === 'inferhub'
+            capped
               ? {
                   inputMicrosPerMillion: bid.inputMicrosPerMillion,
                   outputMicrosPerMillion: bid.outputMicrosPerMillion,
@@ -284,6 +314,11 @@ export class InferHubProvider implements AiProvider {
       const error = result.success ? result.data.error : undefined;
       const code = error?.code || error?.error_class;
       const conflict = error?.code && error.error_class && error.code !== error.error_class;
+      const capacity = inferhub && error && capacityFailure(payload, error, capped);
+      if (capacity) {
+        record('uncertain', response.status, capacity.adminHint);
+        throw capacity;
+      }
       // A validation error can be a list of field issues instead of an OpenAI error.
       // HTTP status alone is not evidence of zero charges. Do not retry, rebid or fall back.
       if (response.status === 422 && this.key === 'inferhub') {
@@ -308,6 +343,7 @@ export class InferHubProvider implements AiProvider {
         hasBillingEvidence(payload) ||
         conflict ||
         !result.success ||
+        (inferhub && !capped && code === 'no_provider_under_bid') ||
         (response.status === 429 && (code === 'no_provider_under_bid' || code === 'upstream_timeout'))
       ) {
         record('uncertain', response.status);
@@ -332,7 +368,6 @@ export class InferHubProvider implements AiProvider {
       // Honor both HTTP forms of Retry-After. Don't retry early when the hint is too long or malformed.
       const hint = response.headers.get('retry-after');
       const waitMs = hint == null ? 2000 : retryAfter(hint);
-      const inferhub = this.key === 'inferhub';
       const canRetry = inferhub
         ? code === 'capacity_saturated'
         : this.options.retries && code !== 'insufficient_quota';
@@ -346,7 +381,7 @@ export class InferHubProvider implements AiProvider {
         Date.now() + Math.max(100, waitMs) < expiresAt
       ) {
         try {
-          record('retry same price', response.status);
+          record(inferhub && !capped ? 'retry without bid' : 'retry same price', response.status);
           capacityRetries++;
           await delay(Math.max(waitMs, 100), undefined, { signal });
         } catch {
@@ -365,22 +400,29 @@ export class InferHubProvider implements AiProvider {
     }
   }
 
+  // Standard requests can receive errors inside an accepted JSON or SSE response.
+  // No error after acceptance authorizes replay, fallback or releasing the hold.
+  private checkAcceptedError(json: unknown, request: CompletionRequest) {
+    if (this.key !== 'inferhub') return;
+    const parsed = providerError.safeParse(json);
+    if (!parsed.success) return;
+    const error = parsed.data.error;
+    const capacity = capacityFailure(json, error, !request.model.providerPricing);
+    if (capacity) throw capacity;
+    const { code, error_class } = error;
+    const failure = normalizeError(0, code || error_class);
+    if (
+      hasBillingEvidence(json) ||
+      (code && error_class && code !== error_class) ||
+      failure.code === 'PROVIDER_UNAVAILABLE'
+    )
+      throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+    throw new AiFailure(failure.code);
+  }
+
   async complete(request: CompletionRequest, signal: AbortSignal): Promise<CompletionResponse> {
     const json = await readJson(await this.chat(request, false, signal));
-    // Some gateways place a refusal in a successful HTTP envelope. The request
-    // was accepted, so even a recognizable error cannot authorize a replay.
-    const embedded = providerError.safeParse(json);
-    if (this.key === 'inferhub' && embedded.success) {
-      const { code, error_class } = embedded.data.error;
-      const failure = normalizeError(0, code || error_class);
-      if (
-        hasBillingEvidence(json) ||
-        (code && error_class && code !== error_class) ||
-        failure.code === 'PROVIDER_UNAVAILABLE'
-      )
-        throw new AiFailure('INVALID_PROVIDER_RESPONSE');
-      throw new AiFailure(failure.code);
-    }
+    this.checkAcceptedError(json, request);
     const result = z
       .object({
         choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
@@ -396,6 +438,8 @@ export class InferHubProvider implements AiProvider {
   async *stream(request: CompletionRequest, signal: AbortSignal): AsyncIterable<StreamEvent> {
     const response = await this.chat(request, true, signal);
     if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+      if (this.key === 'inferhub' && response.headers.get('content-type')?.includes('application/json'))
+        this.checkAcceptedError(await readJson(response, 16384), request);
       await response.body?.cancel().catch(() => {});
       throw new AiFailure('INVALID_PROVIDER_RESPONSE');
     }
@@ -421,6 +465,10 @@ export class InferHubProvider implements AiProvider {
         const json = decodeJson(event);
         const error = providerError.safeParse(json);
         if (error.success) {
+          if (this.key === 'inferhub') {
+            const capacity = capacityFailure(json, error.data.error, !request.model.providerPricing);
+            if (capacity) throw capacity;
+          }
           const { code, error_class } = error.data.error;
           const failure = normalizeError(0, error_class || code);
           // A stream has already started. Even a retryable error cannot establish non-billing.

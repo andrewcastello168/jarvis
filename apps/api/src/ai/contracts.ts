@@ -10,6 +10,8 @@ export type Exchange = {
   settings?: string;
   latency: number;
   bid?: Bid;
+  pricing?: 'standard' | 'fixed' | 'automatic';
+  stream?: boolean;
   decision: string;
 };
 export type CompletionRequest = {

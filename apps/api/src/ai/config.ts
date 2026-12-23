@@ -7,7 +7,7 @@ export type Purpose = typeof purposes[number] | 'provider_probe';
 
 const modelId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*(\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$/);
 const money = z.number().int().min(0).max(1_000_000_000);
-export const modelSchema = z.strictObject({
+const modelFields = z.strictObject({
   id: z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/),
   name: z.string().trim().min(1).max(80),
   enabled: z.boolean(),
@@ -18,11 +18,39 @@ export const modelSchema = z.strictObject({
   maxInputTokens: z.number().int().min(256).max(32768),
   maxOutputTokens: z.number().int().min(64).max(8192),
   timeoutMs: z.number().int().min(250).max(120_000),
+  providerPricing: z.boolean().optional(),
   adaptiveBidding: z.boolean().optional(),
   inputMicrosPerMillion: money,
   outputMicrosPerMillion: money,
   cachedMicrosPerMillion: money.optional(),
 }).refine(model => model.cachedMicrosPerMillion === undefined || model.cachedMicrosPerMillion <= model.inputMicrosPerMillion);
+
+// The existing price columns are non-null. A zero pair is only a storage
+// sentinel in Standard mode. It must never be used for billing or bidding.
+export const modelSchema = z.preprocess(
+  (raw) => {
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      'providerPricing' in raw &&
+      raw.providerPricing === true &&
+      !('inputMicrosPerMillion' in raw) &&
+      !('outputMicrosPerMillion' in raw)
+    ) {
+      return { ...raw, inputMicrosPerMillion: 0, outputMicrosPerMillion: 0 };
+    }
+    return raw;
+  },
+  modelFields.refine(
+    (model) =>
+      !model.providerPricing ||
+      (!model.adaptiveBidding &&
+        model.inputMicrosPerMillion === 0 &&
+        model.outputMicrosPerMillion === 0 &&
+        model.cachedMicrosPerMillion === undefined),
+    'Standard pricing cannot be combined with bid or cached rates.',
+  ),
+);
 
 export type Model = z.output<typeof modelSchema>;
 const mockModel: Model = {
@@ -73,12 +101,12 @@ export function readAiConfig(env: NodeJS.ProcessEnv) {
       throw new Error(`JARVIS_AI_ROUTES_JSON has no compatible enabled model for ${purpose}`);
     }
   }
-  if (mode === 'mock' && models.some(model => !model.id.startsWith('mock/'))) {
+  if (mode === 'mock' && models.some(model => model.providerPricing || !model.id.startsWith('mock/'))) {
     throw new Error('Mock models require a mock/ prefix');
   }
   if (mode === 'inferhub' && models.some(model => model.id.startsWith('mock/') ||
-    model.inputMicrosPerMillion === 0 || model.outputMicrosPerMillion === 0)) {
-    throw new Error('InferHub routes require explicit positive input and output bid ceilings');
+    (!model.providerPricing && (model.inputMicrosPerMillion === 0 || model.outputMicrosPerMillion === 0)))) {
+    throw new Error('InferHub routes require Standard pricing or explicit positive input and output bid ceilings');
   }
   return {
     mode, models, routes, key: value.JARVIS_INFERHUB_API_KEY || undefined,
