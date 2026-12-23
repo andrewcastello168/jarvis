@@ -11,6 +11,7 @@ import type { Bid } from './bids';
 import {
   AiFailure,
   type Exchange,
+  type FinishReason,
   type AiProvider,
   type Message,
   type StructuredOutput,
@@ -311,12 +312,18 @@ export class BrainService implements OnModuleInit {
     );
     const exchanges: Exchange[] = [];
     let acceptedBid: Bid | undefined;
+    let finish: FinishReason | undefined;
     const request = {
       model,
       messages: input.messages,
       structured: input.structured,
       onExchange: (entry: Exchange) => {
         exchanges.push(entry);
+      },
+      onFinish: (reason: FinishReason) => {
+        finish = reason;
+        const last = exchanges.at(-1);
+        if (last?.decision === 'accepted') last.finish = reason;
       },
       onBidAccepted: (bid: Bid) => {
         acceptedBid = bid;
@@ -398,11 +405,27 @@ export class BrainService implements OnModuleInit {
           }
           combined.throwIfAborted();
           if (
-            !text.trim() ||
             (usage?.inputTokens ?? 0) > model.maxInputTokens ||
             (usage?.outputTokens ?? 0) > model.maxOutputTokens
           )
-            throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+            throw new AiFailure('INVALID_PROVIDER_RESPONSE', false, 'Reported usage exceeds the effective token limits.');
+          if (!text.trim()) {
+            if (finish === 'content_filter') throw new AiFailure('PROVIDER_REJECTED');
+            if (finish === 'length')
+              throw new AiFailure(
+                'OUTPUT_LIMIT_REACHED',
+                false,
+                'The provider reported a length limit without visible text. Check Max output tokens in Model Library and the saved route.',
+              );
+            const full = usage?.outputTokens === model.maxOutputTokens;
+            throw new AiFailure(
+              'EMPTY_PROVIDER_RESPONSE',
+              false,
+              full
+                ? 'No visible text. The reported output count matches the configured limit. Check Max output tokens in Model Library and the saved route.'
+                : 'No visible reply text. Check that the selected model supports text chat.',
+            );
+          }
           if (input.structured) {
             try {
               structured = JSON.parse(text);
@@ -421,6 +444,8 @@ export class BrainService implements OnModuleInit {
           outcome =
             failure.code === 'AI_CANCELLED' ? 'cancelled' : failure.code === 'AI_TIMEOUT' ? 'timed_out' : 'failed';
         }
+        const last = exchanges.at(-1);
+        if (failure?.adminHint && last?.decision === 'accepted') last.hint = failure.adminHint;
         const accounting = await this.ledger.settle(
           reservation.id,
           reservation.reserved,

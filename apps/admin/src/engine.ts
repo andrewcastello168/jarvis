@@ -52,6 +52,7 @@ type Log = {
     status?: number;
     decision: string;
     hint?: string;
+    finish?: string;
     pricing?: PricingMode;
     stream?: boolean;
     settings?: string;
@@ -150,6 +151,9 @@ const errorLabel = (code: string) =>
       PROVIDER_BALANCE: 'Insufficient balance',
       PROVIDER_BUSY: 'Busy',
       PROVIDER_REJECTED: 'Request rejected',
+      OUTPUT_LIMIT_REACHED: 'Reply limit reached',
+      EMPTY_PROVIDER_RESPONSE: 'Empty reply',
+      INCOMPLETE_PROVIDER_STREAM: 'Stream interrupted',
       INVALID_PROVIDER_RESPONSE: 'Unverified response',
       PROVIDER_BID_LIMIT: 'Bid limit reached',
       PROVIDER_UNAVAILABLE: 'Unavailable',
@@ -539,14 +543,23 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
     items.splice(b, 0, items.splice(a, 1)[0]);
     replaceSteps(items);
   }
+  function outputLimit(e: Entry, routeLimit?: number) {
+    if (!e.m) return '';
+    const catalog = e.v.key === 'inferhub' ? e.v.hints?.[e.id]?.outputLimit : undefined;
+    const limit = Math.min(e.m.maxOutputTokens, routeLimit ?? Infinity, catalog ?? Infinity);
+    const source = limit === catalog ? 'catalog' : limit === routeLimit ? 'route' : 'Model Library';
+    return 'Managed output limit · ' + fmt(limit) + ' tokens · ' + source;
+  }
   function step(t: Target, i: number, n: number) {
+    const route = current();
     const e = byKey(key(t)),
       disabled = t.enabled === false;
     return `<article class="ai-step ${i ? 'backup' : 'primary'} ${disabled ? 'paused' : ''}" data-index="${i}" draggable="${i > 0 && owner()}">
       <span class="ai-order">${i + 1}</span><div class="ai-line"><b>${i ? '⠿　Fallback ' + i : '✧　Primary'}</b>
       ${i && owner() ? actions(button('↑', 'up', i, 'secondary sm', i === 1, 'Move fallback ' + i + ' up'), button('↓', 'down', i, 'secondary sm', i === n - 1, 'Move fallback ' + i + ' down'), button(disabled ? 'Enable' : 'Disable', 'toggle', i), button('Remove', 'remove', i)) : ''}</div>
       <div class="ai-line">${e ? modelInfo(e) : esc(t.model)}${owner() ? actions(button('▷  Test', 'test', key(t), 'secondary sm', !e?.m?.enabled), button('Change', 'pick', i)) : ''}</div>
-      ${e ? price(e) : ''}</article>`;
+      ${e ? price(e) : ''}
+      <small data-output-limit>${e && route && route !== 'off' ? outputLimit(e, route.maxOutputTokens) : ''}</small></article>`;
   }
   const cross = (list: Target[]) =>
     new Set(list.filter((t) => t.enabled !== false).map((t) => t.provider)).size > 1;
@@ -1342,6 +1355,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       muted((x.status ?? '—') + ' · ' + x.decision + ' · ' + x.latency + ' ms to headers' + bid) +
       (x.pricing ? muted(pricingLabels[x.pricing] + (x.stream ? ' · Streaming' : ' · Non-streaming')) : '') +
       (x.settings ? muted('Sent ' + x.settings) : '') +
+      (x.finish ? muted('Finish reason · ' + x.finish) : '') +
       (hint ? '<p class="ai-warn">' + esc(hint) + '</p>' : '')
     );
   }
@@ -1796,6 +1810,13 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         maxOutputTokens: num('maxOutputTokens'),
         conditions: [...root.querySelectorAll<HTMLInputElement>('.ai-rules input:checked')].map((x) => x.name),
       });
+      if (el.id === 'maxOutputTokens') {
+        const targets = steps(r);
+        root.querySelectorAll<HTMLElement>('[data-output-limit]').forEach((line, i) => {
+          const entry = byKey(key(targets[i]));
+          if (entry) line.textContent = el.validity.valid ? outputLimit(entry, num('maxOutputTokens')) : 'Check output limit';
+        });
+      }
       root.querySelector<HTMLButtonElement>('[data-action="ai-save"]')!.disabled = false;
       root.querySelector<HTMLButtonElement>('[data-action="ai-discard"]')!.disabled = false;
       for (const el of root.querySelectorAll('.ai-feature[aria-pressed=true] small,.ai-work>.ai-line small'))

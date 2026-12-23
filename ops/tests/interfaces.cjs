@@ -26,6 +26,7 @@ const geminiId = 'ag/gemini-3.8-flash-high';
 const adminOnly = process.argv.includes('--admin-only');
 const unconfigured = process.argv.includes('--unconfigured');
 const config = readConfig({
+  JARVIS_AI_REQUESTS_PER_MINUTE: '20',
   JARVIS_AI_MODE: adminOnly || unconfigured ? 'disabled' : 'mock',
   JARVIS_LAPSE_MODE: adminOnly || unconfigured ? 'disabled' : 'mock',
   JARVIS_PLUGIN_KEY: secret(),
@@ -94,6 +95,14 @@ async function run() {
           );
         }
         assert.deepEqual([...headers.keys()], ['authorization', 'content-type']);
+        if (body.messages[0].content === 'Limit check') {
+          return new Response(
+            'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n' +
+              'data: {"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":64,"cost":0.000010}}\n\n' +
+              'data: [DONE]',
+            { headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
         return new Response(
           ':heartbeat\n\ndata: {"choices":[{"delta":{"content":"Hasil dari 1 + 1 adalah **2**."}}]}\n\n' +
             'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":122,"cost":0.00001857}}\n\n' +
@@ -335,10 +344,11 @@ async function consoleUi(browser, tick, upgrade) {
           await p.locator('.ai-page').waitFor();
           await p.waitForTimeout(120);
         };
-        const shot = async (name) => {
+        const shot = async (name, focus) => {
           await ready();
           for (const width of [1360, 820, 390, 320]) {
             await p.setViewportSize({ width, height: width === 1360 ? 960 : 844 });
+            if (focus) await focus.evaluate((el) => el.scrollIntoView({ block: 'center' }));
             await p.waitForTimeout(65);
             await snapshot(p, 'Engine-' + name + '-' + width);
           }
@@ -501,6 +511,17 @@ async function consoleUi(browser, tick, upgrade) {
         await p.locator('dialog .ai-trace').getByText(/Standard · No bid/).first().waitFor();
         await shot('Standard-Trace');
         await click('Close');
+        await gemini.locator('[data-action=ai-test]').click();
+        await label('Prompt').fill('Limit check');
+        await click('Send prompt');
+        await p.locator('#reply').getByText(/length limit without visible text/).waitFor();
+        await p.locator('#probeModel').getByText(/Reply limit reached/).waitFor();
+        await click('Execution trace');
+        const trace = p.locator('dialog .ai-trace');
+        await trace.getByText(/Finish reason · length/).waitFor();
+        assert.match(await trace.innerText(), /Sent max_tokens=1024 · stream=true/);
+        await shot('Reply-Limit', trace);
+        await click('Close');
         for (const id of ['local/chat', 'local/backup']) {
           await click('+ Add model');
           await p.locator('#modelVendor').selectOption('inferhub');
@@ -524,6 +545,13 @@ async function consoleUi(browser, tick, upgrade) {
         };
         await click('Choose primary model');
         await choose('isolated-model');
+        await p.locator('.ai-rules summary').click();
+        const limit = p.locator('.ai-step.primary [data-output-limit]');
+        await label('Max output tokens').fill('64');
+        assert.match(await limit.innerText(), /64 tokens · route/);
+        await label('Max output tokens').fill('');
+        assert.match(await limit.innerText(), /1,024 tokens · Model Library/);
+        await p.locator('.ai-rules summary').click();
         await click('+ Add fallback');
         await label('Search models').fill('isolated-fast');
         await click('Configure');
@@ -540,7 +568,11 @@ async function consoleUi(browser, tick, upgrade) {
         await choose('backup');
         await p.locator('[data-action=ai-up]:enabled').first().click();
         const backups = p.locator('.ai-step.backup');
-        await backups.first().dragTo(backups.last());
+        assert.match(await backups.first().innerText(), /local\/backup/);
+        // Keep both drag handles in view even when cards grow with model metadata.
+        await backups.last().scrollIntoViewIfNeeded();
+        const handles = backups.locator('.ai-line b');
+        await handles.first().dragTo(handles.last());
         assert.match(await backups.first().innerText(), /local\/chat/);
         await click('Disable');
         await click('Enable');

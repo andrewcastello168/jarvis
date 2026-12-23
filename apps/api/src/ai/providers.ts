@@ -6,6 +6,7 @@ import { catalogHints, validationHint } from './inferhub';
 import { inferhubBids } from './bids';
 import {
   AiFailure,
+  finishReasons,
   type AiProvider,
   type CatalogEntry,
   type CompletionRequest,
@@ -46,6 +47,17 @@ const usageSchema = z
       usage.prompt_tokens === undefined ||
       usage.prompt_tokens_details.cached_tokens <= usage.prompt_tokens,
   );
+
+// Never copy free-form provider fields (including reasoning) into diagnostics.
+const finishReason = z.enum(finishReasons).optional().catch(undefined);
+const chunkSchema = z.object({
+  error: z.null().optional(),
+  choices: z.array(z.object({
+    delta: z.object({ content: z.string().nullish() }).nullish(),
+    finish_reason: finishReason,
+  })).nullish(),
+  usage: z.unknown().optional(),
+});
 
 const providerError = z.object({
   error: z.object({
@@ -249,6 +261,14 @@ export class InferHubProvider implements AiProvider {
           }
         : {}),
     });
+    // Capture the effective limit after model, route and catalog constraints.
+    const settings = [
+      model.outputParameter + '=' + model.maxOutputTokens,
+      'stream=' + stream,
+      this.options.temperature !== undefined && 'temperature=' + this.options.temperature,
+      stream && model.streamUsageOption && 'stream_options.include_usage=true',
+      structured && 'response_format=json_schema',
+    ].filter(Boolean).join(' · ');
     const inferhub = this.key === 'inferhub';
     const capped = inferhub && !model.providerPricing;
     const adaptive = capped && model.adaptiveBidding;
@@ -305,7 +325,7 @@ export class InferHubProvider implements AiProvider {
         throw new AiFailure('PROVIDER_UNAVAILABLE');
       }
       if (response.ok) {
-        record('accepted', response.status);
+        record('accepted', response.status, undefined, inferhub ? settings : undefined);
         if (adaptive) request.onBidAccepted?.(bid);
         return response;
       }
@@ -326,15 +346,6 @@ export class InferHubProvider implements AiProvider {
         const hint = ambiguous
           ? 'HTTP 422 · Conflicting response or possible usage. Verify the charge before sending again.'
           : validationHint(payload);
-        // Only include typed, non-content options. The saved configuration may
-        // differ from the effective options sent after route and catalog limits.
-        const settings = [
-          model.outputParameter + '=' + model.maxOutputTokens,
-          'stream=' + stream,
-          this.options.temperature !== undefined && 'temperature=' + this.options.temperature,
-          stream && model.streamUsageOption && 'stream_options.include_usage=true',
-          structured && 'response_format=json_schema',
-        ].filter(Boolean).join(' · ');
         record(ambiguous || !result.success ? 'uncertain' : 'refused', response.status, hint, settings);
         throw new AiFailure(ambiguous ? 'INVALID_PROVIDER_RESPONSE' : 'PROVIDER_REJECTED', false, hint);
       }
@@ -421,25 +432,42 @@ export class InferHubProvider implements AiProvider {
   }
 
   async complete(request: CompletionRequest, signal: AbortSignal): Promise<CompletionResponse> {
-    const json = await readJson(await this.chat(request, false, signal));
+    return this.readCompletion(await this.chat(request, false, signal), request);
+  }
+
+  private async readCompletion(response: Response, request: CompletionRequest): Promise<CompletionResponse> {
+    const json = await readJson(response);
     this.checkAcceptedError(json, request);
     const result = z
       .object({
-        choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+        error: z.null().optional(),
+        choices: z.array(z.object({
+          message: z.object({ content: z.string().nullable() }),
+          finish_reason: finishReason,
+        })).min(1),
         usage: z.unknown().optional(),
       })
       .safeParse(json);
     if (!result.success) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
-    if (this.token && result.data.choices[0].message.content.includes(this.token))
-      throw new AiFailure('INVALID_PROVIDER_RESPONSE');
-    return { text: result.data.choices[0].message.content, usage: unpackUsage(result.data.usage) };
+    const choice = result.data.choices[0];
+    const text = choice.message.content ?? '';
+    if (this.token && text.includes(this.token)) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+    if (choice.finish_reason) request.onFinish?.(choice.finish_reason);
+    return { text, usage: unpackUsage(result.data.usage) };
   }
 
   async *stream(request: CompletionRequest, signal: AbortSignal): AsyncIterable<StreamEvent> {
     const response = await this.chat(request, true, signal);
-    if (!response.headers.get('content-type')?.includes('text/event-stream')) {
-      if (this.key === 'inferhub' && response.headers.get('content-type')?.includes('application/json'))
-        this.checkAcceptedError(await readJson(response, 16384), request);
+    const format = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    if (format === 'application/json' && this.key === 'inferhub') {
+      // A gateway can return one complete chat response to a streaming POST.
+      // Validate the original response without sending the prompt again.
+      const result = await this.readCompletion(response, request);
+      if (result.usage) yield { type: 'usage', usage: result.usage };
+      if (result.text) yield { type: 'delta', text: result.text };
+      return;
+    }
+    if (format !== 'text/event-stream') {
       await response.body?.cancel().catch(() => {});
       throw new AiFailure('INVALID_PROVIDER_RESPONSE');
     }
@@ -474,18 +502,13 @@ export class InferHubProvider implements AiProvider {
           // A stream has already started. Even a retryable error cannot establish non-billing.
           throw new AiFailure(failure.code);
         }
-        const result = z
-          .object({
-            choices: z
-              .array(z.object({ delta: z.object({ content: z.string().nullish() }).optional() }))
-              .optional(),
-            usage: z.unknown().optional(),
-          })
-          .safeParse(json);
-        if (!result.success || (result.data.choices === undefined && result.data.usage == null)) {
+        const result = chunkSchema.safeParse(json);
+        if (!result.success || (result.data.choices == null && result.data.usage == null)) {
           throw new AiFailure('INVALID_PROVIDER_RESPONSE');
         }
-        const text = result.data.choices?.[0]?.delta?.content;
+        const choice = result.data.choices?.[0];
+        if (choice?.finish_reason) request.onFinish?.(choice.finish_reason);
+        const text = choice?.delta?.content;
         if (text) {
           const combined = pending + text;
           if (this.token && combined.includes(this.token)) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
@@ -502,7 +525,18 @@ export class InferHubProvider implements AiProvider {
         if (usage) yield { type: 'usage', usage };
       }
     }
-    throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+    // An explicit terminal marker may be the last bytes before a clean EOF.
+    // Never infer completion from token usage, a finish reason or EOF alone.
+    if (buffer.startsWith('data:')) data.push(buffer.slice(5).trimStart());
+    if (data.join('\n').trim() === '[DONE]') {
+      if (pending) yield { type: 'delta', text: pending };
+      return;
+    }
+    throw new AiFailure(
+      'INCOMPLETE_PROVIDER_STREAM',
+      false,
+      'The stream closed without [DONE]. Check the provider or proxy before retrying.',
+    );
   }
 
   async discover(signal: AbortSignal): Promise<CatalogEntry[]> {

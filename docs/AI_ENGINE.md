@@ -148,6 +148,21 @@ Deploy API and Admin from the same revision. These changes reuse migration 18's 
 4. **Audit Logs** records test authorization as **Test started**, then records the outcome and links to the trace when available. Preflight errors can have no usage row. Earlier prompt audit successes confirm authorization only. Their outcome and any missing validation fields cannot be reconstructed from the old audit entry.
 5. **Usage & Costs** separates pending reservations, held funds, estimates and provider-reported costs. A hold limits the JARVIS budget until reconciled. Check the provider's billing records before another paid attempt. An absent cost does not establish a zero charge.
 
+### Chat failed after HTTP 200
+
+Match **Request Logs → General Assistant** by request ID and time. A saved failed turn stays in history after settings change. Reading it again does not contact the provider. Check the model and pricing on the actual chat attempt. An individual model test bypasses route overrides. **Model Routing → General Assistant** shows the managed output limit, including lower route or InferHub catalog limits. **Use global** removes a feature override, including its custom fallbacks and settings.
+
+New InferHub traces show the output parameter and limit sent on accepted requests and an allowlisted finish reason when present. Older records lack these details. Output token count alone cannot establish the reason for a failure.
+
+| Error | What to check |
+| --- | --- |
+| `OUTPUT_LIMIT_REACHED` | The model reported `length` and returned no visible answer. Review the output limit in Model Library and the route. A higher limit may increase cost. |
+| `EMPTY_PROVIDER_RESPONSE` | The reply ended without visible text. Token counts can include reasoning. Verify that the model supports text replies. |
+| `INCOMPLETE_PROVIDER_STREAM` | The provider stream closed without `[DONE]`. Check the provider and any proxy. |
+| `INVALID_PROVIDER_RESPONSE` | Review the request settings for incompatible response formats or usage outside the configured bounds. |
+
+JARVIS accepts a complete `[DONE]` marker at clean EOF with or without a trailing blank line. A valid single JSON completion returned by InferHub to a streaming request is read from the same response. Neither path issues a second request. Reported charges survive an unsuccessful attempt. The server does not automatically retry or switch providers after acceptance. Prompts, answers and reasoning stay out of request diagnostics.
+
 ### Local verification
 
 Use Node 24 and pnpm 11 as pinned by the workspace. Follow [database setup](DATABASE.md) with a local Compose connection and separate development secrets. Leave production connection variables unset. Run the following commands from the repository root.
