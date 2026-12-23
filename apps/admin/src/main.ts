@@ -1,3 +1,4 @@
+import { renderShell, resolvePath, engineLinks } from './navigation.js';
 import { AIEngine, type TestResult } from './engine.js';
 import {
   esc,
@@ -25,17 +26,6 @@ const root = document.querySelector<HTMLElement>('#app')!;
 const editor = document.querySelector<HTMLDialogElement>('#editor')!;
 const toast = document.querySelector<HTMLElement>('#toast')!;
 const origin = document.querySelector<HTMLMetaElement>('meta[name=api]')!.content;
-const nav = [
-  ['overview', 'Overview', '⌂'],
-  ['users', 'Users', '◎'],
-  ['ai', 'AI Engine', '✧'],
-  ['topics', 'Topics & Sources', '◇'],
-  ['jobs', 'Background Jobs', '◷'],
-  ['usage', 'Usage', '▥'],
-  ['integrations', 'Integrations', '◈'],
-  ['system', 'System Settings', '☷'],
-  ['audit', 'Audit Logs', '≡'],
-];
 const jobTitles: Record<string, string> = {
   topics: 'Source discovery',
   discovery: 'Article polling & retries',
@@ -164,7 +154,9 @@ type System = {
   };
 };
 let token = '',
-  page = 'overview',
+  path = '',
+  page = '',
+  section = 0,
   sub = '',
   filter = 'all',
   search = '',
@@ -233,6 +225,8 @@ function notify(message: string) {
 }
 function login(message = '') {
   ai.reset();
+  path = page = '';
+  document.title = 'Sign in · JARVIS Admin';
   document.body.classList.remove('ai');
   ++version;
   token = '';
@@ -268,57 +262,6 @@ function login(message = '') {
       button.disabled = false;
     }
   };
-}
-
-function shell() {
-  const account = home.admin.displayName || home.admin.email;
-  const title = nav.find((n) => n[0] === page)![1];
-  document.title = title + ' · JARVIS Admin';
-  root.innerHTML =
-    '<div class="layout"><aside class="sidebar">' +
-    brand +
-    '<div class="workspace">Admin console</div>' +
-    '<nav aria-label="Management">' +
-    nav
-      .map(
-        ([id, label, icon]) =>
-          '<a class="nav-link ' +
-          (id === page ? 'active' : '') +
-          '" href="#' +
-          id +
-          '" ' +
-          (id === page ? 'aria-current="page"' : '') +
-          '><span class="nav-icon" aria-hidden="true">' +
-          icon +
-          '</span>' +
-          label +
-          '</a>',
-      )
-      .join('') +
-    '</nav><div class="sidebar-bottom"><div class="signedin"><div class="avatar">' +
-    esc(account.slice(0, 2).toUpperCase()) +
-    '</div>' +
-    subtitle(page === 'ai' ? account : home.admin.email, owner() ? 'Owner' : 'Administrator') +
-    '</div>' +
-    btn('Sign out', 'logout', '', 'ghost gap') +
-    '</div></aside>' +
-    '<div class="body"><header class="topbar">' +
-    brand +
-    '<div class="crumb">JARVIS　 /　 Admin console</div><div class="today">' +
-    esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })) +
-    '</div>' +
-    (page === 'ai'
-      ? '<div class="ai-account"><span>' +
-        esc(account) +
-        '</span>' +
-        btn('Sign out', 'logout', '', 'ghost sm') +
-        '</div>'
-      : '') +
-    '<div class="mobile-nav"><span aria-hidden="true">☰</span><select aria-label="Management" id="nav">' +
-    options(nav, page) +
-    '</select></div></header><main class="main" id="main"></main><footer>Admin console' +
-    btn('Sign out', 'logout', '', 'ghost sm') +
-    '</footer></div></div>';
 }
 
 function overview() {
@@ -817,7 +760,7 @@ async function content() {
       users = await api('/admin/users' + listPath());
       return accounts();
     case 'ai':
-      return ai.render();
+      return ai.render(section);
     case 'topics':
       if (sub === 'sources') sources = await api('/admin/sources' + listPath());
       else topics = await api('/admin/topics' + listPath());
@@ -860,23 +803,26 @@ function clearFilters() {
   offset = 0;
   search = '';
 }
-async function navigate() {
+async function navigate(destination?: string) {
+  const next = destination ?? resolvePath(location.pathname, location.hash);
+  const index = engineLinks.findIndex(([url]) => url === next);
+  if (page === 'ai' && !(index < 0 ? ai.leave() : ai.canSwitch())) {
+    if (!destination) history.replaceState(null, '', path);
+    return;
+  }
+  if (page === 'ai' && index < 0) ai.reset();
+  if (destination && next !== path) history.pushState(null, '', next);
+  else if (location.pathname !== next || location.hash) history.replaceState(null, '', next);
+  path = next;
+  page = index < 0 ? path.slice(1) : 'ai';
+  section = index;
   clearTimeout(messageTimer);
   toast.textContent = '';
-  if (page === 'ai' && location.hash !== '#ai') {
-    if (!ai.leave()) {
-      history.replaceState(null, '', '#ai');
-      document.querySelector<HTMLSelectElement>('#nav')!.value = 'ai';
-      return;
-    }
-    ai.reset();
-  }
-  page = nav.find((n) => n[0] === location.hash.slice(1))?.[0] || 'overview';
   sub = '';
   clearFilters();
   editor.close();
   document.body.classList.toggle('ai', page === 'ai');
-  shell();
+  renderShell(root, path, home.admin.displayName || home.admin.email, owner() ? 'Owner' : 'Administrator');
   window.scrollTo(0, 0);
   await refresh();
 }
@@ -888,7 +834,15 @@ async function refresh() {
     const markup = await content();
     if (version === current) main.innerHTML = markup;
   } catch (e) {
-    if (version === current) main.innerHTML = notice(fail(e)) + btn('Try again', 'refresh');
+    if (version !== current) return;
+    const title = page === 'ai' ? engineLinks[section][1] : 'Page';
+    const message = fail(e);
+    const guidance =
+      page === 'ai' && message === 'Unable to complete the request.'
+        ? 'Check that the API is up to date and database migration 18 has been applied.'
+        : message;
+    main.innerHTML = `<div class="load-error" role="alert"><h2>${esc(title)} couldn’t load</h2>
+      <p>${esc(guidance)}</p>${btn('Reload', 'refresh')}</div>`;
   }
 }
 async function save(path: string, method: string, data: object, message = 'Changes saved') {
@@ -1018,7 +972,16 @@ function manage(u: User) {
       : undefined,
   );
 }
-const ai = AIEngine({ api, editor, drawer, refresh, notify, owner, labels });
+const ai = AIEngine({
+  api,
+  editor,
+  drawer,
+  refresh,
+  notify,
+  owner,
+  labels,
+  tab: (i) => navigate(engineLinks[i][0]),
+});
 async function action(name: string, value: string) {
   if (page === 'ai') {
     if (name.startsWith('ai-')) return ai.action(name.slice(3), value);
@@ -1037,7 +1000,7 @@ async function action(name: string, value: string) {
       await refresh();
       break;
     case 'go':
-      location.hash = value;
+      await navigate(resolvePath('/' + value));
       break;
     case 'tab':
       sub = value;
@@ -1264,7 +1227,6 @@ document.addEventListener('click', async (e) => {
 });
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLSelectElement;
-  if (el.id === 'nav') location.hash = el.value;
   if (el.id === 'days') {
     days = Number(el.value);
     void refresh();
@@ -1305,9 +1267,26 @@ root.addEventListener('submit', async (e) => {
 editor.addEventListener('close', () => {
   if (!editor.open) editor.replaceChildren();
 });
-window.addEventListener('hashchange', () => {
-  if (token) void navigate();
+root.addEventListener('click', (event) => {
+  const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-nav]');
+  if (
+    !link ||
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return;
+  event.preventDefault();
+  void navigate(resolvePath(link.pathname));
 });
+function followHistory() {
+  if (token && path && (location.pathname !== path || location.hash)) void navigate();
+}
+window.addEventListener('popstate', followHistory);
+window.addEventListener('hashchange', followHistory);
 async function start() {
   try {
     await authenticate('refresh', {});
