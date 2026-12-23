@@ -1170,3 +1170,77 @@ test('migration 18 upgrades old fallback JSON without resetting defaults or disa
     assert.equal(state.version, 5);
   });
 });
+
+test('AI Engine reads a migration 17 installation and unlocks writes after migration 18', async () => {
+  const legacy = schema + '_legacy';
+  await root.raw('create schema ??', [legacy]);
+  const store = knex({ ...local, searchPath: [legacy], migrations: { ...local.migrations, schemaName: legacy } });
+  let server;
+  const original = origin;
+  try {
+    for (let n = 0; n < 17; n++) await store.migrate.up();
+    assert.equal(await store.migrate.currentVersion(), '202612230017');
+    server = await createApp(store, readConfig({ JARVIS_JWT_SECRET: secret() }), true);
+    await server.listen(0, '127.0.0.1');
+    origin = await server.getUrl();
+    const user = await signup('legacy');
+    await provisionOwner(store, user.userId, 'legacy@example.test', password);
+    const session = await login('legacy');
+    const provider = { key: 'inferhub', name: 'Existing provider', enabled: true, managed: true };
+    await store('jarvis_providers').insert(provider);
+    const target = { provider_key: provider.key, model_id: 'existing/chat' };
+    await store('jarvis_models').insert({
+      ...target,
+      name: 'Existing model',
+      enabled: true,
+      capabilities: { streaming: true },
+      max_input_tokens: 4096,
+      max_output_tokens: 512,
+      timeout_ms: 3000,
+      input_price_micros_per_million: 1000,
+      output_price_micros_per_million: 2000,
+    });
+    const requestId = randomUUID();
+    await store('jarvis_token_usage').insert({
+      ...target,
+      request_id: requestId,
+      user_id: user.userId,
+      simulated: false,
+      purpose: 'assistant_chat',
+      status: 'completed',
+      cost_kind: 'confirmed',
+      charged_micros: 24,
+      reserved_micros: 32,
+      lease_until: new Date(),
+    });
+    const route = { provider: provider.key, model: target.model_id };
+    await store('jarvis_system').update({ routes: { assistant_chat: route }, version: 2 });
+    const initial = await request(session, '/admin/ai');
+    assert.equal(initial.migrationRequired, true);
+    assert.equal(initial.routes.assistant_chat.model, target.model_id);
+    assert.deepEqual(initial.providers[0].catalog, []);
+    assert.equal(initial.providers[0].models[0].id, target.model_id);
+    const history = await request(session, '/admin/ai/requests?q=existing');
+    assert.equal(history[0].request_id, requestId);
+    assert.equal((await request(session, '/admin/ai/costs?group=feature'))[0].reported, '24');
+    const path = '/admin/ai/routes/assistant_chat';
+    for (const [url, method] of [
+      [path, 'PUT'],
+      ['/admin/ai/providers/inferhub/test', 'POST'],
+      ['/admin/ai/providers/inferhub', 'DELETE'],
+    ]) {
+      const result = await request(session, url, method, { route: 'off' }, 503);
+      assert.equal(result.error.code, 'AI_MIGRATION_REQUIRED');
+    }
+    assert.deepEqual((await store('jarvis_system').first()).routes, { assistant_chat: route });
+    await store.migrate.latest();
+    assert.equal((await request(session, '/admin/ai')).migrationRequired, false);
+    assert.deepEqual(await request(session, '/admin/ai/requests?q=existing'), history);
+    await request(session, path, 'PUT', { route: 'off' });
+  } finally {
+    origin = original;
+    await server?.close();
+    await store.destroy();
+    await root.raw('drop schema if exists ?? cascade', [legacy]);
+  }
+});
