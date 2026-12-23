@@ -6,6 +6,7 @@ import type { Knex } from 'knex';
 import { CONFIG, DB, type Config } from '../config';
 import { managedProvider, refreshManagement } from '../admin/runtime';
 import { type Purpose } from './config';
+import type { CatalogHints } from './inferhub';
 import type { Bid } from './bids';
 import {
   AiFailure,
@@ -238,6 +239,26 @@ export class BrainService implements OnModuleInit {
       const managed =
         selected ??
         this.config.management.models.find((row) => row.provider === vendor && row.model.id === model?.id);
+      // Use only the exact ID on the current managed account. The snapshot changes on
+      // refresh independently of the routing version, so resolve it before each reservation.
+      let hints: CatalogHints | undefined;
+      if (access === 'managed' && vendor === 'inferhub' && model) {
+        const entry = await this.db('jarvis_providers as p')
+          .crossJoin(this.db.raw('lateral jsonb_array_elements(p.catalog) as item'))
+          .where('p.key', vendor)
+          .whereRaw("item->>'id' = ?", [model.id])
+          .first(this.db.raw("item->'hints' as hints"));
+        hints = entry?.hints;
+        if (hints?.output && hints.output !== 'text')
+          throw new AiFailure(
+            'MODEL_CAPABILITY',
+            true,
+            'The catalog lists non-text output. Choose a text chat model.',
+          );
+        if (hints?.outputLimit) model.maxOutputTokens = Math.min(model.maxOutputTokens, hints.outputLimit);
+        if (hints?.inputLimit) model.maxInputTokens = Math.min(model.maxInputTokens, hints.inputLimit);
+        if (hints?.outputParameter) model.outputParameter = hints.outputParameter;
+      }
       try {
         if (access === 'byok') {
           if (
@@ -252,7 +273,9 @@ export class BrainService implements OnModuleInit {
         } else if (managed)
           provider = managedProvider(this.config, managed.provider, managed.credential, undefined, {
             ...managed.options,
-            temperature: params?.temperature ?? managed.options?.temperature,
+            temperature: hints?.omitTemperature
+              ? undefined
+              : (params?.temperature ?? managed.options?.temperature),
           });
       } catch {
         throw new AiFailure('PROVIDER_UNAVAILABLE', true);
@@ -404,6 +427,7 @@ export class BrainService implements OnModuleInit {
           access ? exchanges : undefined,
         );
         // All attempts share the initial deadline. Never redirect personal credentials.
+        if (failure) failure.traceId = trace.id;
         const next = failure && params && nextModel(params, trace.attempt, failure);
         if (
           params &&
@@ -426,7 +450,11 @@ export class BrainService implements OnModuleInit {
             streaming,
             params.timeoutMs ? chainSignal : combined,
             next,
-          );
+          ).catch((error: unknown) => {
+            // Admission for the next model can fail before it receives its own ledger row.
+            if (error instanceof AiFailure) error.traceId = trace.id;
+            throw error;
+          });
           try {
             return await attempt.execute(delta);
           } finally {

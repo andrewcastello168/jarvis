@@ -211,3 +211,62 @@ test('a limit inside an accepted stream cannot trigger fallback or release the b
   );
   assert.equal(calls, 1);
 });
+
+test('422 field diagnostics are allowlisted and never authorize another bid or a budget release', async () => {
+  const privateText = 'sensitive-api-key-or-prompt';
+  for (const [payload, field, decision] of [
+    [{ detail: [{ loc: ['body', 'model'], msg: privateText, input: privateText }] }, 'model rejected', 'uncertain'],
+    [
+      { error: { code: 'unsupported_parameter', param: 'max_tokens', message: privateText } },
+      'max_tokens unsupported',
+      'refused',
+    ],
+    [
+      { detail: [{ loc: ['body', 'max_completion_tokens'], type: 'missing' }] },
+      'max_completion_tokens required',
+      'uncertain',
+    ],
+    [{ detail: [{ loc: [privateText], msg: privateText }] }, 'without a recognized field', 'uncertain'],
+    [{ error: { code: 'invalid_request' }, usage: { cost: 1 } }, 'possible usage', 'uncertain'],
+    [{ error: { code: 'rate_limit', error_class: 'capacity_saturated' } }, 'Conflicting', 'uncertain'],
+    [null, 'without a recognized field', 'uncertain'],
+  ]) {
+    const exchanges = [];
+    const provider = new InferHubProvider(privateText, async () => Response.json(payload, { status: 422 }));
+    await assert.rejects(attempt(provider, { ...request, onExchange: (x) => exchanges.push(x) }), (error) => {
+      assert.equal(error.unbilled, false);
+      assert.ok(error.adminHint.includes(field));
+      assert.doesNotMatch(JSON.stringify([error, exchanges]), new RegExp(privateText));
+      return true;
+    });
+    assert.equal(exchanges.length, 1);
+    assert.equal(exchanges[0].status, 422);
+    assert.equal(exchanges[0].decision, decision);
+    assert.ok(exchanges[0].hint.includes(field));
+  }
+});
+
+test('a rate limit exposes a bounded wait hint without retrying', async () => {
+  const exchanges = [];
+  const provider = new InferHubProvider('fixture', async () =>
+    Response.json({ error: { code: 'rate_limit' } }, { status: 429, headers: { 'Retry-After': '45' } }),
+  );
+  await assert.rejects(attempt(provider, { ...request, onExchange: (x) => exchanges.push(x) }), {
+    code: 'PROVIDER_RATE_LIMITED',
+  });
+  assert.equal(exchanges.length, 1);
+  assert.match(exchanges[0].hint, /45 seconds/);
+});
+
+test('a rate limit inside HTTP 200 is diagnosed but cannot release funds or replay a completion', async () => {
+  const exchanges = [];
+  const provider = new InferHubProvider('fixture', async () => Response.json({ error: { code: 'rate_limit' } }));
+  await assert.rejects(attempt(provider, { ...request, onExchange: (x) => exchanges.push(x) }), {
+    code: 'PROVIDER_RATE_LIMITED',
+    unbilled: false,
+  });
+  assert.deepEqual(
+    exchanges.map((item) => item.decision),
+    ['accepted'],
+  );
+});

@@ -12,7 +12,7 @@ const local = require('../knexfile.cjs');
 const schema = 'jarvis_admin_test_' + randomBytes(6).toString('hex');
 const secret = () => randomBytes(32).toString('hex');
 const config = readConfig({
-  JARVIS_AI_REQUESTS_PER_MINUTE: '20',
+  JARVIS_AI_REQUESTS_PER_MINUTE: '30',
   JARVIS_JWT_SECRET: secret(),
   JARVIS_CREDENTIAL_KEY: secret(),
   JARVIS_AI_MODE: 'mock',
@@ -1300,4 +1300,105 @@ test('AI Engine reads a migration 17 installation and unlocks writes after migra
     await store.destroy();
     await root.raw('drop schema if exists ?? cascade', [legacy]);
   }
+});
+
+test('probe outcomes match the trace, honor refreshed model metadata and keep private validation data out of logs', async (t) => {
+  const path = '/admin/ai/providers/inferhub';
+  const id = 'gemini-3.8-flash';
+  const sensitive = 'sensitive-test-value';
+  const calls = [];
+  const user = await login('owner');
+  const entry = await request(user, '/admin/ai');
+  const provider = entry.providers.find((p) => p.key === 'inferhub');
+  const saved = provider.models.find((m) => m.id === id);
+  await request(user, path, 'PUT', {
+    name: 'InferHub',
+    enabled: true,
+    key: secret(),
+    options: { temperature: 0.6 },
+    models: [saved],
+  });
+  const route = '/admin/ai/routes/assistant_chat';
+  const previous = (await request(user, '/admin/ai')).routes.assistant_chat;
+  await request(user, route, 'PUT', { route: { provider: 'inferhub', model: id } });
+  const hints = { owned_by: 'alias', output_modality: 'text', secret: sensitive };
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (url.endsWith('/models')) return Response.json({ data: [{ id, ...hints }] });
+    calls.push(JSON.parse(options.body));
+    if (calls.length === 1)
+      return Response.json(
+        { detail: [{ loc: ['body', 'max_tokens'], msg: sensitive, input: sensitive }] },
+        { status: 422 },
+      );
+    return Response.json({
+      choices: [{ message: { content: 'OK' } }],
+      usage: { prompt_tokens: 9, completion_tokens: 1, cost: '0.000015' },
+    });
+  });
+  await request(user, path + '/test', 'POST', {});
+  const rejected = await request(user, path + '/prompt', 'POST', { model: id, prompt: sensitive }, 409);
+  assert.equal(rejected.error.code, 'PROVIDER_REJECTED');
+  assert.match(rejected.error.message, /HTTP 422.*max_tokens/);
+  assert.ok(rejected.error.traceId);
+  const [failure] = await request(user, '/admin/ai/requests?trace=' + rejected.error.traceId);
+  assert.equal(failure.cost_kind, 'held');
+  assert.equal(failure.exchanges[0].hint, rejected.error.message);
+  assert.equal(failure.exchanges[0].settings, 'max_tokens=1024 · stream=false · temperature=0.6');
+  assert.equal(failure.exchanges.length, 1);
+  const [cost] = await request(user, '/admin/ai/costs?trace=' + rejected.error.traceId);
+  assert.ok(Number(cost.held) > 0);
+  assert.equal(cost.pending, null);
+  assert.equal(cost.reported, null);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].max_tokens, 1024);
+  assert.equal(calls[0].temperature, 0.6);
+
+  Object.assign(hints, {
+    max_output_tokens: 512,
+    supported_parameters: ['max_completion_tokens'],
+    supports_temperature: false,
+  });
+  await request(user, path + '/test', 'POST', {});
+  const updated = await request(user, '/admin/ai');
+  assert.equal(updated.providers.find((p) => p.key === 'inferhub').hints[id].alias, true);
+  assert.equal(calls.length, 1);
+  const passed = await request(user, route + '/prompt', 'POST', {
+    prompt: sensitive,
+    version: updated.version,
+  });
+  assert.equal(passed.text, 'OK');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].model, id);
+  assert.equal(calls[1].max_completion_tokens, 512);
+  assert.equal(calls[1].max_tokens, undefined);
+  assert.equal(calls[1].temperature, undefined);
+  assert.equal(calls[1].stream, false);
+  const events = await request(user, '/admin/audit');
+  for (const [requestId, outcome] of [
+    [failure.request_id, 'failed'],
+    [passed.requestId, 'success'],
+  ]) {
+    assert.deepEqual(
+      events.filter((x) => x.detail.request_id === requestId).map((x) => x.detail.result),
+      [outcome, 'started'],
+    );
+  }
+  assert.equal(
+    events.find((x) => x.detail.trace_id === rejected.error.traceId).detail.error_code,
+    'PROVIDER_REJECTED',
+  );
+  assert.doesNotMatch(JSON.stringify([failure, rejected, updated, events]), new RegExp(sensitive));
+
+  hints.output_modality = 'image';
+  await request(user, path + '/test', 'POST', {});
+  const incompatible = await request(
+    user,
+    route + '/prompt',
+    'POST',
+    { prompt: sensitive, version: updated.version },
+    409,
+  );
+  assert.equal(incompatible.error.code, 'MODEL_CAPABILITY');
+  assert.equal(calls.length, 2);
+  await request(user, route, 'PUT', { route: previous ?? 'inherit' });
 });

@@ -18,7 +18,7 @@ import { CONFIG, DB, type Config } from '../config';
 import { type AuthenticatedRequest, validate } from '../http';
 import { AdminGuard, change } from './access';
 import { credential, managedProvider, readModel, vendorId, vendors, type Route } from './runtime';
-import { conflict, denied, seal } from './security';
+import { audit, conflict, denied, seal } from './security';
 
 const providerInput = z.strictObject({
   name: z.string().trim().min(1).max(80),
@@ -139,6 +139,11 @@ export class ProviderController {
       providers: providers.map((row) => ({
         key: row.key,
         catalog: (row.catalog ?? []).map((item: { id: string }) => item.id),
+        hints: Object.fromEntries(
+          (row.catalog ?? [])
+            .filter((item: { hints?: object }) => item.hints)
+            .map((item: { id: string; hints: object }) => [item.id, item.hints]),
+        ),
         prices: Object.fromEntries(
           (row.catalog ?? [])
             .filter((item: { price?: object }) => item.price)
@@ -286,10 +291,14 @@ export class ProviderController {
         ...new Set(catalog?.map((m) => m.id).filter((id) => /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/.test(id)) ?? []),
       ];
       // Only allow explicit USD-per-million fields. Never infer units from ambiguous strings.
-      const prices = new Map(catalog?.map((item) => [item.id, item.pricing]));
+      const entries = new Map(catalog?.map((item) => [item.id, item]));
       const snapshot = ids.map((id) => {
-        const q = prices.get(id);
-        return { id, price: q ? { input: q.input_usd_per_million, output: q.output_usd_per_million } : undefined };
+        const { pricing: q, hints } = entries.get(id)!;
+        return {
+          id,
+          hints,
+          price: q ? { input: q.input_usd_per_million, output: q.output_usd_per_million } : undefined,
+        };
       });
       const ok = !!catalog;
       await tx('jarvis_providers')
@@ -384,7 +393,7 @@ export class ProviderController {
       z.strictObject({ model: z.string().min(1).max(160), prompt: z.string().trim().min(1).max(2000) }),
       body,
     );
-    const started = Date.now();
+    const requestId = randomUUID();
     const snapshot = await change(
       this.db,
       req,
@@ -394,29 +403,72 @@ export class ProviderController {
         if (!owner) throw denied();
         const row = await tx('jarvis_providers').where({ key: provider, enabled: true }).first('updated_at');
         if (!row) throw conflict('Provider unavailable.');
+        const approved = await tx('jarvis_models')
+          .where({ provider_key: provider, model_id: model, enabled: true })
+          .first('model_id');
+        if (!approved) throw conflict('Choose an enabled model from Model Library.');
         return { at: row.updated_at, version: (await tx('jarvis_system').first('version')).version };
       },
-      { model },
+      { model, request_id: requestId, result: 'started' },
     );
+    const result = await this.runProbe(
+      response,
+      req,
+      requestId,
+      { provider, model },
+      prompt,
+      'version' in snapshot ? snapshot.version : undefined,
+    );
+    if ('at' in snapshot)
+      await this.db('jarvis_providers')
+        .where({ key: provider, updated_at: snapshot.at })
+        .update({ inference_at: new Date() });
+    return result;
+  }
+
+  // Authorization is committed before the network call. A second append-only event
+  // records the outcome, including failures before a ledger reservation exists.
+  private async runProbe(
+    response: Response,
+    req: AuthenticatedRequest,
+    requestId: string,
+    target: Parameters<BrainService['probe']>[2],
+    prompt: string,
+    version?: number,
+  ) {
+    const started = Date.now();
+    const userId = req.identity.userId;
+    const route = typeof target === 'string';
+    const record = (detail: object) =>
+      audit(this.db, userId, route ? 'route.prompt' : 'provider.prompt', route ? target : target.provider, {
+        ...(!route && { model: target.model }),
+        request_id: requestId,
+        ...detail,
+      });
+    let result;
     try {
-      const result = await withinRequest(response, 120000, (signal) =>
-        this.brain.probe(
-          req.identity.userId,
-          randomUUID(),
-          { provider, model },
-          prompt,
-          signal,
-          'version' in snapshot ? snapshot.version : undefined,
-        ),
+      result = await withinRequest(response, 120000, (signal) =>
+        this.brain.probe(userId, requestId, target, prompt, signal, version),
       );
-      if ('at' in snapshot)
-        await this.db('jarvis_providers')
-          .where({ key: provider, updated_at: snapshot.at })
-          .update({ inference_at: new Date() });
-      return { ...result, latency: Date.now() - started };
     } catch (e) {
-      throw conflict(e instanceof AiFailure ? e.message : 'Provider unavailable.');
+      const failure = e instanceof AiFailure ? e : undefined;
+      await record({
+        result: failure?.code === 'AI_CANCELLED' ? 'cancelled' : 'failed',
+        error_code: failure?.code ?? 'UNEXPECTED_ERROR',
+        trace_id: failure?.traceId,
+      });
+      throw new ApiError(
+        409,
+        failure?.code ?? 'CONFLICT',
+        failure?.adminHint ??
+          failure?.message ??
+          'Unable to verify the provider. Check Request Logs before retrying.',
+        undefined,
+        failure?.traceId,
+      );
     }
+    await record({ result: 'success', trace_id: result.traceId, responded_by: result.model.id });
+    return { ...result, latency: Date.now() - started };
   }
 
   @Post('routes/:purpose/prompt')
@@ -432,20 +484,20 @@ export class ProviderController {
       z.strictObject({ prompt: z.string().trim().min(1).max(2000), version: z.number().int() }),
       body,
     );
-    await change(this.db, req, 'route.prompt', purpose, async (tx, owner) => {
-      if (!owner) throw denied();
-      if ((await tx('jarvis_system').first('version')).version !== version)
-        throw conflict('Route changed. Refresh before testing.');
-    });
-    const started = Date.now();
-    try {
-      const result = await withinRequest(response, 120000, (signal) =>
-        this.brain.probe(req.identity.userId, randomUUID(), purpose, prompt, signal, version),
-      );
-      return { ...result, latency: Date.now() - started };
-    } catch (e) {
-      throw conflict(e instanceof AiFailure ? e.message : 'Provider unavailable.');
-    }
+    const requestId = randomUUID();
+    await change(
+      this.db,
+      req,
+      'route.prompt',
+      purpose,
+      async (tx, owner) => {
+        if (!owner) throw denied();
+        if ((await tx('jarvis_system').first('version')).version !== version)
+          throw conflict('Route changed. Refresh before testing.');
+      },
+      { request_id: requestId, result: 'started' },
+    );
+    return this.runProbe(response, req, requestId, purpose, prompt, version);
   }
 
   @Put('routes/:purpose')

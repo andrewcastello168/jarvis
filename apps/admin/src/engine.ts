@@ -45,6 +45,8 @@ type Log = {
     latency: number;
     status?: number;
     decision: string;
+    hint?: string;
+    settings?: string;
     bid?: Pick<Model, 'inputMicrosPerMillion' | 'outputMicrosPerMillion'>;
   }[];
   provider_key: string;
@@ -62,6 +64,17 @@ type Log = {
 type Vendor = TestResult & {
   options: ProviderOptions;
   catalog: string[];
+  hints?: Record<
+    string,
+    {
+      alias?: boolean;
+      output?: string;
+      inputLimit?: number;
+      outputLimit?: number;
+      outputParameter?: string;
+      omitTemperature?: boolean;
+    }
+  >;
   prices: Record<string, { input: number; output: number }>;
   syncedAt: string | null;
   inferenceAt: string | null;
@@ -83,7 +96,13 @@ export type Engine = {
   >;
   version: number;
   conditions: string[];
-  probes: { provider_key: string; model_id: string; status: string; error_code?: string; created_at: string }[];
+  probes: {
+    provider_key: string;
+    model_id: string;
+    status: string;
+    error_code?: string;
+    created_at: string;
+  }[];
   routes: Record<string, Route | 'off'>;
   purposes: string[];
   environment: Record<string, string>;
@@ -121,6 +140,9 @@ const errorLabel = (code: string) =>
       PROVIDER_MODEL: 'Model unavailable',
       PROVIDER_BALANCE: 'Insufficient balance',
       PROVIDER_BUSY: 'Busy',
+      PROVIDER_REJECTED: 'Request rejected',
+      INVALID_PROVIDER_RESPONSE: 'Unverified response',
+      PROVIDER_BID_LIMIT: 'Bid limit reached',
       PROVIDER_UNAVAILABLE: 'Unavailable',
     }) as Record<string, string>
   )[code] ?? code;
@@ -128,7 +150,15 @@ const title = (name: string, hint: string, actions = '') =>
   `<div class="ai-title"><div><h2>${esc(name)}</h2><p>${esc(hint)}</p></div><div class="actions">${actions}</div></div>`;
 const muted = (text: string) => `<small>${esc(text)}</small>`;
 const empty = (message: string) => `<div class="ai-empty">${esc(message)}</div>`;
-type Entry = { v: Vendor; m?: Model; id: string; ref: string; used: string[]; search: string; estimate?: number };
+type Entry = {
+  v: Vendor;
+  m?: Model;
+  id: string;
+  ref: string;
+  used: string[];
+  search: string;
+  estimate?: number;
+};
 type Draft = { route: Route | 'off'; version: number };
 type Result = {
   model: { id: string; provider: string };
@@ -231,6 +261,18 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       });
     });
   }
+  function catalogInfo(e: Entry) {
+    const hints = e.v.hints?.[e.id];
+    if (!hints) return '';
+    const info = [];
+    if (hints.alias) info.push('Alias · availability depends on routing');
+    if (hints.output) info.push(hints.output === 'text' ? 'Text output' : 'Non-chat output · ' + hints.output);
+    if (hints.inputLimit) info.push('Input up to ' + fmt(hints.inputLimit));
+    if (hints.outputLimit) info.push('Output up to ' + fmt(hints.outputLimit));
+    if (hints.outputParameter) info.push('Uses ' + hints.outputParameter);
+    if (hints.omitTemperature) info.push('Temperature omitted');
+    return info.length ? muted(info.join(' · ')) : '';
+  }
   function modelInfo(e: Entry) {
     const probe = engine().probes.find((r) => r.provider_key === e.v.key && r.model_id === e.id);
     const status = probe
@@ -249,7 +291,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
             : '';
     return `<div class="ai-model"><span class="ai-mark" aria-hidden="true">${esc(e.v.name.slice(0, 1).toUpperCase())}</span><div><strong>${esc(e.m?.name || e.id)}</strong>
     <code>${esc(e.v.name)} · ${esc(e.id)}</code>${config ? '<small class="ai-warn">' + esc(config) + '</small>' : ''}
-    <small class="${probe?.status === 'completed' ? 'ai-good' : ''}">${esc(status)}</small></div></div>`;
+    ${catalogInfo(e)}<small class="${probe?.status === 'completed' ? 'ai-good' : ''}">${esc(status)}</small></div></div>`;
   }
   function catalogPrice(e: Entry) {
     const quote = e.v.prices[e.id];
@@ -295,17 +337,23 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
             ? e.used.length
             : filter === 'unused'
               ? e.m && !e.used.length
-              : filter === 'catalog'
-                ? !e.m
-                : filter === 'configured'
-                  ? e.m
-                  : filter === 'disabled'
-                    ? !e.v.enabled || e.m?.enabled === false
-                    : filter === 'stream'
-                      ? e.m?.streaming
-                      : filter === 'structured'
-                        ? e.m?.structuredOutput
-                        : true),
+              : filter === 'alias'
+                ? e.v.hints?.[e.id]?.alias
+                : filter === 'passed'
+                  ? engine().probes.some(
+                      (p) => p.provider_key === e.v.key && p.model_id === e.id && p.status === 'completed',
+                    )
+                  : filter === 'catalog'
+                    ? !e.m
+                    : filter === 'configured'
+                      ? e.m
+                      : filter === 'disabled'
+                        ? !e.v.enabled || e.m?.enabled === false
+                        : filter === 'stream'
+                          ? e.m?.streaming
+                          : filter === 'structured'
+                            ? e.m?.structuredOutput
+                            : true),
       )
       .sort((a, b) =>
         filter === 'cost'
@@ -322,6 +370,8 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         ['', 'All models'],
         ['configured', 'Configured'],
         ['catalog', 'Catalog only'],
+        ['passed', 'Last test passed'],
+        ['alias', 'Catalog aliases'],
         ['used', 'In use'],
         ['unused', 'Unused'],
         ['disabled', 'Disabled'],
@@ -335,7 +385,14 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
   const ratesHint =
     'USD per 1M input / output · Example for 1,000 in + 250 out before fees. Bid caps show your limits.';
   function compatible(e: Entry) {
-    return e.v.enabled && e.v.configured && e.m?.enabled && (scope === 'assistant_chat' || e.m.structuredOutput);
+    const output = e.v.hints?.[e.id]?.output;
+    return (
+      (!output || output === 'text') &&
+      e.v.enabled &&
+      e.v.configured &&
+      e.m?.enabled &&
+      (scope === 'assistant_chat' || e.m.structuredOutput)
+    );
   }
   function modelList(list: Entry[], picking = false, limit = 40) {
     const selected = pickMode === 'play' ? comparison : steps(current()).map(key);
@@ -344,25 +401,31 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       (list
         .slice(0, limit)
         .map((e) => {
+          const output = e.v.hints?.[e.id]?.output;
+          const nonChat = output && output !== 'text';
           const unavailable = !!e.m && (!e.v.enabled || !e.m.enabled || !e.v.configured);
           const issue = selected.includes(e.ref)
             ? 'Selected'
-            : unavailable
-              ? 'Disabled'
-              : pickMode === 'route' && e.m && !compatible(e)
-                ? 'Requires structured output'
-                : '';
+            : nonChat
+              ? 'Non-chat model'
+              : unavailable
+                ? 'Disabled'
+                : pickMode === 'route' && e.m && !compatible(e)
+                  ? 'Requires structured output'
+                  : '';
           const buttons =
             picking && e.m
               ? issue
                 ? muted(issue)
                 : button('Select', 'choose', e.ref)
-              : owner()
-                ? actions(
-                    e.m && !unavailable ? button('▷  Test', 'test', e.ref) : '',
-                    button(e.m ? 'Settings' : 'Configure', 'model', e.ref),
-                  )
-                : '';
+              : nonChat && !e.m
+                ? muted('Choose a text model')
+                : owner()
+                  ? actions(
+                      e.m && !unavailable && !nonChat ? button('▷  Test', 'test', e.ref) : '',
+                      button(e.m ? 'Settings' : 'Configure', 'model', e.ref),
+                    )
+                  : '';
           return `<div class="ai-entry"><div>${modelInfo(e)}${!picking && e.m ? '<small class="ai-used">' + esc(e.used.length ? 'Used by ' + e.used.join(', ') : 'No saved routes') + '</small>' : ''}</div><div>${price(e)}</div>${buttons}</div>`;
         })
         .join('') || empty('No matching models. Check the filters or configure an exact model ID.')) +
@@ -672,7 +735,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       const cap = v.key === 'inferhub';
       const calc = a * 1000 + b * 250;
       preview.innerHTML =
-        (chosen ? catalogPrice(chosen) : muted('Catalog price unavailable')) +
+        (chosen ? catalogInfo(chosen) + catalogPrice(chosen) : muted('Catalog price unavailable')) +
         (a > 0 && b > 0
           ? muted((cap ? 'At bid limits ' : 'Estimate ') + usd(calc) + ' for 1,000 in + 250 out · excluding fees')
           : '');
@@ -708,7 +771,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         matches
           .map(
             (e, n) =>
-              `<div role="option" id="suggest-${n}" aria-selected="false" data-n="${n}"><strong>${esc(e.id)}</strong>${catalogPrice(e)}${limit}</div>`,
+              `<div role="option" id="suggest-${n}" aria-selected="false" data-n="${n}"><strong>${esc(e.id)}</strong>${catalogInfo(e)}${catalogPrice(e)}${limit}</div>`,
           )
           .join('') ||
         empty(
@@ -1072,10 +1135,21 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
           signal,
         );
   }
+  function testFailure(e: unknown, name = '') {
+    const traceId = e instanceof Error && 'traceId' in e ? e.traceId : undefined;
+    const message = e instanceof Error ? e.message : 'Test interrupted. Check Request Logs before retrying.';
+    return `<div class="ai-failure" role="alert"><strong>${esc(name)}Test failed</strong>
+      <p>${esc(message)}</p>${typeof traceId === 'string' ? button('Execution trace', 'trace', traceId) : ''}</div>`;
+  }
   function test(id: string) {
     drawer(
       'Test model',
-      modelInfo(byKey(id)!) + promptField('') + muted(costWarning) + '<div id="reply" aria-live="polite"></div>',
+      '<div id="probeModel">' +
+        modelInfo(byKey(id)!) +
+        '</div>' +
+        promptField('') +
+        muted(costWarning) +
+        '<div id="reply" aria-live="polite"></div>',
       async (data) => {
         if (running) return;
         const control = (running = new AbortController());
@@ -1086,12 +1160,14 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
           reply.innerHTML = resultCard(response);
           reply.scrollIntoView({ block: 'nearest' });
         } catch (e) {
-          reply.textContent = '';
-          throw e;
+          reply.innerHTML = control.signal.aborted ? notice('Stopped. Usage may still count.') : testFailure(e);
+          reply.scrollIntoView({ block: 'nearest' });
         } finally {
           if (running === control) {
             running = undefined;
             await refresh();
+            const model = byKey(id);
+            if (reply.isConnected && model) get('probeModel').innerHTML = modelInfo(model);
           }
         }
       },
@@ -1164,11 +1240,9 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
           if (running === controller) results += resultCard(r);
         } catch (e) {
           if (running === controller)
-            results += notice(
-              id.replace('|', ' / ') +
-                ' · ' +
-                (controller.signal.aborted ? 'Stopped. Usage may still count.' : (e as Error).message),
-            );
+            results += controller.signal.aborted
+              ? notice('Stopped. Usage may still count.')
+              : testFailure(e, id.replace('|', ' / ') + ' · ');
         }
       }
     } finally {
@@ -1231,10 +1305,37 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         : l.cost_kind === 'reserved'
           ? 'Reserved'
           : (l.cost_kind === 'confirmed' ? 'Reported ' : 'Estimated ') + usd(l.cost);
+  function exchangeInfo(x: Log['exchanges'][number]) {
+    const bid = x.bid
+      ? ' · Bid ' + usd(x.bid.inputMicrosPerMillion) + ' / ' + usd(x.bid.outputMicrosPerMillion)
+      : '';
+    const hint =
+      x.hint ?? (x.status === 422 ? 'Provider rejected this request. The original log has no field details.' : '');
+    return (
+      muted((x.status ?? '—') + ' · ' + x.decision + ' · ' + x.latency + ' ms to headers' + bid) +
+      (x.settings ? muted('Sent ' + x.settings) : '') +
+      (hint ? '<p class="ai-warn">' + esc(hint) + '</p>' : '')
+    );
+  }
+  async function openTrace(id: string) {
+    const path = location.pathname;
+    const rows = await api<Log[]>('/admin/ai/requests?trace=' + encodeURIComponent(id));
+    if (location.pathname !== path) return;
+    const details = rows.length ? trace(rows) : empty('Trace unavailable.');
+    const inline = editor.querySelector<HTMLElement>('#reply [data-action="ai-trace"]');
+    if (inline?.dataset.value === id) {
+      const message = inline.parentElement?.querySelector('p')?.textContent;
+      const repeats = message && rows.some((row) => row.exchanges.some((x) => x.hint === message));
+      if (repeats) inline.parentElement?.classList.add('has-trace-hint');
+      inline.outerHTML = '<details open><summary>Execution trace</summary>' + details + '</details>';
+      editor.querySelector('#reply summary')?.scrollIntoView({ block: 'start' });
+    } else {
+      drawer('Execution trace', details);
+    }
+  }
   function trace(rows: Log[]) {
     const last = rows.at(-1)!;
-    return `<div class="ai-trace">${muted('Request ' + rows[0].request_id)}
-      ${muted('Trace ' + last.trace + ' · ' + last.access_mode)}
+    return `<div class="ai-trace">
       ${rows
         .map(
           (l) => `<section class="ai-panel">
@@ -1242,13 +1343,16 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         ${l.fallback_reason ? muted('Fallback after ' + l.fallback_reason) : ''}
         ${muted(when(l.created_at) + ' · ' + (l.latency ?? '—') + ' ms · ' + l.status + ' ' + (l.error_code ?? ''))}
         ${muted('Input ' + (l.input_tokens ?? '—') + ' · Output ' + (l.output_tokens ?? '—') + ' · ' + billing(l))}
-        ${muted('Attempt ID ' + l.request_id)}
-        ${l.exchanges.map((x) => muted((x.status ?? '—') + ' · ' + x.decision + ' · ' + x.latency + ' ms to headers' + (x.bid ? ' · Bid ' + usd(x.bid.inputMicrosPerMillion) + ' / ' + usd(x.bid.outputMicrosPerMillion) : ''))).join('')}</section>`,
+        ${l.exchanges.map(exchangeInfo).join('')}
+        ${l.cost_kind === 'held' ? muted('JARVIS reserved this budget. Check provider billing before retrying. No final cost was confirmed.') : ''}
+        ${rows.length > 1 ? muted('Attempt ID ' + l.request_id) : ''}</section>`,
         )
         .join('')}
-      ${muted(last.status === 'completed' ? 'Responded · ' + displayProvider(last.provider_key) + ' / ' + last.model_id : 'No completed response')}</div>`;
+      ${muted(last.status === 'completed' ? 'Responded · ' + displayProvider(last.provider_key) + ' / ' + last.model_id : 'No completed response')}
+      ${muted('Request ' + rows[0].request_id)}
+      ${muted('Trace ' + last.trace + ' · ' + last.access_mode)}</div>`;
   }
-  const displayProvider = (id: string) => vendor(id)?.name ?? id;
+  const displayProvider = (id: string) => loaded?.providers.find((v) => v.key === id)?.name ?? id;
   const attemptCount = (count: number) => count + (count === 1 ? ' attempt' : ' attempts');
   function logTable(rows: Log[][]) {
     return table(
@@ -1344,13 +1448,17 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
     reported: string | null;
     estimated: string | null;
     held: string | null;
+    pending?: string | null;
     missing: string;
   };
   async function monitoring(request: number) {
     if (section === 6) {
       const costs = await api<Cost[]>('/admin/ai/costs?' + params(0));
       return (
-        title('Usage & Costs', 'USD · Reported charges, estimates and open holds are separate.') +
+        title(
+          'Usage & Costs',
+          'USD · Held and pending amounts reserve budget in JARVIS. Only reported charges are confirmed by providers.',
+        ) +
         searchForm(true) +
         muted(
           'Requests are distinct within each group. Token sums exclude missing counts. Tests and personal keys are identified separately in the logs.',
@@ -1374,7 +1482,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
             fmt(c.missing),
             usd(c.reported),
             usd(c.estimated),
-            usd(c.held),
+            c.pending === undefined ? usd(c.held) : subtitle('Held ' + usd(c.held), 'Pending ' + usd(c.pending)),
           ]),
         )
       );
@@ -1620,11 +1728,8 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         filters = initialFilters();
         offset = 0;
         return refresh();
-      case 'trace': {
-        const rows = await api<Log[]>('/admin/ai/requests?trace=' + encodeURIComponent(value));
-        if (active()) drawer('Execution trace', rows.length ? trace(rows) : empty('Trace unavailable.'));
-        break;
-      }
+      case 'trace':
+        return openTrace(value);
       case 'csv':
         return exportLogs();
     }
@@ -1727,6 +1832,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
   });
   return {
     render,
+    openTrace,
     canSwitch,
     action,
     close,
