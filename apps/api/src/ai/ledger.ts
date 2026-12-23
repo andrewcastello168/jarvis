@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { topicPurposes, type AiConfig, type Model, type Purpose } from './config';
-import { AiFailure, type AiProvider, type TokenUsage } from './contracts';
+import { AiFailure, type AiProvider, type Exchange, type TokenUsage } from './contracts';
 
 type Period = 'daily' | 'monthly';
 export type Outcome = 'completed' | 'failed' | 'cancelled' | 'timed_out';
@@ -89,7 +89,8 @@ export class AiLedger {
     return Number(item?.total ?? 0);
   }
 
-  async reserve(userId: string, requestId: string, purpose: Purpose, provider: AiProvider, model: Model, access?: string) {
+  async reserve(userId: string, requestId: string, purpose: Purpose, provider: AiProvider, model: Model, access?: string,
+    trace?: { id: string; attempt: number; reason?: string; probeRoute?: string }) {
     const minimum = provider.simulated ? 0 : 10;
     const reserved = price(model, model.maxInputTokens, model.maxOutputTokens, minimum);
     return this.transaction(async trx => {
@@ -147,6 +148,9 @@ export class AiLedger {
 
       const [row] = await trx('jarvis_token_usage').insert({
         ...(access && { access_mode: access, token_reservation: model.maxInputTokens + model.maxOutputTokens }),
+        ...(trace && {
+          trace_id: trace.id, attempt: trace.attempt, fallback_reason: trace.reason, probe_route: trace.probeRoute,
+        }),
         request_id: requestId, user_id: userId, purpose, provider_key: provider.key, model_id: model.id, simulated: provider.simulated,
         reserved_micros: reserved, charged_micros: reserved, cost_kind: 'reserved', status: 'reserved',
         created_at: now, lease_until: new Date(+now + model.timeoutMs + 10000),
@@ -156,7 +160,7 @@ export class AiLedger {
   }
 
   async settle(id: string, reserved: number, minimum: number, model: Model, outcome: Outcome,
-    usage?: TokenUsage, failure?: AiFailure) {
+    usage?: TokenUsage, failure?: AiFailure, exchanges?: Exchange[]) {
     let costKind: CostKind = 'held';
     let chargedMicros = reserved;
     if (usage?.confirmedMicros !== undefined) {
@@ -171,6 +175,7 @@ export class AiLedger {
     }
     await this.transaction(async trx => {
       await trx('jarvis_token_usage').where({ id }).whereIn('status', ['reserved', 'unknown']).update({
+        ...(exchanges && { exchanges: JSON.stringify(exchanges) }),
         status: outcome, cost_kind: costKind, charged_micros: chargedMicros,
         input_tokens: usage?.inputTokens ?? null, output_tokens: usage?.outputTokens ?? null, cached_tokens: usage?.cachedTokens ?? null,
         error_code: failure?.code ?? null, finished_at: new Date(),

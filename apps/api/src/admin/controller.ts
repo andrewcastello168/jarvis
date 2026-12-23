@@ -76,6 +76,7 @@ export class AdminController {
   async overview(@Req() { identity }: AuthenticatedRequest) {
     const started = performance.now();
     const admin = await actor(this.db, identity.userId);
+    const profile = await this.db('jarvis_profiles').where({ user_id: identity.userId }).first('display_name');
     const counts = (
       await this.db.raw(`select
       (select count(*) from jarvis_users where status='active') as accounts,
@@ -101,7 +102,7 @@ export class AdminController {
         where name = 'proactive' and actor_id is null and status = 'completed') as last_run`),
       );
     return {
-      admin,
+      admin: { ...admin, displayName: profile?.display_name },
       counts,
       trend,
       recent,
@@ -180,10 +181,14 @@ export class AdminController {
             .update({
               ...values,
               updated_at: new Date(),
-              ...(values.ai_access && values.ai_access !== 'byok' && { personal_key: null, personal_provider: null }),
+              ...(values.ai_access &&
+                values.ai_access !== 'byok' && { personal_key: null, personal_provider: null }),
             });
         if (revoke || roleChange || values.status === 'disabled') {
-          await tx('jarvis_sessions').where({ user_id: id }).whereNull('revoked_at').update({ revoked_at: new Date() });
+          await tx('jarvis_sessions')
+            .where({ user_id: id })
+            .whereNull('revoked_at')
+            .update({ revoked_at: new Date() });
         }
       },
       details,

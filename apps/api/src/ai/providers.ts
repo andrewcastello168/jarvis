@@ -6,6 +6,7 @@ import { inferhubBids } from './bids';
 import {
   AiFailure,
   type AiProvider,
+  type CatalogEntry,
   type CompletionRequest,
   type CompletionResponse,
   type StreamEvent,
@@ -99,14 +100,30 @@ async function readJson(response: Response, limit = maxResponseBytes) {
 
 function hasBillingEvidence(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object') return false;
-  const hasUsage = (value: object) => 'usage' in value || 'cost' in value || 'choices' in value;
+  const hasUsage = (value: object) =>
+    [
+      'usage',
+      'cost',
+      'choices',
+      'output',
+      'content',
+      'completion',
+      'charged',
+      'output_tokens',
+      'input_tokens',
+      'response',
+    ].some((k) => k in value);
   return hasUsage(raw) || ('error' in raw && !!raw.error && typeof raw.error === 'object' && hasUsage(raw.error));
 }
 
 function normalizeError(status: number, errorClass?: string) {
   if (status === 401 || status === 403) return new AiFailure('PROVIDER_AUTH', true);
-  if (status === 404 || errorClass === 'model_not_found') return new AiFailure('PROVIDER_MODEL', true);
-  if (errorClass === 'insufficient_quota' || (status === 402 && errorClass !== 'no_provider_under_bid'))
+  if (status === 404 || (status === 400 && errorClass === 'model_not_found'))
+    return new AiFailure('PROVIDER_MODEL', true);
+  if (
+    (status === 429 && errorClass === 'insufficient_quota') ||
+    (status === 402 && errorClass !== 'no_provider_under_bid')
+  )
     return new AiFailure('PROVIDER_BALANCE', true);
   if (errorClass === 'capacity_saturated') return new AiFailure('PROVIDER_SATURATED', status === 429);
   if (errorClass === 'rate_limit' || errorClass === 'rate_limit_exceeded')
@@ -116,7 +133,7 @@ function normalizeError(status: number, errorClass?: string) {
   if (status === 400 || status === 422 || errorClass === 'invalid_request' || errorClass === 'content_refused') {
     return new AiFailure('PROVIDER_REJECTED');
   }
-  if (status === 402 && errorClass === 'no_provider_under_bid') return new AiFailure('PROVIDER_UNAVAILABLE', true);
+
   return new AiFailure('PROVIDER_UNAVAILABLE', status === 401 || status === 403);
 }
 
@@ -145,9 +162,12 @@ export type ProviderOptions = z.infer<typeof providerOptions>;
 export class InferHubProvider implements AiProvider {
   get name() {
     return (
-      ({ inferhub: 'InferHub', openai: 'OpenAI', google: 'Google', anthropic: 'Anthropic' } as Record<string, string>)[
-        this.key
-      ] ?? 'OpenAI-compatible'
+      (
+        { inferhub: 'InferHub', openai: 'OpenAI', google: 'Google', anthropic: 'Anthropic' } as Record<
+          string,
+          string
+        >
+      )[this.key] ?? 'OpenAI-compatible'
     );
   }
   readonly simulated = false;
@@ -223,6 +243,20 @@ export class InferHubProvider implements AiProvider {
           'x-max-output-price': (bid.outputMicrosPerMillion / 1_000_000).toFixed(6),
         }),
       };
+      const started = Date.now();
+      const record = (decision: string, status?: number) =>
+        request.onExchange?.({
+          latency: Date.now() - started,
+          status,
+          decision,
+          bid:
+            this.key === 'inferhub'
+              ? {
+                  inputMicrosPerMillion: bid.inputMicrosPerMillion,
+                  outputMicrosPerMillion: bid.outputMicrosPerMillion,
+                }
+              : undefined,
+        });
       let response: Response;
       try {
         response = await this.transport(`${this.base}/chat/completions`, {
@@ -233,10 +267,12 @@ export class InferHubProvider implements AiProvider {
           body,
         });
       } catch {
+        record('interrupted');
         if (signal.aborted) throw signal.reason;
         throw new AiFailure('PROVIDER_UNAVAILABLE');
       }
       if (response.ok) {
+        record('accepted', response.status);
         if (adaptive) request.onBidAccepted?.(bid);
         return response;
       }
@@ -246,11 +282,26 @@ export class InferHubProvider implements AiProvider {
       const code = error?.code || error?.error_class;
       const conflict = error?.code && error.error_class && error.code !== error.error_class;
       // Never replay a refusal that also carries usage, output, or contradictory instructions.
-      if ((adaptive || response.status === 429) && (hasBillingEvidence(payload) || conflict))
+      if (
+        hasBillingEvidence(payload) ||
+        conflict ||
+        !result.success ||
+        (response.status === 429 && (code === 'no_provider_under_bid' || code === 'upstream_timeout'))
+      ) {
+        record('uncertain', response.status);
         throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+      }
+      if (response.status === 402 && code === 'no_provider_under_bid' && !adaptive) {
+        record('bid limit', response.status);
+        throw new AiFailure('PROVIDER_BID_LIMIT', true);
+      }
       if (adaptive && response.status === 402) {
-        if (!code) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+        if (!code) {
+          record('uncertain', response.status);
+          throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+        }
         if (code === 'no_provider_under_bid') {
+          record(tier + 1 === bids.length ? 'bid limit' : 'raise bid', response.status);
           if (tier + 1 === bids.length) throw new AiFailure('PROVIDER_BID_LIMIT', true);
           tier++;
           continue;
@@ -260,7 +311,9 @@ export class InferHubProvider implements AiProvider {
       const hint = response.headers.get('retry-after');
       const waitMs = hint == null ? 2000 : retryAfter(hint);
       const inferhub = this.key === 'inferhub';
-      const canRetry = inferhub ? code === 'capacity_saturated' : this.options.retries && code !== 'insufficient_quota';
+      const canRetry = inferhub
+        ? code === 'capacity_saturated'
+        : this.options.retries && code !== 'insufficient_quota';
       const maxWaitMs = inferhub ? 10000 : 3000;
       if (
         response.status === 429 &&
@@ -271,6 +324,7 @@ export class InferHubProvider implements AiProvider {
         Date.now() + Math.max(100, waitMs) < expiresAt
       ) {
         try {
+          record('retry same price', response.status);
           capacityRetries++;
           await delay(Math.max(waitMs, 100), undefined, { signal });
         } catch {
@@ -278,6 +332,7 @@ export class InferHubProvider implements AiProvider {
         }
         continue;
       }
+      record('refused', response.status);
       throw normalizeError(response.status, code);
     }
   }
@@ -331,7 +386,9 @@ export class InferHubProvider implements AiProvider {
         }
         const result = z
           .object({
-            choices: z.array(z.object({ delta: z.object({ content: z.string().nullish() }).optional() })).optional(),
+            choices: z
+              .array(z.object({ delta: z.object({ content: z.string().nullish() }).optional() }))
+              .optional(),
             usage: z.unknown().optional(),
           })
           .safeParse(json);
@@ -358,7 +415,7 @@ export class InferHubProvider implements AiProvider {
     throw new AiFailure('INVALID_PROVIDER_RESPONSE');
   }
 
-  async discover(signal: AbortSignal) {
+  async discover(signal: AbortSignal): Promise<CatalogEntry[]> {
     if (this.key === 'anthropic') {
       if (!this.token) throw new AiFailure('PROVIDER_UNAVAILABLE', true);
       const result = await this.transport(bases.anthropic + '/models', {
@@ -381,7 +438,22 @@ export class InferHubProvider implements AiProvider {
           throw normalizeError(response.status);
         }
         const result = z
-          .object({ data: z.array(z.object({ id: z.string().min(1).max(160) })).max(10000) })
+          .object({
+            data: z
+              .array(
+                z.object({
+                  id: z.string().min(1).max(160),
+                  pricing: z
+                    .object({
+                      input_usd_per_million: z.number().nonnegative().max(100000),
+                      output_usd_per_million: z.number().nonnegative().max(100000),
+                    })
+                    .optional()
+                    .catch(undefined),
+                }),
+              )
+              .max(10000),
+          })
           .safeParse(await readJson(response));
         if (!result.success) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
         return result.data.data.filter((item) => !this.token || !item.id.includes(this.token));
@@ -423,7 +495,9 @@ export class MockProvider implements AiProvider {
       text = JSON.stringify({ tool: 'lapse.items.upcoming' });
     else if (request.structured?.name === 'jarvis_daily_briefing') {
       const items = JSON.parse(evidence) as { item: number; excerpts: string[] }[];
-      text = JSON.stringify({ items: items.map((row) => ({ item: row.item, excerpt: row.excerpts.at(-1) ?? '' })) });
+      text = JSON.stringify({
+        items: items.map((row) => ({ item: row.item, excerpt: row.excerpts.at(-1) ?? '' })),
+      });
     } else if (request.structured?.name === 'jarvis_interest_recommendations') {
       const { occupation, limit } = JSON.parse(evidence) as { occupation: string; limit: number };
       const recommendations = (
@@ -488,7 +562,7 @@ export class MockProvider implements AiProvider {
     yield { type: 'usage', usage: result.usage };
   }
 
-  async discover(signal: AbortSignal) {
+  async discover(signal: AbortSignal): Promise<CatalogEntry[]> {
     signal.throwIfAborted();
     return [{ id: 'mock/editorial' }];
   }

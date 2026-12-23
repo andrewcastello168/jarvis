@@ -14,7 +14,17 @@ export const credential = z
   .max(4096)
   .regex(/^[!-~]+$/);
 export type Target = { provider: string; model: string };
-export type Route = (Target & { fallback?: Target; temperature?: number; maxOutputTokens?: number }) | 'off';
+export type Route =
+  | (Target & {
+      fallback?: Target;
+      fallbacks?: (Target & { enabled?: boolean })[];
+      conditions?: import('../ai/routing').Condition[];
+      timeoutMs?: number;
+      maxAttempts?: number;
+      temperature?: number;
+      maxOutputTokens?: number;
+    })
+  | 'off';
 export type ManagedModel = {
   provider: string;
   model: Model;

@@ -23,7 +23,10 @@ const localFetch = fetch;
 async function request(account, path, method = 'GET', body, status = 200) {
   const res = await localFetch(origin + path, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(account && { Authorization: 'Bearer ' + account.accessToken }) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(account && { Authorization: 'Bearer ' + account.accessToken }),
+    },
     body: JSON.stringify(body),
   });
   assert.equal(res.status, status, method + ' ' + path);
@@ -32,7 +35,8 @@ async function request(account, path, method = 'GET', body, status = 200) {
 const signup = (name, status = 201) =>
   request(null, '/auth/register', 'POST', { displayName: name, email: name + '@example.test', password }, status);
 const login = (name) => request(null, '/auth/login', 'POST', { email: name + '@example.test', password });
-const change = (actor, target, body, status) => request(actor, '/admin/users/' + target.userId, 'PATCH', body, status);
+const change = (actor, target, body, status) =>
+  request(actor, '/admin/users/' + target.userId, 'PATCH', body, status);
 const complete = (user) =>
   app.get(BrainService).complete(
     {
@@ -397,7 +401,10 @@ test('V2 preview fences concurrent catalog merges and preserves follows, aliases
   await merge(pair, 409);
   assert.equal((await db('jarvis_topic_sources').where({ topic_id: into })).length, 1);
   assert.equal((await db('jarvis_watchlists').where({ topic_id: into, enabled: true })).length, 2);
-  assert.equal((await db('jarvis_topic_aliases').where({ normalized_alias: 'forest cameras' }).first()).topic_id, into);
+  assert.equal(
+    (await db('jarvis_topic_aliases').where({ normalized_alias: 'forest cameras' }).first()).topic_id,
+    into,
+  );
   assert.equal((await request(owner, '/radar/saved')).items[0].id, article.id);
   assert.equal((await request(admin, '/admin/topics?q=woodland'))[0].id, into);
 });
@@ -917,7 +924,8 @@ test('InferHub defaults are optional only with adaptive bids, with one reservati
       usage: { prompt_tokens: 1000, completion_tokens: 100, ...(calls.length === 3 && { cost: '0.000013' }) },
     });
   });
-  const probe = (status = 200) => request(owner, path + '/prompt', 'POST', { model: model.id, prompt: 'Test' }, status);
+  const probe = (status = 200) =>
+    request(owner, path + '/prompt', 'POST', { model: model.id, prompt: 'Test' }, status);
   const estimated = await probe();
   assert.deepEqual(calls, ['0.010000', '0.050000']);
   assert.equal(estimated.usage.costKind, 'estimated');
@@ -1013,4 +1021,152 @@ test('managed chat fails over once on exhausted capacity and never replays an ac
     ],
   );
   await request(owner, path, 'PUT', { route: previous ?? 'inherit' });
+});
+
+test('ordered routes inherit, reject invalid targets and trace only eligible unbilled attempts', async (t) => {
+  const ai = '/admin/ai';
+  const prior = await request(owner, ai);
+  const path = ai + '/routes/';
+  const edit = (purpose, route, status = 200) => request(owner, path + purpose, 'PUT', { route }, status);
+  const provider = 'custom-chain';
+  const targets = ['first', 'disabled', 'second', 'third', 'chat'].map((model) => ({ provider, model }));
+  const [first, disabled, second, third, chat] = targets;
+  const models = targets.map(({ model: id }) => ({
+    id,
+    name: id,
+    enabled: true,
+    streaming: true,
+    structuredOutput: id !== 'chat',
+    maxInputTokens: 4096,
+    maxOutputTokens: 512,
+    timeoutMs: 3000,
+    inputMicrosPerMillion: 2000,
+    outputMicrosPerMillion: 3000,
+  }));
+  const chain = {
+    ...first,
+    fallbacks: [{ ...disabled, enabled: false }, second, third],
+    temperature: 0.25,
+    timeoutMs: 2500,
+    maxAttempts: 3,
+    conditions: ['PROVIDER_SATURATED'],
+  };
+  await request(owner, ai + '/providers/' + provider, 'PUT', {
+    name: 'Chain',
+    enabled: true,
+    key: secret(),
+    models,
+    options: { baseUrl: 'https://ai.example/v1', retries: 0 },
+  });
+  await request(admin, path + 'default', 'PUT', { route: chain }, 403);
+  await request(await signup('trace-reader'), ai + '/requests', 'GET', undefined, 403);
+  await edit('default', { ...first, fallbacks: [second, second] }, 409);
+  await edit('default', { ...first, fallbacks: [chat] }, 409);
+  await edit('default', { ...first, maxAttempts: 2 }, 409);
+  await edit('default', { ...first, conditions: ['AI_TIMEOUT'] }, 400);
+  await edit('default', { ...first, fallback: third });
+  assert.deepEqual((await request(owner, ai)).routes.default.fallbacks, [third]);
+  await edit('daily_briefing', second);
+  await edit('default', chain);
+  assert.equal((await request(owner, ai)).effective.daily_briefing.model, second.model);
+  await edit('daily_briefing', 'inherit');
+  assert.equal((await request(owner, ai)).effective.daily_briefing.model, first.model);
+  const calls = [];
+  let mode = 'success';
+  const budget = config.ai.requestsPerMinute;
+  config.ai.requestsPerMinute = 120;
+  t.after(() => {
+    config.ai.requestsPerMinute = budget;
+  });
+  t.mock.method(require('../dist/discovery/http'), 'providerRequest', async (_, init) => {
+    const { model, temperature } = JSON.parse(init.body);
+    calls.push([model, temperature]);
+    if (mode === 'unknown') throw Error('network');
+    if (mode === 'billed')
+      return Response.json({ error: { code: 'capacity_saturated' }, usage: { cost: 0.01 } }, { status: 429 });
+    if (model !== 'third')
+      return Response.json(
+        { error: { code: mode === 'rate' ? 'rate_limit' : 'capacity_saturated' } },
+        { status: 429 },
+      );
+    return Response.json({
+      choices: [{ message: { content: 'Private output' } }],
+      usage: { prompt_tokens: 4, completion_tokens: 2, cost: 0.0001 },
+    });
+  });
+  const result = await complete(owner);
+  assert.equal(result.model.id, 'third');
+  assert.deepEqual(calls, [
+    ['first', 0.25],
+    ['second', 0.25],
+    ['third', 0.25],
+  ]);
+  const logs = await request(owner, ai + '/requests?model=third');
+  assert.deepEqual(
+    logs.map((l) => [l.attempt, l.model_id, l.cost_kind]),
+    [
+      [1, 'first', 'none'],
+      [2, 'second', 'none'],
+      [3, 'third', 'confirmed'],
+    ],
+  );
+  assert.equal(new Set(logs.map((l) => l.trace)).size, 1);
+  assert.equal(logs[2].fallback_reason, 'PROVIDER_SATURATED');
+  assert.equal(logs[2].exchanges[0].decision, 'accepted');
+  assert.doesNotMatch(JSON.stringify(logs), /Private/);
+  const costs = await request(owner, ai + '/costs?group=feature&provider=' + provider);
+  assert.equal(Number(costs[0].requests), 1);
+  assert.equal(Number(costs[0].attempts), 3);
+  assert.equal(Number(costs[0].reported), 100);
+  // An isolated test of the primary must not inherit global fallback models.
+  calls.length = 0;
+  await request(
+    owner,
+    ai + '/providers/' + provider + '/prompt',
+    'POST',
+    { model: first.model, prompt: 'Single test' },
+    409,
+  );
+  assert.deepEqual(calls, [['first', undefined]]);
+  for (const scenario of ['rate', 'billed', 'unknown']) {
+    mode = scenario;
+    calls.length = 0;
+    await assert.rejects(complete(owner));
+    assert.equal(calls.length, 1);
+  }
+  mode = 'success';
+  calls.length = 0;
+  await edit('daily_briefing', { ...chain, maxAttempts: 2 });
+  await assert.rejects(complete(owner), { code: 'PROVIDER_SATURATED' });
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['first', 'second'],
+  );
+  await edit('daily_briefing', prior.routes.daily_briefing ?? 'inherit');
+  await edit('default', prior.routes.default ?? 'inherit');
+  await request(owner, ai + '/providers/' + provider, 'DELETE', {});
+});
+
+test('migration 18 upgrades old fallback JSON without resetting defaults or disabled features', async () => {
+  const migration = require('../migrations/202612240018_ai_routing.cjs');
+  const first = { provider: 'openai', model: 'one' };
+  const second = { provider: 'inferhub', model: 'two' };
+  const routes = {
+    default: { ...first, fallback: second, temperature: 0 },
+    daily_briefing: 'off',
+    assistant_chat: second,
+  };
+  await db.transaction(async (tx) => {
+    await tx.raw('create temporary table jarvis_system (routes jsonb,version integer) on commit drop');
+    await tx.raw('create temporary table jarvis_providers (key text) on commit drop');
+    await tx.raw(
+      'create temporary table jarvis_token_usage (provider_key text,model_id text,created_at timestamptz,purpose text,simulated boolean) on commit drop',
+    );
+    await tx.raw('set local search_path to pg_temp');
+    await tx('jarvis_system').insert({ routes, version: 4 });
+    await migration.up(tx);
+    const state = await tx('jarvis_system').first();
+    assert.deepEqual(state.routes, { ...routes, default: { ...first, temperature: 0, fallbacks: [second] } });
+    assert.equal(state.version, 5);
+  });
 });
