@@ -2,7 +2,9 @@ const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;
 export const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (c) => entities[c]);
 export const fmt = (value: unknown) => Number(value).toLocaleString('en-US');
 export const when = (value: string | null) =>
-  value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC' : '—';
+  value
+    ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC'
+    : '—';
 export const brand =
   '<div class="brand"><span class="logo" aria-hidden="true"></span><div>JARVIS<div class="brand-sub">Admin Console</div></div></div>';
 export const badge = (value: string) => {
@@ -15,7 +17,14 @@ export const badge = (value: string) => {
         : 'brand';
   return '<span class="badge ' + tone + '">' + esc(value) + '</span>';
 };
-export const btn = (label: string, action: string, value = '', style = 'secondary sm', disabled = false) =>
+export const btn = (
+  label: string,
+  action: string,
+  value = '',
+  style = 'secondary sm',
+  disabled = false,
+  aria?: string,
+) =>
   '<button type="button" class="btn ' +
   style +
   '" data-action="' +
@@ -23,6 +32,7 @@ export const btn = (label: string, action: string, value = '', style = 'secondar
   '" data-value="' +
   esc(value) +
   '" ' +
+  (aria ? 'aria-label="' + esc(aria) + '" ' : '') +
   (disabled ? 'disabled' : '') +
   '>' +
   esc(label) +
@@ -30,7 +40,13 @@ export const btn = (label: string, action: string, value = '', style = 'secondar
 export const heading = (title: string, sub: string, action = '') =>
   '<div class="page-head"><div><h1>' + esc(title) + '</h1><p>' + esc(sub) + '</p></div>' + action + '</div>';
 export const card = (title: string, body: string, action = '') =>
-  '<section class="card"><div class="card-head"><h2>' + esc(title) + '</h2>' + action + '</div>' + body + '</section>';
+  '<section class="card"><div class="card-head"><h2>' +
+  esc(title) +
+  '</h2>' +
+  action +
+  '</div>' +
+  body +
+  '</section>';
 export const metric = (label: string, value: string, hint: string, icon: string) =>
   '<div class="card metric"><span aria-hidden="true" class="micon">' +
   icon +
@@ -60,7 +76,9 @@ export const table = (headers: string[], rows: string[][]) =>
       rows
         .map(
           (cols) =>
-            '<tr>' + cols.map((c, i) => '<td data-label="' + esc(headers[i]) + '">' + c + '</td>').join('') + '</tr>',
+            '<tr>' +
+            cols.map((c, i) => '<td data-label="' + esc(headers[i]) + '">' + c + '</td>').join('') +
+            '</tr>',
         )
         .join('') +
       '</tbody></table></div>';

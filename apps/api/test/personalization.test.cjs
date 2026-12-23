@@ -83,7 +83,7 @@ before(async () => {
   [cyber] = await db('jarvis_topics').insert({ name: 'Cybersecurity', normalized_name: 'cybersecurity' }).returning('*');
   await db('jarvis_topic_aliases').insert({ topic_id: cyber.id, normalized_alias: 'cybersecurity', label: 'Cybersecurity', origin: 'canonical' });
   [oldTravel] = await db('jarvis_topics').insert({ name: 'Wisata', normalized_name: 'wisata' }).returning('id');
-  assert.deepEqual((await db.migrate.latest())[1], [migration, '202612200014_backgrounds.cjs', '202612210015_management.cjs', '202612220016_v2.cjs', '202612230017_consumer.cjs']);
+  assert.deepEqual((await db.migrate.latest())[1], [migration, '202612200014_backgrounds.cjs', '202612210015_management.cjs', '202612220016_v2.cjs', '202612230017_consumer.cjs', '202612240018_ai_routing.cjs']);
   app = await createApp(db, config, true, provider);
   await app.listen(0, '127.0.0.1');
   origin = await app.getUrl();

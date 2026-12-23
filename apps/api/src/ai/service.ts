@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { nextModel } from './routing';
 import type { Target } from '../admin/runtime';
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
@@ -6,7 +7,14 @@ import { CONFIG, DB, type Config } from '../config';
 import { managedProvider, refreshManagement } from '../admin/runtime';
 import { type Purpose } from './config';
 import type { Bid } from './bids';
-import { AiFailure, type AiProvider, type Message, type StructuredOutput, type TokenUsage } from './contracts';
+import {
+  AiFailure,
+  type Exchange,
+  type AiProvider,
+  type Message,
+  type StructuredOutput,
+  type TokenUsage,
+} from './contracts';
 import { AiLedger, type Outcome } from './ledger';
 import { InferHubProvider, MockProvider } from './providers';
 
@@ -16,6 +24,9 @@ type EngineInput = {
   userId: string;
   requestId: string;
   purpose: Purpose;
+  probeRoute?: Purpose | 'default';
+  probeVersion?: number;
+  previous?: { id: string; attempt: number; reason: string; version: number };
   messages: Message[];
   structured?: StructuredOutput;
   authorize?: () => Promise<boolean>;
@@ -32,7 +43,8 @@ export class BrainService implements OnModuleInit {
   ) {
     const { mode, key } = config.ai;
     this.provider =
-      override ?? (mode === 'mock' ? new MockProvider() : mode === 'inferhub' ? new InferHubProvider(key) : undefined);
+      override ??
+      (mode === 'mock' ? new MockProvider() : mode === 'inferhub' ? new InferHubProvider(key) : undefined);
     this.ledger = new AiLedger(db, config.ai);
   }
 
@@ -71,15 +83,17 @@ export class BrainService implements OnModuleInit {
     return this.ledger.summary(userId, this.config.management.available);
   }
 
-  private override(purpose: Purpose) {
+  private override(purpose: Purpose | 'default') {
     const { routes } = this.config.management;
     return routes[purpose] ?? routes.default;
   }
 
-  private selected(purpose: Purpose) {
+  private selected(purpose: Purpose | 'default') {
     const route = this.override(purpose);
     if (!route || route === 'off') return;
-    return this.config.management.models.find((row) => row.provider === route.provider && row.model.id === route.model);
+    return this.config.management.models.find(
+      (row) => row.provider === route.provider && row.model.id === route.model,
+    );
   }
 
   route(purpose: Purpose) {
@@ -163,26 +177,50 @@ export class BrainService implements OnModuleInit {
     return { ...(await run.execute()), model: run.model };
   }
 
-  async probe(userId: string, requestId: string, target: Target, prompt: string) {
+  async probe(
+    userId: string,
+    requestId: string,
+    target: Target | Purpose | 'default',
+    prompt: string,
+    signal = AbortSignal.timeout(120000),
+    probeVersion?: number,
+  ) {
     const run = await this.prepare(
-      { userId, requestId, purpose: 'provider_probe', messages: [{ role: 'user', content: prompt }] },
+      {
+        userId,
+        requestId,
+        purpose: 'provider_probe',
+        probeVersion,
+        probeRoute: typeof target === 'string' ? target : undefined,
+        messages: [{ role: 'user', content: prompt }],
+      },
       false,
-      AbortSignal.timeout(120000),
-      target,
+      signal,
+      typeof target === 'string' ? undefined : target,
     );
-    return { model: run.model, ...(await run.execute()) };
+    return { requestId, traceId: run.traceId, model: run.model, ...(await run.execute()) };
   }
 
   private async prepare(input: EngineInput, streaming: boolean, signal: AbortSignal, forced?: Target) {
     if (this.config.management.available) await refreshManagement(this.db, this.config);
-    const route = this.override(input.purpose);
-    const params = route && route !== 'off' && input.purpose !== 'provider_probe' ? route : undefined;
+    const purpose = input.probeRoute ?? input.purpose;
+    // An individual probe has no route and can never fall through to global defaults.
+    const route = purpose === 'provider_probe' ? undefined : this.override(purpose);
+    const policyVersion = this.config.management.version;
+    if (input.probeVersion !== undefined && input.probeVersion !== policyVersion)
+      throw new AiFailure('AI_CANCELLED', true);
+    if (input.previous && input.previous.version !== this.config.management.version)
+      throw new AiFailure('AI_CANCELLED', true);
+    const params = route && route !== 'off' ? route : undefined;
     const selected = forced
-      ? this.config.management.models.find((row) => row.provider === forced.provider && row.model.id === forced.model)
-      : this.selected(input.purpose);
-    const base = forced ? selected?.model : this.route(input.purpose);
+      ? this.config.management.models.find(
+          (row) => row.provider === forced.provider && row.model.id === forced.model,
+        )
+      : this.selected(purpose);
+    const base = forced ? selected?.model : purpose === 'default' ? selected?.model : this.route(purpose);
     const model = base && {
       ...base,
+      timeoutMs: Math.min(base.timeoutMs, params?.timeoutMs ?? base.timeoutMs),
       maxOutputTokens: Math.min(base.maxOutputTokens, params?.maxOutputTokens ?? base.maxOutputTokens),
     };
     let provider = this.provider;
@@ -194,13 +232,20 @@ export class BrainService implements OnModuleInit {
         .first('ai_access', 'personal_provider', 'personal_key');
       if (!user || user.ai_access === 'disabled') throw new AiFailure('PROVIDER_UNAVAILABLE', true);
       access = user.ai_access;
-      if (input.purpose === 'provider_probe' && access !== 'managed') throw new AiFailure('PROVIDER_UNAVAILABLE', true);
+      if ((input.previous || input.purpose === 'provider_probe') && access !== 'managed')
+        throw new AiFailure('PROVIDER_UNAVAILABLE', true);
       const vendor = selected?.provider ?? provider?.key;
       const managed =
-        selected ?? this.config.management.models.find((row) => row.provider === vendor && row.model.id === model?.id);
+        selected ??
+        this.config.management.models.find((row) => row.provider === vendor && row.model.id === model?.id);
       try {
         if (access === 'byok') {
-          if (!this.config.management.allowByok || !user.personal_key || !vendor || user.personal_provider !== vendor)
+          if (
+            !this.config.management.allowByok ||
+            !user.personal_key ||
+            !vendor ||
+            user.personal_provider !== vendor
+          )
             throw Error();
           personalKey = user.personal_key;
           provider = managedProvider(this.config, vendor, user.personal_key, input.userId);
@@ -222,7 +267,13 @@ export class BrainService implements OnModuleInit {
       32 + schemaBytes + input.messages.reduce((sum, message) => sum + Buffer.byteLength(message.content) + 16, 0);
     if (!input.messages.length || inputBound > model.maxInputTokens) throw new AiFailure('INPUT_LIMIT', true);
     if (signal.aborted) throw new AiFailure('AI_CANCELLED', true);
-    const policyVersion = this.config.management.version;
+    if (policyVersion !== this.config.management.version) throw new AiFailure('AI_CANCELLED', true);
+    const trace = {
+      id: input.previous?.id ?? randomUUID(),
+      attempt: (input.previous?.attempt ?? 0) + 1,
+      reason: input.previous?.reason,
+      probeRoute: input.probeRoute,
+    };
     const reservation = await this.ledger.reserve(
       input.userId,
       input.requestId,
@@ -230,12 +281,17 @@ export class BrainService implements OnModuleInit {
       provider,
       model,
       access,
+      access ? trace : undefined,
     );
+    const exchanges: Exchange[] = [];
     let acceptedBid: Bid | undefined;
     const request = {
       model,
       messages: input.messages,
       structured: input.structured,
+      onExchange: (entry: Exchange) => {
+        exchanges.push(entry);
+      },
       onBidAccepted: (bid: Bid) => {
         acceptedBid = bid;
       },
@@ -248,7 +304,8 @@ export class BrainService implements OnModuleInit {
             .first('personal_key', 'personal_provider');
           if (
             !current ||
-            (access === 'byok' && (current.personal_key !== personalKey || current.personal_provider !== provider.key))
+            (access === 'byok' &&
+              (current.personal_key !== personalKey || current.personal_provider !== provider.key))
           )
             return false;
         }
@@ -256,14 +313,23 @@ export class BrainService implements OnModuleInit {
       },
     };
     const deadline = AbortSignal.timeout(model.timeoutMs);
-    const combined = AbortSignal.any([signal, deadline]);
+    // Explicit route deadlines span the whole chain. A model can still time out earlier.
+    const chainSignal =
+      params?.timeoutMs && !input.previous
+        ? AbortSignal.any([signal, AbortSignal.timeout(params.timeoutMs)])
+        : signal;
+    const combined = AbortSignal.any([chainSignal, deadline]);
 
     const identity = { provider: provider.key, id: model.id };
+    let executed = false;
     return {
+      traceId: trace.id,
       model: identity,
       execute: async (
         delta?: (text: string, signal: AbortSignal) => Promise<void>,
       ): Promise<{ text: string; structured: unknown; usage: Awaited<ReturnType<AiLedger['settle']>> }> => {
+        if (executed) throw new AiFailure('AI_DUPLICATE_REQUEST', true);
+        executed = true;
         let usage: TokenUsage | undefined;
         let text = '';
         let bytes = 0;
@@ -278,7 +344,8 @@ export class BrainService implements OnModuleInit {
         };
         try {
           combined.throwIfAborted();
-          if (input.authorize && !(await input.authorize())) throw new AiFailure('AI_CANCELLED', true);
+          if (input.previous ? !(await request.authorizeRetry()) : input.authorize && !(await input.authorize()))
+            throw new AiFailure('AI_CANCELLED', true);
           combined.throwIfAborted();
           dispatched = true;
           if (streaming && model.streaming) {
@@ -318,8 +385,9 @@ export class BrainService implements OnModuleInit {
           }
         } catch (error) {
           const unbilled = !dispatched || (error instanceof AiFailure && error.unbilled && !text);
-          if (signal.aborted) failure = new AiFailure('AI_CANCELLED', unbilled);
-          else if (deadline.aborted) failure = new AiFailure('AI_TIMEOUT', unbilled);
+          if (signal.aborted && signal.reason?.name !== 'TimeoutError')
+            failure = new AiFailure('AI_CANCELLED', unbilled);
+          else if (deadline.aborted || chainSignal.aborted) failure = new AiFailure('AI_TIMEOUT', unbilled);
           else if (error instanceof AiFailure) failure = error;
           else failure = new AiFailure('PROVIDER_UNAVAILABLE', unbilled);
           outcome =
@@ -333,37 +401,37 @@ export class BrainService implements OnModuleInit {
           outcome,
           usage,
           failure,
+          access ? exchanges : undefined,
         );
-        // Only retry a definitely unbilled refusal before output. Never redirect a personal key.
+        // All attempts share the initial deadline. Never redirect personal credentials.
+        const next = failure && params && nextModel(params, trace.attempt, failure);
         if (
-          failure?.unbilled &&
+          params &&
+          failure &&
+          next &&
           !usage &&
           !text &&
-          !forced &&
+          accounting.costKind === 'none' &&
           access === 'managed' &&
-          params?.fallback &&
-          [
-            'PROVIDER_AUTH',
-            'PROVIDER_BUSY',
-            'PROVIDER_SATURATED',
-            'PROVIDER_RATE_LIMITED',
-            'PROVIDER_MODEL',
-            'PROVIDER_BALANCE',
-            'PROVIDER_UNAVAILABLE',
-          ].includes(failure.code) &&
-          !signal.aborted &&
-          this.override(input.purpose) === route
+          !combined.aborted &&
+          this.override(purpose) === route
         ) {
-          await refreshManagement(this.db, this.config);
-          if (policyVersion !== this.config.management.version) throw failure;
+          if (!(await request.authorizeRetry())) throw failure;
           const attempt = await this.prepare(
-            { ...input, requestId: randomUUID() },
+            {
+              ...input,
+              requestId: randomUUID(),
+              previous: { ...trace, version: policyVersion, reason: failure.code },
+            },
             streaming,
-            combined,
-            params.fallback,
+            params.timeoutMs ? chainSignal : combined,
+            next,
           );
-          Object.assign(identity, attempt.model);
-          return attempt.execute(delta);
+          try {
+            return await attempt.execute(delta);
+          } finally {
+            Object.assign(identity, attempt.model);
+          }
         }
         if (failure) throw failure;
         return { text, structured, usage: accounting };

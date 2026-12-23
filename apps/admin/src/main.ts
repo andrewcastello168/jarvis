@@ -1,3 +1,4 @@
+import { AIEngine, type TestResult } from './engine.js';
 import {
   esc,
   fmt,
@@ -60,9 +61,16 @@ const labels: Record<string, string> = {
   complex_reasoning: 'Complex reasoning',
   default: 'Global default',
 };
-type Audit = { occurred_at: string; actor_id: string; email?: string; action: string; target: string; detail: object };
+type Audit = {
+  occurred_at: string;
+  actor_id: string;
+  email?: string;
+  action: string;
+  target: string;
+  detail: object;
+};
 type Overview = {
-  admin: { email: string; role: string };
+  admin: { email: string; role: string; displayName?: string };
   counts: Record<string, number>;
   trend: { day: string; tokens: number }[];
   recent: Audit[];
@@ -129,78 +137,6 @@ type Job = {
   lease_until: string;
   last?: Run;
 };
-type Model = {
-  id: string;
-  name: string;
-  enabled: boolean;
-  streaming: boolean;
-  structuredOutput: boolean;
-  streamUsageOption: boolean;
-  outputParameter: string;
-  maxInputTokens: number;
-  maxOutputTokens: number;
-  timeoutMs: number;
-  inputMicrosPerMillion: number;
-  outputMicrosPerMillion: number;
-  cachedMicrosPerMillion?: number;
-  adaptiveBidding?: boolean;
-};
-type TestResult = { testedAt: string | null; testOk: boolean | null };
-type ProviderOptions = {
-  baseUrl?: string;
-  defaultModel?: string;
-  auth?: string;
-  retries?: number;
-  temperature?: number;
-  organization?: string;
-  project?: string;
-};
-type Log = {
-  provider_key: string;
-  model_id: string;
-  purpose: string;
-  created_at: string;
-  status: string;
-  error_code?: string;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  latency: number | null;
-  cost: string | null;
-  cost_kind: string;
-};
-type Vendor = TestResult & {
-  options: ProviderOptions;
-  inferenceAt: string | null;
-  key: string;
-  name: string;
-  enabled: boolean;
-  configured: boolean;
-  models: Model[];
-};
-type Engine = {
-  providers: Vendor[];
-  vendors: string[];
-  inferhubBidDefaults?: Pick<Model, 'inputMicrosPerMillion' | 'outputMicrosPerMillion'>;
-  bases: Record<string, string>;
-  effective: Record<
-    string,
-    { source: string; model: string | null; provider: string; available: boolean; disabled: boolean }
-  >;
-  routes: Record<
-    string,
-    | {
-        provider: string;
-        model: string;
-        fallback?: { provider: string; model: string };
-        maxOutputTokens?: number;
-        temperature?: number;
-      }
-    | 'off'
-  >;
-  purposes: string[];
-  environment: Record<string, string>;
-  encryption: boolean;
-};
 type Usage = {
   user_id: string;
   purpose: string;
@@ -237,16 +173,22 @@ let token = '',
   version = 0,
   messageTimer = 0;
 let home: Overview,
-  engine: Engine,
   users: User[] = [],
   topics: Topic[] = [],
   sources: Source[] = [],
   schedules: Job[] = [];
 let renewing: Promise<void> | undefined;
 const owner = () => home.admin.role === 'owner';
-const api = async <T>(path: string, method = 'GET', body?: object, retry = true): Promise<T> => {
+const api = async <T>(
+  path: string,
+  method = 'GET',
+  body?: object,
+  retry = true,
+  signal?: AbortSignal,
+): Promise<T> => {
   const res = await fetch(origin + path, {
     method,
+    signal,
     credentials: 'include',
     cache: 'no-store',
     redirect: 'error',
@@ -266,10 +208,15 @@ const api = async <T>(path: string, method = 'GET', body?: object, retry = true)
       login('Your session expired. Sign in again.');
       throw Error('Signed out.');
     }
-    return api(path, method, body, false);
+    return api(path, method, body, false, signal);
   }
   const data = res.status === 204 ? {} : await res.json().catch(() => null);
-  if (!res.ok || !data) throw Error(data?.error?.message || 'The API is unavailable. Check your connection.');
+  if (!res.ok || !data)
+    throw Error(
+      data?.error?.fields?.map((f: { path: string; message: string }) => f.path + ' · ' + f.message).join(' · ') ||
+        data?.error?.message ||
+        'The API is unavailable. Check your connection.',
+    );
   return data;
 };
 async function authenticate(action: string, body: object) {
@@ -285,6 +232,8 @@ function notify(message: string) {
   }, 4400);
 }
 function login(message = '') {
+  ai.reset();
+  document.body.classList.remove('ai');
   ++version;
   token = '';
   users = [];
@@ -322,6 +271,7 @@ function login(message = '') {
 }
 
 function shell() {
+  const account = home.admin.displayName || home.admin.email;
   const title = nav.find((n) => n[0] === page)![1];
   document.title = title + ' · JARVIS Admin';
   root.innerHTML =
@@ -346,9 +296,9 @@ function shell() {
       )
       .join('') +
     '</nav><div class="sidebar-bottom"><div class="signedin"><div class="avatar">' +
-    esc(home.admin.email.slice(0, 2).toUpperCase()) +
+    esc(account.slice(0, 2).toUpperCase()) +
     '</div>' +
-    subtitle(home.admin.email, owner() ? 'Owner' : 'Administrator') +
+    subtitle(page === 'ai' ? account : home.admin.email, owner() ? 'Owner' : 'Administrator') +
     '</div>' +
     btn('Sign out', 'logout', '', 'ghost gap') +
     '</div></aside>' +
@@ -357,6 +307,13 @@ function shell() {
     '<div class="crumb">JARVIS　 /　 Admin console</div><div class="today">' +
     esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })) +
     '</div>' +
+    (page === 'ai'
+      ? '<div class="ai-account"><span>' +
+        esc(account) +
+        '</span>' +
+        btn('Sign out', 'logout', '', 'ghost sm') +
+        '</div>'
+      : '') +
     '<div class="mobile-nav"><span aria-hidden="true">☰</span><select aria-label="Management" id="nav">' +
     options(nav, page) +
     '</select></div></header><main class="main" id="main"></main><footer>Admin console' +
@@ -449,7 +406,16 @@ function accounts() {
     heading('Users', 'Manage roles, AI quotas, access and sessions.') +
     card(
       'Registered users',
-      tools('Search name or email', ['active', 'suspended', 'owner', 'admin', 'user', 'managed', 'byok', 'disabled']) +
+      tools('Search name or email', [
+        'active',
+        'suspended',
+        'owner',
+        'admin',
+        'user',
+        'managed',
+        'byok',
+        'disabled',
+      ]) +
         table(
           ['User', 'Role', 'Account', 'AI access', 'Tokens', 'Following', 'Actions'],
           users
@@ -468,189 +434,11 @@ function accounts() {
     )
   );
 }
-function routeValue(key: string) {
-  const value = engine.routes[key];
-  return !value ? 'inherit' : value === 'off' ? 'off' : value.provider + '|' + value.model;
-}
-function requestCost(row: Log) {
-  if (row.cost != null) return subtitle((Number(row.cost) / 1e6).toFixed(6), row.cost_kind);
-  if (row.cost_kind === 'none') return 'No debit recorded';
-  if (row.cost_kind === 'held') return 'Budget held';
-  if (row.cost_kind === 'reserved') return 'Reserved';
-  return '—';
-}
 function health(result: TestResult) {
   return result.testedAt
     ? badge(result.testOk ? 'validated' : 'failed') + ' ' + when(result.testedAt)
     : badge('unconfirmed');
 }
-async function aiPage() {
-  const show = (key: string) => {
-    const effective = engine.effective[key];
-    if (effective)
-      return effective.disabled
-        ? badge('disabled')
-        : subtitle(
-            effective.available ? effective.model : 'Unavailable',
-            effective.source + ' · ' + (effective.available ? effective.provider : 'No enabled model'),
-          );
-    const value = routeValue(key);
-    if (value === 'off') return badge('disabled');
-    if (value === 'inherit')
-      return key === 'default'
-        ? 'Deployment configuration'
-        : routeValue('default') === 'inherit'
-          ? esc(engine.environment[key] || 'Deployment configuration')
-          : 'Global default';
-    return subtitle(value.split('|')[1], value.split('|')[0]);
-  };
-  const head =
-    heading('AI Engine', '', owner() ? btn('Add provider', 'provider', '', 'primary') : badge('read only')) +
-    tabs([
-      ['routing', 'Model routing'],
-      ['providers', 'Providers'],
-      ['models', 'Models'],
-      ['defaults', 'Default settings'],
-      ['requests', 'Request logs'],
-      ['costs', 'Usage'],
-    ]);
-  if (sub === 'costs')
-    return (
-      head +
-      card(
-        'Usage by feature',
-        table(
-          ['Feature', 'Provider', 'Model', 'Requests', 'Reported tokens'],
-          (await api<{ features: Usage[] }>('/admin/usage?days=7')).features.map((r) => [
-            esc(labels[r.purpose] || r.purpose),
-            esc(r.provider_key),
-            esc(r.model_id),
-            fmt(r.requests),
-            fmt(r.tokens),
-          ]),
-        ),
-        'Last 7 days',
-      )
-    );
-  if (sub === 'requests')
-    return (
-      head +
-      card(
-        'Latest requests',
-        table(
-          ['Time', 'Feature', 'Model', 'Status', 'Input / output', 'Latency', 'Cost USD'],
-          (await api<Log[]>('/admin/ai/logs')).map((r) => [
-            when(r.created_at),
-            esc(labels[r.purpose] || r.purpose),
-            subtitle(r.model_id, r.provider_key),
-            subtitle(r.status, r.error_code),
-            esc((r.input_tokens ?? '—') + ' / ' + (r.output_tokens ?? '—')),
-            r.latency == null ? '—' : fmt(r.latency) + ' ms',
-            requestCost(r),
-          ]),
-        ),
-      )
-    );
-  if (sub === 'defaults')
-    return (
-      head + card('Global default', show('default'), btn('Configure', 'route', 'default', 'secondary sm', !owner()))
-    );
-  if (sub === 'models')
-    return (
-      head +
-      card(
-        'Configured models',
-        table(
-          ['Model', 'Provider', 'Output limit', 'Capabilities', 'Actions'],
-          engine.providers.flatMap((p) =>
-            p.models.map((m) => [
-              subtitle(m.name, m.id),
-              esc(p.name),
-              fmt(m.maxOutputTokens),
-              [
-                m.streaming ? 'Streaming' : '',
-                m.structuredOutput ? 'Structured output' : '',
-                m.adaptiveBidding ? 'Low bid first' : '',
-              ]
-                .filter(Boolean)
-                .join(' · '),
-              actions(
-                btn(
-                  'Set default',
-                  'default',
-                  p.key + '|' + m.id,
-                  'secondary sm',
-                  !owner() || !p.enabled || !m.structuredOutput,
-                ),
-                btn('Test prompt', 'prompt', p.key + '|' + m.id, 'secondary sm', !owner() || !p.enabled),
-              ),
-            ]),
-          ),
-        ),
-      )
-    );
-  if (sub === 'providers')
-    return (
-      head +
-      (!engine.encryption ? notice('A server credential key is required to store new API keys.') : '') +
-      '<div class="stack">' +
-      (engine.providers
-        .map((p) =>
-          card(
-            p.name,
-            '<div class="provider-meta">' +
-              esc(p.options.baseUrl || engine.bases[p.key]) +
-              ' · ' +
-              p.models.length +
-              ' models · ' +
-              (p.configured ? 'Key ••••••••' : 'No credential') +
-              '<br>Connection ' +
-              health(p) +
-              ' · Inference ' +
-              (p.inferenceAt ? 'verified ' + when(p.inferenceAt) : 'unconfirmed') +
-              '</div>' +
-              (owner()
-                ? actions(
-                    btn('Configure', 'provider', p.key),
-                    btn('Test connection', 'test', p.key, 'secondary sm', !p.enabled),
-                    btn(
-                      p.testedAt ? 'Refresh models' : 'Fetch models',
-                      'fetch-models',
-                      p.key,
-                      'secondary sm',
-                      !p.enabled,
-                    ),
-                    btn('Send test prompt', 'prompt', p.key, 'secondary sm', !p.enabled || !p.models.length),
-                    btn('Delete', 'retire', p.key, 'ghost sm'),
-                  )
-                : ''),
-            badge(p.enabled ? 'enabled' : 'disabled'),
-          ),
-        )
-        .join('') || notice('No providers configured.')) +
-      '</div>'
-    );
-  return (
-    head +
-    card(
-      'Model routing',
-      table(
-        ['Feature', 'Provider and model', 'Fallback', 'Actions'],
-        engine.purposes.filter((p) => p !== 'complex_reasoning' || engine.routes[p]).map((p) => {
-          const route = engine.routes[p] ?? engine.routes.default;
-          return [
-            esc(labels[p] || p.replaceAll('_', ' ')),
-            show(p),
-            route && route !== 'off' && route.fallback ? subtitle(route.fallback.model, route.fallback.provider) : '—',
-            actions(btn('Edit route', 'route', p, 'secondary sm', !owner())),
-          ];
-        }),
-      ),
-    ) +
-    notice('Speech recognition and playback use the device. No audio is sent to a chat provider.')
-  );
-}
-
 function catalog() {
   const feed = sub === 'sources';
   return (
@@ -750,7 +538,10 @@ function jobs(data: { schedules: Job[]; runs: Run[]; configured: boolean }) {
       .filter(
         (j) =>
           j.enabled &&
-          (j.stale || j.growing || j.due >= 100 || (j.failure_at && (!j.success_at || j.failure_at > j.success_at))),
+          (j.stale ||
+            j.growing ||
+            j.due >= 100 ||
+            (j.failure_at && (!j.success_at || j.failure_at > j.success_at))),
       )
       .map((j) =>
         notice(
@@ -834,7 +625,8 @@ function usage(data: {
   costs: { cost_kind: string; access_mode: string; simulated: boolean; micros: number }[];
   budgets: { period: string; limit_micros: number; spent: number }[];
 }) {
-  const sum = (key: 'requests' | 'tokens' | 'micros') => data.features.reduce((total, x) => total + Number(x[key]), 0);
+  const sum = (key: 'requests' | 'tokens' | 'micros') =>
+    data.features.reduce((total, x) => total + Number(x[key]), 0);
   return (
     heading(
       'Usage',
@@ -854,7 +646,12 @@ function usage(data: {
     '<div class="stack"><div class="grid">' +
     metric('Total tokens', fmt(sum('tokens')), 'Reported tokens', '✧') +
     metric('Requests', fmt(sum('requests')), 'Including reservations', '↗') +
-    metric('Accounts', fmt(new Set(data.users.map((u) => u.user_id).filter(Boolean)).size), 'In usage breakdown', '◎') +
+    metric(
+      'Accounts',
+      fmt(new Set(data.users.map((u) => u.user_id).filter(Boolean)).size),
+      'In usage breakdown',
+      '◎',
+    ) +
     metric('Ledger cost', '$' + (sum('micros') / 1e6).toFixed(4), 'Includes estimates and holds', '◈') +
     '</div>' +
     (data.budgets.length
@@ -983,7 +780,13 @@ function integration(data: Integration) {
         '</div><div class="line"></div>' +
         actions(
           btn('Configure Lapse', 'lapse-config', '', 'secondary', !owner() || !data.editable) +
-            btn(data.enabled ? 'Disable Lapse' : 'Enable Lapse', 'lapse', String(!data.enabled), 'secondary', !owner()),
+            btn(
+              data.enabled ? 'Disable Lapse' : 'Enable Lapse',
+              'lapse',
+              String(!data.enabled),
+              'secondary',
+              !owner(),
+            ),
           btn('Test connection', 'lapse-test', '', 'secondary', !owner() || !data.enabled || !data.configured),
         ) +
         notice(
@@ -1014,8 +817,7 @@ async function content() {
       users = await api('/admin/users' + listPath());
       return accounts();
     case 'ai':
-      engine = await api('/admin/ai');
-      return aiPage();
+      return ai.render();
     case 'topics':
       if (sub === 'sources') sources = await api('/admin/sources' + listPath());
       else topics = await api('/admin/topics' + listPath());
@@ -1061,10 +863,19 @@ function clearFilters() {
 async function navigate() {
   clearTimeout(messageTimer);
   toast.textContent = '';
+  if (page === 'ai' && location.hash !== '#ai') {
+    if (!ai.leave()) {
+      history.replaceState(null, '', '#ai');
+      document.querySelector<HTMLSelectElement>('#nav')!.value = 'ai';
+      return;
+    }
+    ai.reset();
+  }
   page = nav.find((n) => n[0] === location.hash.slice(1))?.[0] || 'overview';
   sub = '';
   clearFilters();
   editor.close();
+  document.body.classList.toggle('ai', page === 'ai');
   shell();
   window.scrollTo(0, 0);
   await refresh();
@@ -1089,6 +900,7 @@ async function save(path: string, method: string, data: object, message = 'Chang
   await refresh();
 }
 function drawer(title: string, body: string, commit?: (data: FormData) => Promise<void>, submit = 'Save changes') {
+  delete editor.dataset.dirty;
   editor.innerHTML =
     '<form class="drawer"><div class="drawer-head"><h2 id="editorTitle">' +
     esc(title) +
@@ -1191,7 +1003,9 @@ function manage(u: User) {
       ? async (data) => {
           if (
             !confirm(
-              'Apply these permissions and limits to ' + u.email + '? A role change or suspension signs the user out.',
+              'Apply these permissions and limits to ' +
+                u.email +
+                '? A role change or suspension signs the user out.',
             )
           )
             return;
@@ -1204,268 +1018,13 @@ function manage(u: User) {
       : undefined,
   );
 }
-function priceSummary(input: number, output: number) {
-  const usd = (value: number) =>
-    '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
-  return 'Price limits · ' + usd(input) + ' input / ' + usd(output) + ' output per 1M tokens';
-}
-
-function modelPricing(i: number, vendor: string, m?: Model) {
-  // An older server still requires explicit micro-dollar prices.
-  if (vendor !== 'inferhub' || !engine.inferhubBidDefaults)
-    return pair(
-      field(
-        i + '-inputMicrosPerMillion',
-        'Input price · µUSD / 1M',
-        m?.inputMicrosPerMillion,
-        'number',
-        'required min="1"',
-      ),
-      field(
-        i + '-outputMicrosPerMillion',
-        'Output price · µUSD / 1M',
-        m?.outputMicrosPerMillion,
-        'number',
-        'required min="1"',
-      ),
-    );
-  const limits = m ?? engine.inferhubBidDefaults;
-  const input = limits.inputMicrosPerMillion / 1e6;
-  const output = limits.outputMicrosPerMillion / 1e6;
-  const attrs = 'required min="0.000001" max="1000" step="0.000001"';
-  return (
-    '<div class="bids">' +
-    tick(i + '-adaptiveBidding', 'Start low and raise only if needed', m ? !!m.adaptiveBidding : true) +
-    '<details><summary>' +
-    priceSummary(input, output) +
-    '</summary>' +
-    '<p>With automatic bidding, JARVIS raises the offer only if the price is too low. Turn it off to bid these limits immediately.</p>' +
-    pair(
-      field(i + '-inputMicrosPerMillion', 'Max input · USD / 1M', input, 'number', attrs),
-      field(i + '-outputMicrosPerMillion', 'Max output · USD / 1M', output, 'number', attrs),
-    ) +
-    '</details></div>'
-  );
-}
-editor.addEventListener('input', (e) => {
-  if (!(e.target instanceof HTMLInputElement)) return;
-  const details = e.target.closest<HTMLDetailsElement>('.bids details');
-  if (!details) return;
-  const [input, output] = details.querySelectorAll<HTMLInputElement>('input');
-  details.querySelector('summary')!.textContent =
-    input.validity.valid && output.validity.valid
-      ? priceSummary(input.valueAsNumber, output.valueAsNumber)
-      : 'Check price limits';
-});
-editor.addEventListener(
-  'invalid',
-  (e) => {
-    if (!(e.target instanceof HTMLInputElement)) return;
-    const details = e.target.closest<HTMLDetailsElement>('.bids details');
-    if (details) details.open = true;
-  },
-  true,
-);
-
-function modelForm(i: number, vendor: string, m?: Model) {
-  const input = (name: keyof Model, title: string, value: unknown, type = 'number') =>
-    field(i + '-' + name, title, value, type, 'required ' + (type === 'number' ? 'min="1"' : 'maxlength="160"'));
-  return (
-    '<fieldset data-model="' +
-    i +
-    '"><legend>Model</legend>' +
-    pair(input('id', 'Model identifier', m?.id, 'text'), input('name', 'Display name', m?.name, 'text')) +
-    pair(
-      input('maxInputTokens', 'Input limit', m?.maxInputTokens ?? 8192),
-      input('maxOutputTokens', 'Output limit', m?.maxOutputTokens ?? 1024),
-    ) +
-    '<div data-pricing>' +
-    modelPricing(i, vendor, m) +
-    '</div>' +
-    pair(
-      input('timeoutMs', 'Timeout (ms)', m?.timeoutMs ?? 15000),
-      select(
-        i + '-outputParameter',
-        'Output parameter',
-        [
-          ['max_tokens', 'max_tokens'],
-          ['max_completion_tokens', 'max_completion_tokens'],
-        ],
-        m?.outputParameter || 'max_tokens',
-      ),
-    ) +
-    tick(i + '-streaming', 'Streaming chat', m?.streaming ?? true) +
-    tick(i + '-structuredOutput', 'Structured output', m?.structuredOutput ?? true) +
-    tick(i + '-streamUsageOption', 'Request stream usage', m?.streamUsageOption ?? true) +
-    btn('Remove model', 'remove-model', String(i), 'ghost sm') +
-    '</fieldset>'
-  );
-}
-let modelIndex = 0;
-function provider(p?: Vendor, discovered?: string) {
-  const opt = p?.options;
-  const custom = p?.key.startsWith('custom-');
-
-  const choices = engine.vendors.filter((v) => p?.key === v || !engine.providers.some((row) => row.key === v));
-  if (!p || custom) choices.push(p?.key ?? 'custom');
-  modelIndex = p?.models.length ?? 0;
-  drawer(
-    p ? 'Configure provider' : 'Add provider',
-    select(
-      'vendor',
-      'Provider type',
-      choices.map((v) => [v, v.startsWith('custom') ? 'Custom OpenAI-compatible' : v]),
-      p?.key || choices[0],
-      !!p,
-    ) +
-      field('name', 'Display name', p?.name) +
-      field('baseUrl', 'Base URL', opt?.baseUrl ?? engine.bases[p?.key ?? choices[0]], 'url', '') +
-      select(
-        'auth',
-        'Authentication',
-        [
-          ['bearer', 'Bearer token'],
-          ['api-key', 'API key header'],
-        ],
-        opt?.auth ?? 'bearer',
-      ) +
-      pair(
-        field('organization', 'Organization', opt?.organization, 'text', ''),
-        field('project', 'Project', opt?.project, 'text', ''),
-      ) +
-      pair(
-        field('retries', 'Capacity retries', opt?.retries ?? 1, 'number', 'min="0" max="3"'),
-        field('temperature', 'Temperature', opt?.temperature, 'number', 'step="0.01" min="0" max="2"'),
-      ) +
-      field('defaultModel', 'Preferred test model', opt?.defaultModel ?? discovered, 'text', '') +
-      field(
-        'key',
-        p?.configured ? 'Replace credential (leave blank to keep)' : 'Server credential',
-        '',
-        'password',
-        'autocomplete="new-password" ' + (engine.encryption ? '' : 'disabled'),
-      ) +
-      tick('enabled', 'Enable provider', p?.enabled ?? false) +
-      notice(
-        'Use the provider’s published identifiers and supported limits. Test the catalog before routing. Credentials are write-only.',
-      ) +
-      '<div id="models">' +
-      (p?.models.map((m, i) => modelForm(i, p.key, m)).join('') || '') +
-      (p && discovered ? modelForm(modelIndex++, p.key) : '') +
-      '</div>' +
-      btn('Add model', 'add-model'),
-    async (data) => {
-      const vendor = p?.key || String(data.get('vendor'));
-      const models = Array.from(editor.querySelectorAll<HTMLElement>('[data-model]')).map((el) => {
-        const i = el.dataset.model + '-';
-        const model: Record<string, unknown> = { enabled: true };
-        for (const name of ['id', 'name', 'outputParameter']) model[name] = data.get(i + name);
-        for (const name of ['maxInputTokens', 'maxOutputTokens', 'timeoutMs']) model[name] = Number(data.get(i + name));
-        const bidding = vendor === 'inferhub' && !!engine.inferhubBidDefaults;
-        if (bidding) model.adaptiveBidding = data.has(i + 'adaptiveBidding');
-        for (const name of ['inputMicrosPerMillion', 'outputMicrosPerMillion']) {
-          const rate = Number(data.get(i + name));
-          model[name] = bidding ? Math.round(rate * 1e6) : rate;
-        }
-        for (const name of ['streaming', 'structuredOutput', 'streamUsageOption']) model[name] = data.has(i + name);
-        const cached = p?.models.find((m) => m.id === model.id)?.cachedMicrosPerMillion;
-        if (cached != null) model.cachedMicrosPerMillion = cached;
-        return model;
-      });
-      const key = vendor === 'custom' ? 'custom-' + crypto.randomUUID().slice(0, 16) : vendor;
-      const opt = {
-        baseUrl: key.startsWith('custom-') ? String(data.get('baseUrl')).trim().replace(/\/$/, '') : undefined,
-        organization: data.get('organization') || undefined,
-        project: data.get('project') || undefined,
-        auth: data.get('auth'),
-        retries: Number(data.get('retries')),
-        temperature: data.get('temperature') ? Number(data.get('temperature')) : undefined,
-        defaultModel: data.get('defaultModel') || undefined,
-      };
-      sub = 'providers';
-      if (confirm('Save this provider configuration for all accounts?'))
-        await save('ai/providers/' + key, 'PUT', {
-          options: opt,
-          name: data.get('name'),
-          key: data.get('key') || undefined,
-          enabled: data.has('enabled'),
-          models,
-        });
-    },
-  );
-  const type = editor.querySelector<HTMLSelectElement>('#vendor')!;
-  const base = editor.querySelector<HTMLInputElement>('#baseUrl')!;
-  const update = () => {
-    base.readOnly = !type.value.startsWith('custom');
-    base.required = !base.readOnly;
-    base.value = engine.bases[type.value] ?? opt?.baseUrl ?? '';
-  };
-  type.onchange = () => {
-    update();
-    for (const el of editor.querySelectorAll<HTMLElement>('[data-model]'))
-      el.querySelector('[data-pricing]')!.innerHTML = modelPricing(Number(el.dataset.model), type.value);
-  };
-  update();
-  if (discovered) {
-    const el = editor.querySelectorAll<HTMLInputElement>('[name$="-id"]');
-    el[el.length - 1].value = discovered;
-    editor.querySelector<HTMLInputElement>('[name="' + (modelIndex - 1) + '-name"]')!.value = discovered.slice(0, 80);
-  }
-}
-function route(purpose: string) {
-  const selected = engine.routes[purpose];
-  const current = selected === 'off' ? undefined : selected;
-  const choices = engine.providers
-    .filter((p) => p.enabled)
-    .flatMap((p) =>
-      p.models
-        .filter((m) => purpose === 'assistant_chat' || m.structuredOutput)
-        .map((m) => [p.key + '|' + m.id, p.name + ' / ' + m.id]),
-    );
-  drawer(
-    labels[purpose],
-    select(
-      'route',
-      'Provider and model',
-      [
-        ['inherit', purpose === 'default' ? 'Deployment configuration' : 'Global default'],
-        ['off', 'No AI'],
-        ...choices,
-      ],
-      routeValue(purpose),
-    ) +
-      select(
-        'fallback',
-        'Fallback provider and model',
-        [['', 'None'], ...choices],
-        current?.fallback ? current.fallback.provider + '|' + current.fallback.model : '',
-      ) +
-      pair(
-        field('temperature', 'Temperature', current?.temperature, 'number', 'step="0.01" min="0" max="2"'),
-        field('limit', 'Output limit', current?.maxOutputTokens, 'number', 'min="64" max="8192"'),
-      ) +
-      notice(
-        'Only compatible enabled models are listed. Fallback applies to explicit routes after an unbilled refusal.',
-      ),
-    async (data) => {
-      const choice = String(data.get('route'));
-      const [provider, model] = choice.split('|');
-      const [backup, id] = String(data.get('fallback')).split('|');
-      await save('ai/routes/' + purpose, 'PUT', {
-        route: model
-          ? {
-              provider,
-              model,
-              fallback: id ? { provider: backup, model: id } : undefined,
-              temperature: data.get('temperature') ? Number(data.get('temperature')) : undefined,
-              maxOutputTokens: data.get('limit') ? Number(data.get('limit')) : undefined,
-            }
-          : choice,
-      });
-    },
-  );
-}
+const ai = AIEngine({ api, editor, drawer, refresh, notify, owner, labels });
 async function action(name: string, value: string) {
+  if (page === 'ai') {
+    if (name.startsWith('ai-')) return ai.action(name.slice(3), value);
+    if (name === 'close' && !ai.close()) return;
+    if (name === 'logout' && !ai.leave()) return;
+  }
   switch (name) {
     case 'logout':
       await api('/auth/logout', 'POST', {});
@@ -1497,127 +1056,6 @@ async function action(name: string, value: string) {
       if (confirm('Sign this user out on every device?'))
         await save('users/' + value, 'PATCH', { revoke: true }, 'Sessions revoked');
       break;
-    case 'provider':
-      provider(engine.providers.find((p) => p.key === value));
-      break;
-    case 'route':
-      route(value);
-      break;
-    case 'add-model':
-      editor
-        .querySelector('#models')!
-        .insertAdjacentHTML(
-          'beforeend',
-          modelForm(modelIndex++, editor.querySelector<HTMLSelectElement>('#vendor')!.value),
-        );
-      break;
-    case 'remove-model':
-      editor.querySelector('[data-model="' + value + '"]')?.remove();
-      break;
-    case 'default': {
-      const [provider, model] = value.split('|');
-      if (confirm('Use this model as the shared default?'))
-        await save('ai/routes/default', 'PUT', { route: { provider, model } });
-      break;
-    }
-    case 'retire':
-      if (confirm('Delete the provider and its credential? Historical usage will be retained.'))
-        await save('ai/providers/' + value, 'DELETE', {});
-      break;
-    case 'fetch-models': {
-      const p = engine.providers.find((x) => x.key === value)!;
-      const result = await api<{ ids: string[] }>('/admin/ai/providers/' + value + '/test', 'POST', {});
-      const available = result.ids.filter((id) => !p.models.some((m) => m.id === id));
-      if (!available.length) {
-        notify('No additional model identifiers returned.');
-        await refresh();
-        break;
-      }
-      drawer(
-        'Available models',
-        select(
-          'id',
-          'Model identifier',
-          available.map((id) => [id, id]),
-          available[0],
-        ) +
-          notice(
-            p.key === 'inferhub'
-              ? 'Review model capabilities and price limits before saving.'
-              : 'Verify capabilities and rates before saving.',
-          ),
-        async (data) => {
-          editor.close();
-          provider(p, String(data.get('id')));
-        },
-        'Configure model',
-      );
-      break;
-    }
-    case 'prompt': {
-      const [key, id] = value.split('|');
-      const p = engine.providers.find((x) => x.key === key)!;
-      drawer(
-        'Send test prompt',
-        select(
-          'model',
-          'Model',
-          p.models.map((m) => [m.id, m.id]),
-          id || p.options.defaultModel || p.models[0].id,
-        ) +
-          field('prompt', 'Prompt', '', 'text', 'maxlength="2000" required autocomplete="off"') +
-          notice('This sends a real request using the managed key. Provider charges may apply.') +
-          '<div id="reply" aria-live="polite"></div>',
-        async (data) => {
-          const reply = editor.querySelector<HTMLElement>('#reply')!;
-          reply.textContent = '';
-          const result = await api<{
-            text: string;
-            model: { id: string };
-            usage: { inputTokens?: number; outputTokens?: number; costKind: string; chargedMicros: number };
-            latency: number;
-          }>('/admin/ai/providers/' + key + '/prompt', 'POST', Object.fromEntries(data));
-          reply.textContent =
-            'Inference verified · ' +
-            result.model.id +
-            ' · ' +
-            result.latency +
-            ' ms · Input ' +
-            (result.usage.inputTokens ?? '—') +
-            ' · Output ' +
-            (result.usage.outputTokens ?? '—') +
-            (result.usage.costKind === 'held'
-              ? ' · Cost unavailable (budget held)'
-              : ' · ' +
-                (result.usage.costKind === 'confirmed' ? 'Reported cost' : 'Estimated cost') +
-                ' $' +
-                (result.usage.chargedMicros / 1e6).toFixed(6)) +
-            '\n\n' +
-            result.text;
-          reply.scrollIntoView({ block: 'nearest' });
-          await refresh();
-        },
-        'Send prompt',
-      );
-      break;
-    }
-    case 'test': {
-      try {
-        const result = await api<{ available: number; missing: string[] }>(
-          '/admin/ai/providers/' + value + '/test',
-          'POST',
-          {},
-        );
-        notify(
-          result.missing.length
-            ? 'Unavailable models: ' + result.missing.join(', ')
-            : 'Connected · ' + fmt(result.available) + ' models visible',
-        );
-      } finally {
-        await refresh();
-      }
-      break;
-    }
     case 'topic': {
       const t = topics.find((x) => x.id === value);
       drawer(
@@ -1710,7 +1148,9 @@ async function action(name: string, value: string) {
                 row('Combined sources', fmt(preview.sources)) +
                 row('Combined aliases', fmt(preview.aliases)) +
                 '</div>' +
-                notice('Saved articles and briefing history stay intact. This merge cannot be undone automatically.') +
+                notice(
+                  'Saved articles and briefing history stay intact. This merge cannot be undone automatically.',
+                ) +
                 '</div>',
               async () => save('topics/merge', 'POST', { ...request, digest: preview.digest }, 'Topics merged'),
               'Confirm merge',
@@ -1768,7 +1208,9 @@ async function action(name: string, value: string) {
       break;
     case 'source-state':
       if (confirm('Change collection for all subscribers to this source?'))
-        await save('sources/' + value, 'PATCH', { enabled: sources.find((s) => s.id === value)!.status !== 'active' });
+        await save('sources/' + value, 'PATCH', {
+          enabled: sources.find((s) => s.id === value)!.status !== 'active',
+        });
       break;
     case 'job': {
       const j = schedules.find((x) => x.name === value)!;
@@ -1790,7 +1232,10 @@ async function action(name: string, value: string) {
           ),
         async (data) => {
           if (!data.has('enabled') && !confirm('Pause automatic runs for this job?')) return;
-          await save('jobs/' + value, 'PUT', { minutes: Number(data.get('minutes')), enabled: data.has('enabled') });
+          await save('jobs/' + value, 'PUT', {
+            minutes: Number(data.get('minutes')),
+            enabled: data.has('enabled'),
+          });
         },
       );
       break;

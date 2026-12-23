@@ -3,11 +3,13 @@ import type { Bid } from './bids';
 
 export type Message = { role: 'user' | 'assistant' | 'system'; content: string };
 export type StructuredOutput = { name: string; schema: Record<string, unknown>; validate: (value: unknown) => boolean };
+export type Exchange = { status?: number; latency: number; bid?: Bid; decision: string };
 export type CompletionRequest = {
   model: Model;
   messages: Message[];
   structured?: StructuredOutput;
   authorizeRetry?: () => Promise<boolean>;
+  onExchange?: (entry: Exchange) => void;
   onBidAccepted?: (bid: Bid) => void;
 };
 export type TokenUsage = {
@@ -15,7 +17,7 @@ export type TokenUsage = {
 };
 export type CompletionResponse = { text: string; usage?: TokenUsage; structured?: unknown };
 export type StreamEvent = { type: 'delta'; text: string } | { type: 'usage'; usage: TokenUsage };
-export type CatalogEntry = { id: string };
+export type CatalogEntry = { id: string; pricing?: { input_usd_per_million: number; output_usd_per_million: number } };
 
 export interface AiProvider {
   readonly key: string;

@@ -107,3 +107,31 @@ The optional `plugin_routing` route uses an approved structured-output model and
 ## Phase 7 voice turns
 
 The device converts speech into text. The final message uses the same authenticated Assistant stream, context privacy rules, reservations and usage ledger as typed messages. Device speech playback adds no Assistant request. Private mock tool turns are excluded from playback and ordinary model context. [Voice Mode](VOICE_ENGINE.md)
+
+## Admin workspaces and routing migration 18
+
+Read [the setup steps](CONSUMER_V2.md#ai-engine). Apply `202612240018_ai_routing.cjs` before starting the updated API and Admin. Back up first, stop older writers and roll out the same version to API replicas and workers. Do not roll old code back over a multi-model configuration. The migration is forward-only to retain ordered targets and execution history. It adds columns and indexes to existing tables and translates legacy `fallback` entries to a one-element `fallbacks` array. Off, inherited and deployment routes remain distinct. Existing usage rows keep their original IDs and appear as individual requests because their previous fallback relationships cannot be reconstructed reliably.
+
+- `GET /admin/ai` supplies supported purposes, redacted providers, last catalog snapshots and probe results. The API accepts catalog prices only when a provider supplies numeric `pricing.input_usd_per_million` and `pricing.output_usd_per_million`. ID-only catalogs and ambiguous pricing units remain unpriced. This is an optional extension, with no assumption that InferHub exposes those fields. Bid limits are not quotes. The example assumes 1,000 input and 250 output tokens before fees or minimum charges.
+- `PUT /admin/ai/routes/:purpose` accepts `route` and the current policy `version`. The new console always sends a version to prevent lost updates. Legacy clients may send one `fallback`. The ordered API supports one primary and up to nine fallbacks with optional `enabled` flags. Model attempts exclude provider-level capacity retries and price negotiation inside a single reservation. Each dispatched model has its own admission checks and ledger reservation, so existing account quotas may stop a chain early. Provider configuration retains the limit of 50 configured models per provider.
+- `POST /admin/ai/routes/:purpose/prompt` runs an owner-authorized test against the saved policy. `POST /admin/ai/providers/:vendor/prompt` restricts a test to the requested model. These calls use the normal ledger and allow HTTP disconnect cancellation. A disconnect can still incur charges. The client never sends a prompt to simulate decisions.
+- `GET /admin/ai/requests` returns the complete matching request groups, with 25 groups per page and one lookahead. `offset` counts groups. The first request ID identifies the logical request for support. Server-generated trace IDs group subsequent unique reservation IDs without trusting client-supplied IDs across accounts. Provider exchanges record status, decision, time to headers and applicable bid only. No prompts, completions or keys are recorded. `GET /admin/ai/logs` remains available for legacy consumers.
+- `GET /admin/ai/costs` groups matching ledger rows by `date`, `provider`, `model` or `feature` and access mode. Both endpoints accept UTC date filters `from` and `to` (inclusive), `q`, `model`, `provider`, `purpose`, `status` and `trace`. Do not sum distinct request counts across model groups. A single chain may have used several models. CSV pages reflect live records as fetched.
+
+### Local verification
+
+Use Node 24 and pnpm 11 as pinned by the workspace. Follow [database setup](DATABASE.md) with a local Compose connection and separate development secrets. Leave production connection variables unset. Run the following commands from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm db:up
+pnpm --filter @jarvis/api db:migrate
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build:api
+JARVIS_ADMIN_API_ORIGIN=http://127.0.0.1:3102 pnpm build:admin
+CHROMIUM_PATH=/usr/bin/chromium JARVIS_UI_SCREENSHOTS=/tmp/jarvis-ai pnpm test:interfaces --admin-only
+```
+
+The browser harness uses a disposable schema, a test owner, a deterministic provider and local ports 3102 and 8092. Run it with local servers stopped. For manual use start `pnpm dev:api` and `pnpm dev:admin` in separate terminals with the Admin test origin unset. Visit `http://127.0.0.1:8092/#ai`. Follow [owner provisioning](ADMIN_CONSOLE.md) for a fresh local instance. No hosted API key is necessary for automated verification.
