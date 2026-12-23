@@ -5,7 +5,7 @@ const interestPurposes = ['interest_recommendation', 'interest_validation'] as c
 export const purposes = [...topicPurposes, ...interestPurposes, 'plugin_routing', 'assistant_chat', 'memory_extraction', 'article_classification', 'article_summary', 'radar_scoring', 'daily_briefing', 'complex_reasoning'] as const;
 export type Purpose = typeof purposes[number] | 'provider_probe';
 
-const modelId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*(\/[a-zA-Z0-9][a-zA-Z0-9._-]*)+$/);
+const modelId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*(\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$/);
 const money = z.number().int().min(0).max(1_000_000_000);
 export const modelSchema = z.strictObject({
   id: z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/),

@@ -255,7 +255,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
     const quote = e.v.prices[e.id];
     return quote && typeof quote.input === 'number'
       ? muted('Catalog · $' + quote.input + ' in / $' + quote.output + ' out per 1M · ' + when(e.v.syncedAt))
-      : muted('Catalog price unavailable');
+      : muted(e.v.catalog.includes(e.id) ? 'Listed in catalog · Price unavailable' : 'Catalog price unavailable');
   }
   function price(e: Entry) {
     if (!e.m) return catalogPrice(e);
