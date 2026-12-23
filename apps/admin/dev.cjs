@@ -5,6 +5,7 @@ const types = {
   'style.css': 'text/css',
   'main.js': 'text/javascript',
   'ui.js': 'text/javascript',
+  'engine.js': 'text/javascript',
 };
 http
   .createServer((req, res) => {
