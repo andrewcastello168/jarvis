@@ -71,9 +71,17 @@ async function run() {
   // Test the complete browser → Nest → ledger path without sending a key outside the test.
   http.providerRequest = async (url, init) => {
     assert.ok(url.startsWith('https://integration.example/v1/'));
-    if (url.endsWith('/models')) return Response.json({ data: [{ id: 'isolated-model' }, { id: 'catalog-entry' }] });
+    if (url.endsWith('/models'))
+      return Response.json({
+        data: [
+          { id: 'isolated-model', pricing: { input_usd_per_million: 0.02, output_usd_per_million: 0.03 } },
+          { id: 'isolated-fast', pricing: { input_usd_per_million: 0.01, output_usd_per_million: 0.05 } },
+          { id: 'isolated-extended' },
+          ...Array.from({ length: 622 }, (_, i) => ({ id: 'catalog-entry-' + i })),
+        ],
+      });
     const payload = JSON.parse(init.body);
-    assert.equal(payload.model, 'isolated-model');
+    assert.ok(['isolated-model', 'isolated-fast'].includes(payload.model));
     if (payload.messages[0]?.content === 'Capacity test')
       return Response.json(
         { error: { error_class: 'capacity_saturated' } },
@@ -125,7 +133,9 @@ async function run() {
     });
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
     if (!process.argv.includes('--admin-only')) {
-      await mobile(browser, () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000), owner.userId));
+      await mobile(browser, () =>
+        app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000), owner.userId),
+      );
     }
     if (!unconfigured)
       await consoleUi(browser, () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000)));
@@ -182,29 +192,57 @@ async function consoleUi(browser, tick) {
         await p.locator('tr').filter({ hasText: 'staff@example.test' }).getByRole('button').click();
         await label('Role').selectOption('admin');
         await click('Save changes');
-        await p.locator('tr').filter({ hasText: 'staff@example.test' }).getByText('admin', { exact: true }).waitFor();
+        await p
+          .locator('tr')
+          .filter({ hasText: 'staff@example.test' })
+          .getByText('admin', { exact: true })
+          .waitFor();
       }
       if (name === 'AI Engine') {
-        await click('Add provider');
+        const ready = async () => {
+          await p.locator('.ai-page').waitFor();
+          await p.waitForTimeout(120);
+        };
+        const shot = async (name) => {
+          await ready();
+          for (const width of [1360, 820, 390, 320]) {
+            await p.setViewportSize({ width, height: width === 1360 ? 960 : 844 });
+            await p.waitForTimeout(65);
+            await snapshot(p, 'Engine-' + name + '-' + width);
+          }
+          await p.setViewportSize({ width: 1360, height: 960 });
+        };
+        await click('Open Providers');
+        await click('+ Add provider');
         await label('Provider type').selectOption('custom');
         await label('Base URL').fill('https://integration.example/v1');
         await p.locator('[name="name"]').fill('Contract test');
         await p.locator('[name="enabled"]').check();
         await label('Server credential').fill(secret());
-        await snapshot(p, 'admin-Provider1360');
-        await click('Add model');
-        await label('Model identifier').fill('isolated-model');
-        await p.locator('[name="0-name"]').fill('Local configuration check');
-        await p.locator('[name="0-inputMicrosPerMillion"]').fill('20000');
-        await p.locator('[name="0-outputMicrosPerMillion"]').fill('30000');
         await click('Save changes');
         await p.getByRole('heading', { name: 'Contract test' }).waitFor();
         await click('Test connection');
-        await p.getByRole('button', { name: 'Refresh models' }).waitFor();
+        await p.getByText('625 models · 0 missing', { exact: false }).waitFor();
         await click('Refresh models');
-        await p.getByText('Available models', { exact: true }).waitFor();
-        assert.equal(await label('Model identifier').inputValue(), 'catalog-entry');
+        await click('+ Add model');
+        const input = label('Model ID');
+        assert.equal(await input.getAttribute('aria-expanded'), 'false');
+        await input.fill('isolated');
+        await p.getByRole('option', { name: /isolated-model/ }).waitFor();
+        await shot('Suggestions');
+        assert.equal(await p.locator('#modelOptions [role=option]').count(), 3);
+        await input.press('ArrowDown');
+        await input.press('Enter');
+        assert.equal(await input.inputValue(), 'isolated-model');
+        await p.locator('[name="0-name"]').fill('Local configuration check');
+        assert.equal(await label('Input price · USD / 1M').inputValue(), '0.02');
+        assert.equal(await label('Output price · USD / 1M').inputValue(), '0.03');
+        assert.match(await p.locator('#modelPrice').innerText(), /Catalog .*0.02/);
+        await shot('Selected');
+        await click('Configure model');
+        await click('Settings');
         await click('Close');
+        await click('Providers');
         await click('Send test prompt');
         await label('Prompt').fill('Interface contract verification');
         await click('Send prompt');
@@ -218,54 +256,122 @@ async function consoleUi(browser, tick) {
           .getByText(/This model is at capacity/)
           .waitFor();
         await click('Close');
-        await snapshot(p, 'admin-Providers1360');
-
-        await click('Add provider');
+        await click('+ Add provider');
         await label('Provider type').selectOption('inferhub');
         await p.locator('[name="name"]').fill('InferHub');
         await label('Server credential').fill(secret());
         await p.locator('[name="enabled"]').check();
-        await click('Add model');
-        await label('Model identifier').fill('local/chat');
-        await p.locator('[name="0-name"]').fill('Local configuration check');
-        const automatic = label('Start low and raise only if needed');
-        assert.ok(await automatic.isChecked());
-        assert.equal(await p.locator('.bids details').getAttribute('open'), null);
-        await automatic.scrollIntoViewIfNeeded();
-        await snapshot(p, 'admin-AdaptiveBids');
         await click('Save changes');
         await p.getByRole('heading', { name: 'InferHub' }).waitFor();
-        await p.locator('button[data-value="inferhub"]').filter({ hasText: 'Configure' }).click();
-        assert.ok(await automatic.isChecked());
-        await p.locator('.bids summary').click();
-        assert.equal(await label('Max input · USD / 1M').inputValue(), '0.2');
-        assert.equal(await label('Max output · USD / 1M').inputValue(), '0.8');
-        await p.setViewportSize({ width: 375, height: 812 });
-        await p.locator('.bids').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-        await snapshot(p, 'admin-AdaptiveBids375');
-        await p.setViewportSize({ width: 1360, height: 960 });
-        await label('Max output · USD / 1M').fill('0.123456');
-        await automatic.uncheck();
-        await click('Save changes');
-        await p.locator('dialog').waitFor({ state: 'hidden' });
-        await p.locator('button[data-value="inferhub"]').filter({ hasText: 'Configure' }).click();
-        assert.equal(await automatic.isChecked(), false);
-        await p.locator('.bids summary').click();
-        assert.equal(await label('Max output · USD / 1M').inputValue(), '0.123456');
-        await click('Close');
-        for (const name of ['Models', 'Default settings', 'Request logs', 'Usage']) {
-          await click(name);
-          if (name === 'Request logs') {
-            await p.locator('tr').filter({ hasText: 'PROVIDER_SATURATED' }).getByText('No debit recorded').waitFor();
-          }
-          await p.waitForTimeout(200);
-          await snapshot(p, 'admin-Engine-' + name.replaceAll(' ', '-'));
+        await shot('Providers');
+        await click('Model Library');
+        for (const id of ['local/chat', 'local/backup']) {
+          await click('+ Add model');
+          await p.locator('#modelVendor').selectOption('inferhub');
+          await input.fill(id);
+          await input.press('Escape');
+          await p.locator('[name="0-name"]').fill(id.endsWith('chat') ? 'Primary chat' : 'Backup chat');
+          const automatic = label('Start low and raise only if needed');
+          assert.ok(await automatic.isChecked());
+          assert.equal(await p.locator('.bids details').getAttribute('open'), null);
+          await p.locator('.bids summary').click();
+          assert.equal(await label('Max input · USD / 1M').inputValue(), '0.2');
+          await label('Max output · USD / 1M').fill('0.123456');
+          await click('Configure model');
+          await p.locator('dialog').waitFor({ state: 'hidden' });
+          await ready();
         }
-        await click('Model routing');
-        await click('Edit route');
-        await label('Provider and model').selectOption('off');
-        await click('Save changes');
-        await p.locator('dialog').waitFor({ state: 'hidden' });
+        await label('Provider').selectOption('');
+        await shot('Library');
+        await click('Model Routing');
+        const choose = async (term) => {
+          await label('Search models').fill(term);
+          await click('Select');
+        };
+        await click('Choose primary model');
+        await choose('isolated-model');
+        await click('+ Add fallback');
+        await label('Search models').fill('isolated-fast');
+        await click('Configure');
+        assert.equal(await input.inputValue(), 'isolated-fast');
+        await click('Configure model');
+        await p.locator('#pickQuery').waitFor();
+        assert.equal(await label('Search models').inputValue(), 'isolated-fast');
+        await click('Select');
+        await p.locator('.ai-step.primary').getByText('Local configuration check').waitFor();
+        await click('Remove');
+        await click('+ Add fallback');
+        await choose('local/chat');
+        await click('+ Add fallback');
+        await choose('backup');
+        await p.locator('[data-action=ai-up]:enabled').first().click();
+        const backups = p.locator('.ai-step.backup');
+        await backups.first().dragTo(backups.last());
+        assert.match(await backups.first().innerText(), /local\/chat/);
+        await click('Disable');
+        await click('Enable');
+        await click('Save route');
+        await p.getByText('Routing updated').waitFor();
+        await p.locator('#toast').filter({ hasText: 'Routing updated' }).waitFor({ state: 'hidden' });
+        await shot('Routing');
+        await p.locator('.ai-step.primary [data-action=ai-pick]').click();
+        await label('Search models').fill('chat');
+        await shot('Picker');
+        await click('Close');
+        await click('▷ Simulate route');
+        await click('Simulate');
+        await p.getByText(/→ fallback/).waitFor();
+        await click('Close');
+        await click('Playground');
+        await click('+ Select model');
+        await choose('isolated-model');
+        await click('+ Select model');
+        await choose('isolated-fast');
+        await label('Prompt').fill('Compare');
+        await click('Run comparison');
+        await p.locator('#results article').nth(1).waitFor();
+        await shot('Comparison');
+        await label('Run mode').selectOption('assistant_chat');
+        await label('Prompt').fill('Browser test');
+        await click('Run saved route');
+        await p.getByText(/Isolated transport reply/).waitFor();
+        await shot('Playground');
+        await click('Execution trace');
+        await p.locator('dialog .ai-trace').waitFor();
+        await click('Close');
+        await click('Request Logs');
+        await p.locator('.ai-log').first().waitFor();
+        assert.equal(await p.locator('.ai-log[open]').count(), 0);
+        await shot('Logs');
+        await p.locator('.ai-log summary').first().click();
+        await p.locator('.ai-log[open] .ai-trace').waitFor();
+        await shot('Trace');
+        const download = p.waitForEvent('download');
+        await click('Export CSV');
+        const file = await download;
+        const csv = fs.readFileSync(await file.path(), 'utf8');
+        assert.match(csv, /PROVIDER_SATURATED/);
+        assert.doesNotMatch(csv, /Isolated transport reply|Capacity test|Interface contract verification/);
+        await click('Usage & Costs');
+        await p.locator('#group').selectOption('date');
+        await click('Apply');
+        await shot('Costs');
+        await click('Overview');
+        await shot('Overview');
+        await p.setViewportSize({ width: 390, height: 844 });
+        await p.locator('.ai-account').getByRole('button', { name: 'Sign out' }).click();
+        await label('Email address').fill('owner@example.test');
+        await label('Password').fill(password);
+        await click('Sign in');
+        await p.setViewportSize({ width: 1360, height: 960 });
+        await ready();
+        await p.locator('.sidebar-bottom').getByRole('button', { name: 'Sign out' }).click();
+        await label('Email address').fill('owner@example.test');
+        await label('Password').fill(password);
+        await click('Sign in');
+        await ready();
+        await p.getByRole('link', { name: '← Admin console' }).click();
+        await view('Overview');
       }
       if (name === 'Topics & Sources') {
         await click('Add topic');
@@ -322,6 +428,10 @@ async function consoleUi(browser, tick) {
     await p.getByRole('button', { name: 'Sign out', exact: true }).last().click();
     await label('Email address').waitFor();
     assert.deepEqual(errors, []);
+  } catch (e) {
+    console.log(errors);
+    if (output) await p.screenshot({ path: path.join(output, 'failure.png') });
+    throw e;
   } finally {
     await p.close();
   }
@@ -541,7 +651,10 @@ async function mobile(browser, dispatch) {
       await visible('Nothing saved yet');
       await snap('empty');
       const headers = { Authorization: 'Bearer ' + token };
-      const connect = await page.request.post(apiUrl + '/plugins/lapse/connect', { headers, data: { mode: 'mock' } });
+      const connect = await page.request.post(apiUrl + '/plugins/lapse/connect', {
+        headers,
+        data: { mode: 'mock' },
+      });
       assert.equal(connect.status(), 200);
       for (const scope of ['items:read', 'briefing:read']) {
         const grant = await page.request.patch(apiUrl + '/plugins/lapse/permissions/' + encodeURIComponent(scope), {
