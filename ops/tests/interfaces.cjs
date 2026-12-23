@@ -477,6 +477,14 @@ async function consoleUi(browser, tick, upgrade) {
         await input.press('ArrowDown');
         await input.press('Enter');
         await pricing.selectOption('automatic');
+        const modelTimeout = label('Timeout (ms)');
+        assert.equal(await modelTimeout.inputValue(), '');
+        assert.equal(await modelTimeout.getAttribute('placeholder'), 'Default · 60 s');
+        for (const invalid of ['0', '249', '120001', '15000.5']) {
+          await modelTimeout.fill(invalid);
+          assert.equal(await modelTimeout.evaluate((el) => el.validity.valid), false);
+        }
+        await modelTimeout.fill('15000');
         assert.match(await p.locator('#modelPrice').innerText(), /At bid limits/);
         await shot('Automatic');
         await click('Configure model');
@@ -495,6 +503,9 @@ async function consoleUi(browser, tick, upgrade) {
         await click('Close');
         await gemini.getByRole('button', { name: 'Settings' }).click();
         assert.equal(await pricing.inputValue(), 'automatic');
+        assert.equal(await modelTimeout.inputValue(), '15000');
+        await modelTimeout.fill('');
+        assert.ok(await modelTimeout.evaluate((el) => el.validity.valid));
         await pricing.selectOption('standard');
         assert.ok(await label('Max input · USD / 1M').isHidden());
         assert.doesNotMatch(await p.locator('#modelPrice').innerText(), /At bid limits/);
@@ -503,6 +514,10 @@ async function consoleUi(browser, tick, upgrade) {
         await p.locator('dialog').waitFor({ state: 'hidden' });
         await p.reload();
         await ready();
+        await gemini.getByRole('button', { name: 'Settings' }).click();
+        assert.equal(await modelTimeout.inputValue(), '');
+        await shot('Timeout', modelTimeout);
+        await click('Close');
         await testGemini();
         await p.locator('#reply').getByText(/Hasil dari/).waitFor();
         assert.match(await p.locator('#reply').innerText(), /Input 9 · Output 122 · Reported cost/);
@@ -551,6 +566,13 @@ async function consoleUi(browser, tick, upgrade) {
         assert.match(await limit.innerText(), /64 tokens · route/);
         await label('Max output tokens').fill('');
         assert.match(await limit.innerText(), /1,024 tokens · Model Library/);
+        const routeTimeout = label('Route timeout (ms)');
+        const timeoutSummary = p.locator('.ai-step.primary [data-timeout-limit]');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 60 s · Model Library');
+        await routeTimeout.fill('90000');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 60 s · Model Library');
+        await routeTimeout.fill('12000');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 12 s · route');
         await p.locator('.ai-rules summary').click();
         await click('+ Add fallback');
         await label('Search models').fill('isolated-fast');
@@ -578,6 +600,18 @@ async function consoleUi(browser, tick, upgrade) {
         await click('Enable');
         await click('Save route');
         await p.getByText('Routing updated').waitFor();
+        await p.reload();
+        await p.locator('.ai-rules summary').click();
+        assert.equal(await routeTimeout.inputValue(), '12000');
+        await routeTimeout.fill('');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 60 s · Model Library');
+        await click('Save route');
+        await p.getByText('Routing updated').waitFor();
+        await p.reload();
+        await p.locator('.ai-rules summary').click();
+        assert.equal(await routeTimeout.inputValue(), '');
+        assert.equal(await timeoutSummary.innerText(), 'Timeout · 60 s · Model Library');
+        await p.locator('.ai-rules summary').click();
         await p.locator('#toast').filter({ hasText: 'Routing updated' }).waitFor({ state: 'hidden' });
         await shot('Routing');
         await p.locator('.ai-step.primary [data-action=ai-pick]').click();

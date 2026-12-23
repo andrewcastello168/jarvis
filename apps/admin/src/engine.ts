@@ -1,4 +1,7 @@
 import { esc, btn, field, select, notice, when, pair, actions, tick, fmt, options, subtitle, table } from './ui.js';
+// The API and reservation leases always need a concrete, bounded duration.
+const defaultModelTimeoutMs = 60_000;
+const seconds = (ms: number) => ms / 1000 + ' s';
 const pricingLabels = { standard: 'Standard · No bid', fixed: 'Fixed bid', automatic: 'Automatic bid' };
 type PricingMode = keyof typeof pricingLabels;
 const pricingMode = (m: Model): PricingMode =>
@@ -550,16 +553,28 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
     const source = limit === catalog ? 'catalog' : limit === routeLimit ? 'route' : 'Model Library';
     return 'Managed output limit · ' + fmt(limit) + ' tokens · ' + source;
   }
+  function timeoutLimit(e: Entry, routeTimeout?: number) {
+    if (!e.m) return '';
+    const modelTimeout = e.m.timeoutMs;
+    const capped = routeTimeout !== undefined && routeTimeout <= modelTimeout;
+    return 'Timeout · ' + seconds(capped ? routeTimeout : modelTimeout) + (capped ? ' · route' : ' · Model Library');
+  }
   function step(t: Target, i: number, n: number) {
     const route = current();
     const e = byKey(key(t)),
       disabled = t.enabled === false;
+    const limits = e?.m && route && route !== 'off'
+      ? `<small class="ai-step-limits">
+          <span data-output-limit>${outputLimit(e, route.maxOutputTokens)}</span>
+          <span data-timeout-limit>${timeoutLimit(e, route.timeoutMs)}</span>
+        </small>`
+      : '';
     return `<article class="ai-step ${i ? 'backup' : 'primary'} ${disabled ? 'paused' : ''}" data-index="${i}" draggable="${i > 0 && owner()}">
       <span class="ai-order">${i + 1}</span><div class="ai-line"><b>${i ? '⠿　Fallback ' + i : '✧　Primary'}</b>
       ${i && owner() ? actions(button('↑', 'up', i, 'secondary sm', i === 1, 'Move fallback ' + i + ' up'), button('↓', 'down', i, 'secondary sm', i === n - 1, 'Move fallback ' + i + ' down'), button(disabled ? 'Enable' : 'Disable', 'toggle', i), button('Remove', 'remove', i)) : ''}</div>
       <div class="ai-line">${e ? modelInfo(e) : esc(t.model)}${owner() ? actions(button('▷  Test', 'test', key(t), 'secondary sm', !e?.m?.enabled), button('Change', 'pick', i)) : ''}</div>
       ${e ? price(e) : ''}
-      <small data-output-limit>${e && route && route !== 'off' ? outputLimit(e, route.maxOutputTokens) : ''}</small></article>`;
+      ${limits}</article>`;
   }
   const cross = (list: Target[]) =>
     new Set(list.filter((t) => t.enabled !== false).map((t) => t.provider)).size > 1;
@@ -569,7 +584,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
     return `<details class="ai-rules"><summary>Generation & fallback rules</summary><fieldset ${owner() ? '' : 'disabled'}>
       ${pair(num('temperature', 'Temperature', r.temperature, 0, 2, 0.01), num('maxOutputTokens', 'Max output tokens', r.maxOutputTokens, 64, 8192))}
       ${pair(num('timeoutMs', 'Route timeout (ms)', r.timeoutMs, 250, 120000), num('maxAttempts', 'Maximum model attempts', r.maxAttempts, 1, steps(r).length))}
-      ${muted('Empty fields use model limits and all enabled steps. Provider retries share the deadline and reservation.')}
+      ${muted('Leave timeout blank to use model limits. A route timeout covers the entire request, including streaming, retries and fallbacks.')}
       <h3>Eligible unbilled refusals</h3>${engine()
         .conditions.map((c) => tick(c, errorLabel(c), !r.conditions || r.conditions.includes(c)))
         .join('')}
@@ -918,7 +933,13 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         input('maxOutputTokens', 'Max output tokens', m?.maxOutputTokens ?? 1024, 64, 8192),
       ) +
       pair(
-        input('timeoutMs', 'Timeout (ms)', m?.timeoutMs ?? 15000, 250, 120000),
+        field(
+          i + '-timeoutMs',
+          'Timeout (ms)',
+          m?.timeoutMs === defaultModelTimeoutMs ? '' : m?.timeoutMs,
+          'number',
+          `min="250" max="120000" placeholder="Default · ${seconds(defaultModelTimeoutMs)}" aria-describedby="modelTimeoutHint"`,
+        ),
         select(
           i + '-outputParameter',
           'Output parameter',
@@ -929,6 +950,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
           m?.outputParameter || 'max_tokens',
         ),
       ) +
+      `<small id="modelTimeoutHint">Leave timeout blank for ${seconds(defaultModelTimeoutMs)}, including streaming. A shorter route timeout still applies.</small>` +
       tick(i + '-streaming', 'Streaming chat', m?.streaming ?? (vendor === 'inferhub')) +
       tick(i + '-structuredOutput', 'Structured output', m?.structuredOutput ?? false) +
       tick(i + '-streamUsageOption', 'Request stream usage', m?.streamUsageOption ?? false) +
@@ -1065,8 +1087,10 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         const i = '0-';
         const model: Record<string, unknown> = { enabled: data.has(i + 'enabled') };
         for (const name of ['id', 'name', 'outputParameter']) model[name] = data.get(i + name);
-        for (const name of ['maxInputTokens', 'maxOutputTokens', 'timeoutMs'])
+        for (const name of ['maxInputTokens', 'maxOutputTokens'])
           model[name] = Number(data.get(i + name));
+        const timeout = data.get(i + 'timeoutMs');
+        model.timeoutMs = timeout === '' ? defaultModelTimeoutMs : Number(timeout);
         if (!model.name) model.name = String(model.id).slice(0, 80);
         const bidding = vendor === 'inferhub' && !!engine().inferhubBidDefaults;
         if (bidding && data.get(i + 'pricing') === 'standard') {
@@ -1810,11 +1834,16 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         maxOutputTokens: num('maxOutputTokens'),
         conditions: [...root.querySelectorAll<HTMLInputElement>('.ai-rules input:checked')].map((x) => x.name),
       });
-      if (el.id === 'maxOutputTokens') {
+      if (el.id === 'timeoutMs' || el.id === 'maxOutputTokens') {
         const targets = steps(r);
-        root.querySelectorAll<HTMLElement>('[data-output-limit]').forEach((line, i) => {
+        root.querySelectorAll<HTMLElement>('.ai-step').forEach((card, i) => {
           const entry = byKey(key(targets[i]));
-          if (entry) line.textContent = el.validity.valid ? outputLimit(entry, num('maxOutputTokens')) : 'Check output limit';
+          if (!entry) return;
+          const timeout = el.id === 'timeoutMs';
+          const line = card.querySelector(timeout ? '[data-timeout-limit]' : '[data-output-limit]');
+          if (!line) return;
+          if (timeout) line.textContent = el.validity.valid ? timeoutLimit(entry, num('timeoutMs')) : 'Check timeout';
+          else line.textContent = el.validity.valid ? outputLimit(entry, num('maxOutputTokens')) : 'Check output limit';
         });
       }
       root.querySelector<HTMLButtonElement>('[data-action="ai-save"]')!.disabled = false;

@@ -148,6 +148,12 @@ Deploy API and Admin from the same revision. These changes reuse migration 18's 
 4. **Audit Logs** records test authorization as **Test started**, then records the outcome and links to the trace when available. Preflight errors can have no usage row. Earlier prompt audit successes confirm authorization only. Their outcome and any missing validation fields cannot be reconstructed from the old audit entry.
 5. **Usage & Costs** separates pending reservations, held funds, estimates and provider-reported costs. A hold limits the JARVIS budget until reconciled. Check the provider's billing records before another paid attempt. An absent cost does not establish a zero charge.
 
+### Chat timeouts
+
+In **Model Library → Settings**, clear **Timeout (ms)** and select **Save settings** to use 60 seconds. Admin stores 60000 ms through the existing API and displays that duration as a blank field with a default hint when reopened. Other saved values remain unchanged until edited. Custom timeouts accept whole milliseconds from 250 to 120000. Model settings affect all routes using that model.
+
+In **Model Routing → General Assistant → Generation & fallback rules**, clear **Route timeout (ms)** and select **Save route** to remove the route cap. Each step shows the shorter of its model and route limits. A configured route deadline is shared across attempts, so later steps may have less time left. Streaming text does not restart the timer. A provider can also time out earlier. Check Request Logs before retrying because an interrupted generation may incur charges.
+
 ### Chat failed after HTTP 200
 
 Match **Request Logs → General Assistant** by request ID and time. A saved failed turn stays in history after settings change. Reading it again does not contact the provider. Check the model and pricing on the actual chat attempt. An individual model test bypasses route overrides. **Model Routing → General Assistant** shows the managed output limit, including lower route or InferHub catalog limits. **Use global** removes a feature override, including its custom fallbacks and settings.
