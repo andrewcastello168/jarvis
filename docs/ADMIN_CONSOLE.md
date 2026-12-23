@@ -16,6 +16,14 @@ The Expo client opens Radar after onboarding and on subsequent sign-ins. Briefin
 6. For development run `pnpm dev:api` and `pnpm dev:admin` in separate terminals. Open `http://127.0.0.1:8092`. For production build the separate `apps/admin` site with `pnpm build:admin` at workspace root and publish only `apps/admin/dist`. Set `JARVIS_ADMIN_API_ORIGIN` to the exact HTTPS API origin at build time, or omit it behind a same-origin reverse proxy. Include the console origin in `JARVIS_WEB_ORIGINS`. Keep HTTPS clients and API on the same site for refresh cookies. Protect the console with HTTPS and anti-framing headers. The web client holds the access token in memory and rotates the existing HTTP-only refresh cookie. Mobile web and admin share a session when they use the same API in one browser profile.
 7. Manage subsequent accounts in Users. Role changes and suspension revoke existing sessions. New users register through JARVIS when registration is enabled. Keep at least one operator able to authenticate before closing registration.
 
+## Console navigation
+
+After sign-in, `/` opens AI Engine Overview. Model Routing, Model Library, Providers, Playground, Request Logs and Usage & Costs have their own paths. The Workspace group includes the service overview at `/overview`, Users at `/users` and the other management pages. Click the account name to open System Settings or sign out of this session. On phones use the top-left navigation button and the account at the top right.
+
+Legacy links such as `/#ai` and `/#users` resolve to `/` and `/users`. The development server uses the same page list as `apps/admin/vercel.json`. On another static host, rewrite those paths to `/index.html`, serve the generated scripts and CSS from the site root and leave API paths untouched.
+
+If an older API is still running, stop it and restart both `pnpm dev:api` and `pnpm dev:admin` from the updated checkout. Starting Admin alone only rebuilds the static client. See [migration 18](AI_ENGINE.md#admin-workspaces-and-routing-migration-18) for database readiness.
+
 ## Access and API contracts
 
 | Capability | User | Admin | Owner |

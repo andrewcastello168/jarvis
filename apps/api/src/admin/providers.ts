@@ -1,8 +1,8 @@
 import { conditions, ordered, routeSettings } from '../ai/routing';
-import { activity } from './telemetry';
-import { withinRequest } from '../http';
+import { activity, routingReady } from './telemetry';
+import { ApiError, withinRequest } from '../http';
 import type { Response } from 'express';
-import { Query, Res } from '@nestjs/common';
+import { Injectable, Query, Res, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { providerOptions, bases } from '../ai/providers';
@@ -64,8 +64,23 @@ const reference = z.union([routeInput, z.literal('off'), z.literal('inherit')]);
 const compatible = (purpose: string, model: { streaming: boolean; structuredOutput: boolean }) =>
   purpose === 'assistant_chat' || model.structuredOutput;
 
+@Injectable()
+class RoutingWriteGuard implements CanActivate {
+  constructor(@Inject(DB) private readonly db: Knex) {}
+
+  async canActivate(context: ExecutionContext) {
+    const { method } = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    if (method === 'GET' || method === 'HEAD' || (await routingReady(this.db))) return true;
+    throw new ApiError(
+      503,
+      'AI_MIGRATION_REQUIRED',
+      'Apply database migration 18 before making AI changes or running tests.',
+    );
+  }
+}
+
 @Controller('admin/ai')
-@UseGuards(AccessGuard, AdminGuard)
+@UseGuards(AccessGuard, AdminGuard, RoutingWriteGuard)
 export class ProviderController {
   constructor(
     @Inject(DB) private readonly db: Knex,
@@ -75,6 +90,7 @@ export class ProviderController {
 
   @Get()
   async catalog() {
+    const migrationRequired = !(await routingReady(this.db));
     const { routes, version } = await this.db('jarvis_system').first('routes', 'version');
     const providers = await this.db('jarvis_providers')
       .whereNot('key', 'mock')
@@ -90,6 +106,7 @@ export class ProviderController {
       .orderBy('created_at', 'desc');
     return {
       version,
+      migrationRequired,
       conditions,
       probes,
       vendors: vendors.options,
@@ -121,13 +138,13 @@ export class ProviderController {
       environment: this.config.ai.mode === 'inferhub' ? this.config.ai.routes : {},
       providers: providers.map((row) => ({
         key: row.key,
-        catalog: row.catalog.map((item: { id: string }) => item.id),
+        catalog: (row.catalog ?? []).map((item: { id: string }) => item.id),
         prices: Object.fromEntries(
-          row.catalog
+          (row.catalog ?? [])
             .filter((item: { price?: object }) => item.price)
             .map((item: { id: string; price: object }) => [item.id, item.price]),
         ),
-        syncedAt: row.synced_at,
+        syncedAt: row.synced_at ?? null,
         name: row.name,
         options: row.options,
         inferenceAt: row.inference_at,

@@ -72,6 +72,7 @@ type Vendor = TestResult & {
   models: Model[];
 };
 export type Engine = {
+  migrationRequired?: boolean;
   providers: Vendor[];
   vendors: string[];
   inferhubBidDefaults?: Pick<Model, 'inputMicrosPerMillion' | 'outputMicrosPerMillion'>;
@@ -93,32 +94,13 @@ type Host = {
   api: <T>(path: string, method?: string, body?: object, retry?: boolean, signal?: AbortSignal) => Promise<T>;
   editor: HTMLDialogElement;
   drawer: (title: string, body: string, commit?: (data: FormData) => Promise<void>, submit?: string) => void;
+  tab: (index: number) => Promise<void>;
   refresh: () => Promise<void>;
   notify: (message: string) => void;
   owner: () => boolean;
   labels: Record<string, string>;
 };
 
-const sections = [
-  'Overview',
-  'Model Routing',
-  'Model Library',
-  'Providers',
-  'Playground',
-  'Request Logs',
-  'Usage & Costs',
-];
-const symbols = [
-  'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
-  'M7 5v14M7 14c0-6 10 0 10-8 M4 2h6v5H4z M4 17h6v5H4z M14 2h6v5h-6z',
-  'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
-  'M4 20l5-5 M6 12l6 6 6-6-6-6z M13 7l4-4 M17 11l4-4',
-  'M5 3h5 M7 3v9l-5 8h18l-6-8V3h2 M5 15h10',
-  'M5 2h14v20H5z M8 7h8 M8 12h8 M8 17h5',
-  'M4 20v-7 M10 20V5 M16 20V9 M22 20V2',
-];
-const icon = (i: number) =>
-  `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" aria-hidden="true"><path d="${symbols[i]}"/></svg>`;
 const button = (
   label: string,
   action: string,
@@ -171,8 +153,31 @@ const words = (s: string) =>
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
-export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }: Host) {
-  let engine: Engine;
+export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner, labels, tab }: Host) {
+  let loaded: Engine | undefined;
+  let revision = 0;
+  function engine() {
+    if (!loaded) throw Error('Reload AI Engine to see the latest configuration.');
+    return loaded;
+  }
+  const owner = () => isOwner() && !loaded?.migrationRequired;
+  async function loadEngine() {
+    const data = await api<Engine>('/admin/ai');
+    if (
+      !data.routes ||
+      !data.effective ||
+      !Number.isInteger(data.version) ||
+      ![data.purposes, data.probes, data.conditions, data.providers, data.vendors].every(Array.isArray) ||
+      !data.providers.every(
+        (v) => v && Array.isArray(v.models) && Array.isArray(v.catalog) && v.prices && v.options,
+      )
+    ) {
+      throw Error(
+        'This API version does not support the current AI Engine. Restart the API from the same release as Admin, then reload.',
+      );
+    }
+    return data;
+  }
   let entries: Entry[] = [];
   let section = 0,
     scope = 'assistant_chat',
@@ -193,12 +198,12 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     offset = 0,
     logs: Log[] = [];
   const byKey = (id: string) => entries.find((e) => e.ref === id);
-  const vendor = (id: string) => engine.providers.find((v) => v.key === id)!;
+  const vendor = (id: string) => engine().providers.find((v) => v.key === id)!;
   function catalog() {
     const used = new Map<string, string[]>();
-    for (const purpose of ['default', ...engine.purposes]) {
-      const r = engine.routes[purpose] ?? engine.routes.default;
-      const effective = engine.effective[purpose];
+    for (const purpose of ['default', ...engine().purposes]) {
+      const r = engine().routes[purpose] ?? engine().routes.default;
+      const effective = engine().effective[purpose];
       const models =
         r === 'off'
           ? []
@@ -209,7 +214,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
               : [];
       for (const t of models) used.set(key(t), [...(used.get(key(t)) ?? []), labels[purpose] ?? purpose]);
     }
-    entries = engine.providers.flatMap((v) => {
+    entries = engine().providers.flatMap((v) => {
       const models = new Map(v.models.map((m) => [m.id, m]));
       return [...new Set([...models.keys(), ...v.catalog])].map((id) => {
         const m = models.get(id),
@@ -227,7 +232,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     });
   }
   function modelInfo(e: Entry) {
-    const probe = engine.probes.find((r) => r.provider_key === e.v.key && r.model_id === e.id);
+    const probe = engine().probes.find((r) => r.provider_key === e.v.key && r.model_id === e.id);
     const status = probe
       ? (probe.status === 'completed' ? 'Passed' : errorLabel(probe.error_code ?? probe.status)) +
         ' · ' +
@@ -311,7 +316,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
   function searchBox(picking: boolean) {
     const p = picking ? 'pick' : 'library';
     return `<div class="ai-search"><input type="search" autocomplete="off" id="${p}Query" aria-label="Search models" placeholder="Search provider, name or model ID" value="${esc(picking ? '' : librarySearch)}">
-    <select id="${p}Provider" aria-label="Provider">${options([['', 'All providers'], ...engine.providers.map((v) => [v.key, v.name])], picking ? '' : libraryProvider)}</select>
+    <select id="${p}Provider" aria-label="Provider">${options([['', 'All providers'], ...engine().providers.map((v) => [v.key, v.name])], picking ? '' : libraryProvider)}</select>
     <select id="${p}Filter" aria-label="Filter models">${options(
       [
         ['', 'All models'],
@@ -370,9 +375,9 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
       title(
         'Model Library',
         'Manage shared models. Assign them to features in Model Routing.',
-        owner() ? button('+  Add model', 'model', '', 'primary', !engine.providers.length) : '',
+        owner() ? button('+  Add model', 'model', '', 'primary', !engine().providers.length) : '',
       ) +
-      (!engine.providers.length
+      (!engine().providers.length
         ? button('Open Providers', 'tab', 3)
         : searchBox(false) +
           '<div id="libraryResults">' +
@@ -413,9 +418,9 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     if (i === 0 && ev.key === 'ArrowUp') get('pickQuery').focus();
   });
   function resolved() {
-    const route = engine.routes[scope] ?? engine.routes.default;
+    const route = engine().routes[scope] ?? engine().routes.default;
     if (route) return route;
-    const env = engine.effective[scope];
+    const env = engine().effective[scope];
     return env?.model && byKey(env.provider + '|' + env.model)
       ? { provider: env.provider, model: env.model }
       : undefined;
@@ -431,7 +436,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     for (const draft of drafts.values()) if (draft.version === version) draft.version++;
   }
   function changeRoute(route: Route | 'off') {
-    drafts.set(scope, { route, version: drafts.get(scope)?.version ?? engine.version });
+    drafts.set(scope, { route, version: drafts.get(scope)?.version ?? engine().version });
   }
   function replaceSteps(list: Target[]) {
     const prev = current(),
@@ -469,23 +474,25 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
       ${pair(num('temperature', 'Temperature', r.temperature, 0, 2, 0.01), num('maxOutputTokens', 'Max output tokens', r.maxOutputTokens, 64, 8192))}
       ${pair(num('timeoutMs', 'Route timeout (ms)', r.timeoutMs, 250, 120000), num('maxAttempts', 'Maximum model attempts', r.maxAttempts, 1, steps(r).length))}
       ${muted('Empty fields use model limits and all enabled steps. Provider retries share the deadline and reservation.')}
-      <h3>Eligible unbilled refusals</h3>${engine.conditions.map((c) => tick(c, errorLabel(c), !r.conditions || r.conditions.includes(c))).join('')}
+      <h3>Eligible unbilled refusals</h3>${engine()
+        .conditions.map((c) => tick(c, errorLabel(c), !r.conditions || r.conditions.includes(c)))
+        .join('')}
       ${muted('No fallback after accepted streams, uncertain charges, timeouts, output or exhausted bid limits. Personal keys stay with their provider.')}</fieldset></details>`;
   }
   function routing() {
-    const scopes = [...new Set(['default', 'assistant_chat', ...engine.purposes])],
+    const scopes = [...new Set(['default', 'assistant_chat', ...engine().purposes])],
       route = current(),
       list = steps(route);
     const source = (p: string) =>
       drafts.has(p)
         ? 'Unsaved changes'
-        : engine.routes[p] === 'off'
+        : engine().routes[p] === 'off'
           ? 'Disabled'
           : p === 'default'
-            ? engine.purposes.filter((id) => !engine.routes[id]).length + ' inherit'
-            : engine.routes[p]
+            ? engine().purposes.filter((id) => !engine().routes[id]).length + ' inherit'
+            : engine().routes[p]
               ? 'Custom route'
-              : engine.routes.default
+              : engine().routes.default
                 ? 'Inherits global'
                 : 'Deployment';
     const item = (p: string) =>
@@ -506,7 +513,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
        scopes.map((p) => [p, labels[p] + ' · ' + source(p)]),
        scope,
      )}
-     <section class="ai-work"><div class="ai-line"><div><h3>${esc(labels[scope])}</h3>${muted(source(scope))}</div>${owner() ? actions(button('Discard', 'discard', '', 'secondary sm', !drafts.has(scope)), engine.routes[scope] ? button(scope === 'default' ? 'Reset to deployment' : 'Use global', 'inherit') : '', route !== 'off' ? button('Turn off', 'off') : '') : ''}</div>
+     <section class="ai-work"><div class="ai-line"><div><h3>${esc(labels[scope])}</h3>${muted(source(scope))}</div>${owner() ? actions(button('Discard', 'discard', '', 'secondary sm', !drafts.has(scope)), engine().routes[scope] ? button(scope === 'default' ? 'Reset to deployment' : 'Use global', 'inherit') : '', route !== 'off' ? button('Turn off', 'off') : '') : ''}</div>
      <div class="ai-chain">${list.map((t, i) => step(t, i, list.length)).join('') || empty(route === 'off' ? 'This route is disabled.' : 'No primary model configured.')}
      ${owner() && list.length < 10 ? button(list.length ? '+  Add fallback' : 'Choose primary model', 'pick', list.length, 'secondary add-step') : ''}</div>
      ${cross(list) ? notice('Cross-provider route. A fallback may send the same prompt and context to another provider.') : ''}
@@ -538,7 +545,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
       .slice(0, r.maxAttempts);
     const choices = [
       ['ok', 'Responds'],
-      ...engine.conditions.map((c) => [c, errorLabel(c)]),
+      ...engine().conditions.map((c) => [c, errorLabel(c)]),
       ['timeout', 'Timeout'],
       ['stream', 'Stream started'],
       ['hold', 'Billing uncertain'],
@@ -562,7 +569,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         const lines = [];
         for (const [i, t] of list.entries()) {
           const code = String(data.get('step' + i));
-          const next = (r.conditions ?? engine.conditions).includes(code) && i + 1 < list.length;
+          const next = (r.conditions ?? engine().conditions).includes(code) && i + 1 < list.length;
           lines.push(
             esc(t.model) +
               ' · ' +
@@ -584,7 +591,8 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
   }
 
   function modelPricing(i: number, vendor: string, m?: Model) {
-    if (vendor !== 'inferhub' || !engine.inferhubBidDefaults)
+    const defaults = engine().inferhubBidDefaults;
+    if (vendor !== 'inferhub' || !defaults)
       return pair(
         field(
           i + '-inputMicrosPerMillion',
@@ -601,7 +609,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
           'required min="0.000001" max="1000" step="0.000001"',
         ),
       );
-    const limits = m ?? engine.inferhubBidDefaults;
+    const limits = m ?? defaults;
     const input = limits.inputMicrosPerMillion / 1e6;
     const output = limits.outputMicrosPerMillion / 1e6;
     const attrs = 'required min="0.000001" max="1000" step="0.000001"';
@@ -743,10 +751,11 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
       err.textContent = '';
       try {
         await api('/admin/ai/providers/' + v.key + '/test', 'POST', {});
-        const snapshot = await api<Engine>('/admin/ai');
-        if (snapshot.version !== engine.version) throw Error('Settings changed. Close and refresh before saving.');
+        const snapshot = await loadEngine();
+        if (snapshot.version !== engine().version)
+          throw Error('Settings changed. Close and refresh before saving.');
         if (!sync.isConnected) return;
-        engine = snapshot;
+        loaded = snapshot;
         catalog();
         draw();
         if (v.key === currentVendor().key) {
@@ -846,7 +855,9 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     const opt = p?.options;
     const custom = p?.key.startsWith('custom-');
 
-    const choices = engine.vendors.filter((v) => p?.key === v || !engine.providers.some((row) => row.key === v));
+    const choices = engine().vendors.filter(
+      (v) => p?.key === v || !engine().providers.some((row) => row.key === v),
+    );
     if (!p || custom) choices.push(p?.key ?? 'custom');
 
     drawer(
@@ -859,7 +870,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         !!p,
       ) +
         field('name', 'Display name', p?.name) +
-        field('baseUrl', 'Base URL', opt?.baseUrl ?? engine.bases[p?.key ?? choices[0]], 'url', '') +
+        field('baseUrl', 'Base URL', opt?.baseUrl ?? engine().bases[p?.key ?? choices[0]], 'url', '') +
         select(
           'auth',
           'Authentication',
@@ -889,7 +900,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
           p?.configured ? 'Replace credential (leave blank to keep)' : 'Server credential',
           '',
           'password',
-          'autocomplete="new-password" ' + (engine.encryption ? '' : 'disabled'),
+          'autocomplete="new-password" ' + (engine().encryption ? '' : 'disabled'),
         ) +
         tick('enabled', 'Enable provider', p?.enabled ?? false) +
         notice(
@@ -925,13 +936,13 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     const update = () => {
       base.readOnly = !type.value.startsWith('custom');
       base.required = !base.readOnly;
-      base.value = engine.bases[type.value] ?? opt?.baseUrl ?? '';
+      base.value = engine().bases[type.value] ?? opt?.baseUrl ?? '';
     };
     type.onchange = update;
     update();
   }
   async function saveProvider(id: string, input: object) {
-    const previous = engine.version;
+    const previous = engine().version;
     await api('/admin/ai/providers/' + id, 'PUT', { ...input, version: previous });
     advanceDrafts(previous);
     editor.close();
@@ -941,7 +952,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
   function modelDialog(ref: string) {
     const entry = byKey(ref);
     const filter = editor.querySelector<HTMLSelectElement>('#pickProvider')?.value ?? libraryProvider;
-    const p = entry?.v ?? vendor(filter) ?? engine.providers.find((v) => v.enabled) ?? engine.providers[0];
+    const p = entry?.v ?? vendor(filter) ?? engine().providers.find((v) => v.enabled) ?? engine().providers[0];
     if (!p) {
       drawer('Add a provider first', button('Open Providers', 'tab', 3));
       return;
@@ -957,21 +968,21 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         select(
           'modelVendor',
           'Provider',
-          engine.providers.map((v) => [v.key, v.name]),
+          engine().providers.map((v) => [v.key, v.name]),
           p.key,
           !!entry,
         ) +
         modelForm(0, p.key, m),
       async (data) => {
         const vendor = get('modelVendor').value;
-        const p = engine.providers.find((v) => v.key === vendor)!;
+        const p = engine().providers.find((v) => v.key === vendor)!;
         const i = '0-';
         const model: Record<string, unknown> = { enabled: data.has(i + 'enabled') };
         for (const name of ['id', 'name', 'outputParameter']) model[name] = data.get(i + name);
         for (const name of ['maxInputTokens', 'maxOutputTokens', 'timeoutMs'])
           model[name] = Number(data.get(i + name));
         if (!model.name) model.name = String(model.id).slice(0, 80);
-        const bidding = vendor === 'inferhub' && !!engine.inferhubBidDefaults;
+        const bidding = vendor === 'inferhub' && !!engine().inferhubBidDefaults;
         if (bidding) model.adaptiveBidding = data.has(i + 'adaptiveBidding');
         for (const name of ['inputMicrosPerMillion', 'outputMicrosPerMillion']) {
           const rate = Number(data.get(i + name));
@@ -1015,15 +1026,15 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         'Connect credentials and synchronize model catalogs.',
         owner() ? button('+  Add provider', 'provider', '', 'primary') : '',
       ) +
-      (!engine.encryption ? notice('Set the server credential encryption key before adding credentials.') : '') +
-      (engine.providers
-        .map((v) => {
+      (!engine().encryption ? notice('Set the server credential encryption key before adding credentials.') : '') +
+      (engine()
+        .providers.map((v) => {
           const preferred =
             v.models.find((m) => m.enabled && m.id === v.options.defaultModel) ?? v.models.find((m) => m.enabled);
-          const probe = engine.probes
-            .filter((p) => p.provider_key === v.key)
+          const probe = engine()
+            .probes.filter((p) => p.provider_key === v.key)
             .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-          return `<article class="ai-panel"><div class="ai-line"><div><h3>${esc(v.name)}</h3><code>${esc(v.options.baseUrl ?? engine.bases[v.key])}</code></div>
+          return `<article class="ai-panel"><div class="ai-line"><div><h3>${esc(v.name)}</h3><code>${esc(v.options.baseUrl ?? engine().bases[v.key])}</code></div>
       ${muted((v.enabled ? 'Enabled' : 'Disabled') + ' · ' + (v.configured ? 'Key configured' : 'Missing key'))}</div>
       <div class="ai-line"><div>Catalog ${muted(v.testedAt ? (v.testOk ? 'Connected' : 'Failed') + ' · ' + when(v.testedAt) : 'Not checked')}</div>
       <div>Last successful inference ${muted(when(v.inferenceAt))}</div>
@@ -1056,7 +1067,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
       : api<Result>(
           '/admin/ai/routes/' + provider + '/prompt',
           'POST',
-          { prompt: text, version: engine.version },
+          { prompt: text, version: engine().version },
           true,
           signal,
         );
@@ -1088,10 +1099,12 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     );
   }
   function playground() {
-    const routes = ['default', ...engine.purposes].filter((id) =>
-      id === 'default' ? engine.routes.default && engine.routes.default !== 'off' : engine.effective[id]?.available,
+    const routes = ['default', ...engine().purposes].filter((id) =>
+      id === 'default'
+        ? engine().routes.default && engine().routes.default !== 'off'
+        : engine().effective[id]?.available,
     );
-    const cfg = engine.routes[testRoute] ?? engine.routes.default;
+    const cfg = engine().routes[testRoute] ?? engine().routes.default;
     const path = steps(cfg)
       .filter((t) => t.enabled !== false)
       .slice(0, cfg && cfg !== 'off' ? cfg.maxAttempts : undefined);
@@ -1117,7 +1130,9 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     ${promptField(prompt)}${muted(costWarning)}
     ${actions(button(testRoute ? 'Run saved route' : 'Run comparison', 'run', '', 'primary', !testRoute && !comparison.length), button('Clear results', 'clear'))}</div>
     <div id="results" aria-live="polite">${results}</div>`
-        : notice('Only the workspace owner can run paid tests.'))
+        : loaded?.migrationRequired
+          ? ''
+          : notice('Only the workspace owner can run paid tests.'))
     );
   }
   async function run() {
@@ -1173,7 +1188,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     return query.toString();
   };
   function searchForm(usage: boolean) {
-    const providers = engine.providers.map((v) => [v.key, v.name]);
+    const providers = engine().providers.map((v) => [v.key, v.name]);
     return `<form id="aiFilters"><div class="ai-query">
       ${field('q', 'Search logs', filters.q, 'search', 'maxlength="160" placeholder="Search request, provider, model or status"')}
       ${select('status', 'Attempt status', [['', 'All statuses'], ...['completed', 'failed', 'reserved', 'timed_out', 'cancelled', 'unknown'].map((s) => [s, s])], filters.status)}
@@ -1187,7 +1202,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         .filter((e) => e.m)
         .map((e) => `<option value="${esc(e.id)}"></option>`)
         .join('')}</datalist>
-      ${select('purpose', 'Feature', [['', 'All features'], ...['default', ...engine.purposes, 'provider_probe'].map((p) => [p, labels[p]])], filters.purpose)}
+      ${select('purpose', 'Feature', [['', 'All features'], ...['default', ...engine().purposes, 'provider_probe'].map((p) => [p, labels[p]])], filters.purpose)}
       ${
         usage
           ? select(
@@ -1234,6 +1249,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
       ${muted(last.status === 'completed' ? 'Responded · ' + displayProvider(last.provider_key) + ' / ' + last.model_id : 'No completed response')}</div>`;
   }
   const displayProvider = (id: string) => vendor(id)?.name ?? id;
+  const attemptCount = (count: number) => count + (count === 1 ? ' attempt' : ' attempts');
   function logTable(rows: Log[][]) {
     return table(
       ['Feature / UTC', 'Last attempt', 'Status', 'Billing', 'Trace'],
@@ -1243,8 +1259,8 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         return [
           subtitle(labels[first.probe_route || first.purpose] ?? first.purpose, when(first.created_at)) +
             muted(first.request_id),
-          subtitle(l.model_id, displayProvider(l.provider_key) + ' · ' + group.length + ' attempt(s)'),
-          esc(l.status) + muted(l.error_code || ''),
+          subtitle(l.model_id, displayProvider(l.provider_key) + ' · ' + attemptCount(group.length)),
+          `<div class="wraptext">${esc(l.status)}${l.error_code ? muted(errorLabel(l.error_code)) : ''}</div>`,
           esc(billing(l)),
           button('Trace', 'trace', l.trace),
         ];
@@ -1330,7 +1346,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     held: string | null;
     missing: string;
   };
-  async function monitoring() {
+  async function monitoring(request: number) {
     if (section === 6) {
       const costs = await api<Cost[]>('/admin/ai/costs?' + params(0));
       return (
@@ -1364,7 +1380,9 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
       );
     }
     if (section === 5) {
-      logs = await api<Log[]>('/admin/ai/requests?' + params(offset));
+      const batch = await api<Log[]>('/admin/ai/requests?' + params(offset));
+      if (request !== revision) return '';
+      logs = batch;
       const grouped = groups(logs);
       return (
         title(
@@ -1380,7 +1398,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
                 const first = group[0],
                   last = group.at(-1)!;
                 return `<details class="ai-panel ai-log"><summary>${esc(labels[first.probe_route || first.purpose] ?? first.purpose)} · <span class="${last.status === 'completed' ? 'ai-good' : 'ai-warn'}">${esc(last.status)}</span>
-          ${muted(when(first.created_at) + ' · ' + group.length + ' attempt(s) · ' + billing(last))}
+          ${muted(when(first.created_at) + ' · ' + attemptCount(group.length) + ' · ' + billing(last))}
           ${muted(displayProvider(last.provider_key) + ' / ' + last.model_id + ' ' + (last.error_code || ''))}</summary>${trace(group)}</details>`;
               })
               .join('')
@@ -1392,12 +1410,13 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         )
       );
     }
-    const recent = groups(await api<Log[]>('/admin/ai/requests'));
+    const recent = await api<Log[]>('/admin/ai/requests').catch(() => null);
+    if (request !== revision) return '';
     const stats = [
-      ['Enabled providers', engine.providers.filter((v) => v.enabled).length],
+      ['Enabled providers', engine().providers.filter((v) => v.enabled).length],
       ['Configured models', entries.filter((e) => e.m).length],
-      ['Routed features', Object.values(engine.effective).filter((v) => v.available).length],
-      ['Custom routes', engine.purposes.filter((p) => engine.routes[p] && engine.routes[p] !== 'off').length],
+      ['Routed features', Object.values(engine().effective).filter((v) => v.available).length],
+      ['Custom routes', engine().purposes.filter((p) => engine().routes[p] && engine().routes[p] !== 'off').length],
     ];
     return (
       title(
@@ -1406,12 +1425,16 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         button('Model Routing', 'tab', 1, 'primary'),
       ) +
       `<div class="ai-stats">${stats.map(([label, value]) => `<div>${muted(String(label))}<strong>${value}</strong></div>`).join('')}</div>` +
-      (!engine.providers.length
+      (!engine().providers.length
         ? notice('Connect a provider, configure a model and assign it to a route.') +
           button('Open Providers', 'tab', 3)
         : '') +
       `<div class="ai-line"><h3>Recent requests</h3>${button('View logs', 'tab', 5)}</div>` +
-      logTable(recent.slice(0, 6))
+      (recent
+        ? logTable(groups(recent).slice(0, 6))
+        : '<div class="load-error" role="alert"><p>Recent requests couldn’t load.</p>' +
+          btn('Reload activity', 'refresh') +
+          '</div>')
     );
   }
 
@@ -1423,33 +1446,20 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     el.innerHTML =
       section === 1 ? routing() : section === 2 ? library() : section === 3 ? providers() : playground();
   }
-  function nav() {
-    const sidebar = document.querySelector('.ai .sidebar nav');
-    if (!sidebar) return;
-    sidebar.innerHTML =
-      sections
-        .map(
-          (s, i) =>
-            (i === 5 ? '<small>MONITORING</small>' : '') +
-            `<button type="button" class="nav-link ${i === section ? 'active' : ''}" data-action="ai-tab" data-value="${i}">${icon(i)} ${s}</button>`,
-        )
-        .join('') + '<a class="nav-link ai-back" href="#overview">← Admin console</a>';
-    document.querySelector('.workspace')!.textContent = 'AI ENGINE';
-    document.querySelector('.crumb')!.textContent = 'AI Engine     ›     ' + sections[section];
-    document.title = sections[section] + ' · JARVIS AI Engine';
-  }
-  async function render() {
-    nav();
-    const current = await api<Engine>('/admin/ai');
-    if (!active()) return '';
-    engine = current;
+  async function render(index: number) {
+    const request = ++revision;
+    if (section !== index) offset = 0;
+    section = index;
+    const current = await loadEngine();
+    if (!active() || request !== revision) return '';
+    loaded = current;
     catalog();
     comparison = comparison.filter((id) => byKey(id)?.m?.enabled && byKey(id)?.v.enabled);
     if (
       testRoute &&
       !(testRoute === 'default'
-        ? engine.routes.default && engine.routes.default !== 'off'
-        : engine.effective[testRoute]?.available)
+        ? engine().routes.default && engine().routes.default !== 'off'
+        : engine().effective[testRoute]?.available)
     )
       testRoute = '';
     const body =
@@ -1461,29 +1471,27 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
             ? providers()
             : section === 4
               ? playground()
-              : await monitoring();
-    return `<h1 class="ai-name">AI Engine</h1><div class="ai-mobile"><select id="aiTab" aria-label="AI Engine section">${options(
-      sections.map((s, i) => [String(i), s]),
-      String(section),
-    )}</select></div><div class="ai-page">${body}</div>`;
+              : await monitoring(request);
+    const warning = current.migrationRequired
+      ? `<div class="upgrade" role="status"><div><strong>AI Engine is read-only</strong>
+         <p>Apply database migration 18 (202612240018_ai_routing.cjs) to enable editing and inference tests.</p></div>
+         ${btn('Check again', 'refresh')}</div>`
+      : '';
+    return `<h1 class="ai-name">AI Engine</h1>${warning}<div class="ai-page">${body}</div>`;
   }
-  async function tab(i: number) {
+  function canSwitch() {
     if (running) {
       notify('Stop the test before switching pages.');
-      return;
+      return false;
     }
-    editor.close();
-    section = i;
-    offset = 0;
-    window.scrollTo(0, 0);
-    await refresh();
+    return !editor.open || close();
   }
   async function action(name: string, value: string) {
-    const i = Number(value),
-      list = steps(current());
+    const i = Number(value);
+    if (name === 'tab') return tab(i);
+    if (!loaded) return;
+    const list = steps(current());
     switch (name) {
-      case 'tab':
-        return tab(i);
       case 'scope':
         scope = value;
         draw();
@@ -1542,8 +1550,8 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
                 ? 'Prompts and context may be shared with another provider. Save this route?'
                 : 'Save changes to ' + labels[id] + '?';
         if (!confirm(warning)) return;
-        await api('/admin/ai/routes/' + id, 'PUT', { route: r, version: d?.version ?? engine.version });
-        advanceDrafts(d?.version ?? engine.version);
+        await api('/admin/ai/routes/' + id, 'PUT', { route: r, version: d?.version ?? engine().version });
+        advanceDrafts(d?.version ?? engine().version);
         if (drafts.get(id) === d) drafts.delete(id);
         notify('Routing updated');
         await refresh();
@@ -1563,21 +1571,24 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
         return;
       case 'connect':
       case 'sync': {
+        const request = revision;
         try {
           const r = await api<{ ids: string[]; missing: string[] }>(
             '/admin/ai/providers/' + value + '/test',
             'POST',
             {},
           );
-          notify('Catalog connected · ' + r.ids.length + ' models · ' + r.missing.length + ' missing');
+          if (!active() || revision !== request) return;
           if (name === 'sync') {
             libraryProvider = value;
             libraryFilter = '';
             librarySearch = '';
-            section = 2;
-          }
-        } finally {
-          await refresh();
+            await tab(2);
+          } else await refresh();
+          notify('Catalog connected · ' + r.ids.length + ' models · ' + r.missing.length + ' missing');
+        } catch (error) {
+          if (active() && request === revision) await refresh();
+          throw error;
         }
         break;
       }
@@ -1625,10 +1636,6 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
     if (el.id === 'aiScope') {
       scope = el.value;
       draw();
-    }
-    if (el.id === 'aiTab') {
-      if (running) el.value = String(section);
-      void tab(Number(el.value));
     }
     if (el.id === 'testRoute') {
       testRoute = el.value;
@@ -1720,10 +1727,13 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner, labels }
   });
   return {
     render,
+    canSwitch,
     action,
     close,
     leave: () => !dirty() || confirm('Leave AI Engine? Unsaved changes and active tests will be lost.'),
     reset() {
+      ++revision;
+      loaded = undefined;
       running?.abort();
       running = undefined;
       section = 0;

@@ -8,6 +8,6 @@ if (origin) {
 }
 writeFileSync(
   'dist/style.css',
-  ['style', 'engine'].map((name) => readFileSync('src/' + name + '.css', 'utf8')).join('\n'),
+  ['style', 'engine', 'navigation'].map((name) => readFileSync('src/' + name + '.css', 'utf8')).join('\n'),
 );
 writeFileSync('dist/index.html', readFileSync('src/index.html', 'utf8').replace('__ORIGIN__', origin));

@@ -18,9 +18,35 @@ const filters = z
   })
   .refine((v) => !v.from || !v.to || v.from <= v.to, { message: 'Choose an ordered date range.' });
 
-export function activity(db: Knex, raw: unknown, aggregate = false) {
+// The runtime role has no access to Knex migration history. Inspect the same
+// relations resolved by the pooler's search path, including during a rolling upgrade.
+export async function routingReady(db: Knex): Promise<boolean> {
+  const { rows } = await db.raw(`select count(*) = 7 as ready from pg_catalog.pg_attribute
+    where not attisdropped and (
+      (attrelid = 'jarvis_providers'::regclass and attname in ('catalog','synced_at')) or
+      (attrelid = 'jarvis_token_usage'::regclass and attname in ('trace_id','attempt','probe_route','fallback_reason','exchanges'))
+    )`);
+  return rows[0].ready;
+}
+
+export async function activity(db: Knex, raw: unknown, aggregate = false) {
   const f = validate(filters, raw);
-  const rows = db('jarvis_token_usage').where({ simulated: false });
+  const modern = await routingReady(db);
+  // Mirror migration 18's defaults on old rows. Never infer groups or spend.
+  const usage = (): Knex.QueryBuilder =>
+    modern
+      ? db('jarvis_token_usage as u')
+      : db.from(
+          db('jarvis_token_usage')
+            .select(
+              db.raw(`id, request_id, provider_key, model_id, purpose, simulated,
+      created_at, finished_at, input_tokens, output_tokens, charged_micros, cost_kind, access_mode, error_code,
+      status, null::uuid as trace_id, 1 as attempt, null::text as probe_route, null::text as fallback_reason,
+      '[]'::jsonb as exchanges`),
+            )
+            .as('u'),
+        );
+  const rows = usage().where({ simulated: false });
   if (f.from) rows.where('created_at', '>=', new Date(f.from));
   if (f.to) rows.where('created_at', '<', new Date(Date.parse(f.to) + 86400000));
   if (f.trace) rows.whereRaw('coalesce(trace_id,id)=?', [f.trace]);
@@ -63,7 +89,7 @@ export function activity(db: Knex, raw: unknown, aggregate = false) {
     .limit(26)
     .offset(f.offset)
     .as('page');
-  return db('jarvis_token_usage as u')
+  return usage()
     .join(page, db.raw('coalesce(u.trace_id,u.id) = page.tid'))
     .select(
       'page.tid as trace',

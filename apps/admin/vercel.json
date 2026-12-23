@@ -3,6 +3,12 @@
   "git": { "deploymentEnabled": false },
   "buildCommand": "pnpm run build",
   "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/(ai|model-routing|model-library|providers|playground|request-logs|usage-costs|overview|users|topics|jobs|usage|integrations|system|audit)",
+      "destination": "/index.html"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

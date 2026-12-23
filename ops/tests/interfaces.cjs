@@ -98,14 +98,19 @@ async function run() {
   try {
     if (output) fs.mkdirSync(output, { recursive: true });
     await admin.raw('create schema ??', [schema]);
-    await db.migrate.latest();
+    if (adminOnly) {
+      for (let i = 0; i < 17; i++) await db.migrate.up();
+    } else await db.migrate.latest();
     app = await createApp(db, config, true);
     await app.listen(3102, '127.0.0.1');
     await serve(process.env.JARVIS_TEST_WEB_DIST || 'apps/mobile/dist', 8091);
-    await serve('apps/admin/dist', 8092);
+    const adminServer = require('../../apps/admin/dev.cjs');
+    adminServer.listen(8092, '127.0.0.1');
+    await once(adminServer, 'listening');
+    servers.push(adminServer);
     const auth = app.get(api('./dist/auth').AuthService);
     const email = 'owner@example.test';
-    const owner = await auth.register({ email, displayName: 'Owner', password });
+    const owner = await auth.register({ email, displayName: 'Alex', password });
     await api('./dist/admin/security').provisionOwner(db, owner.userId, email, password);
     for (const name of ['Member', 'Staff'])
       await auth.register({ email: name.toLowerCase() + '@example.test', displayName: name, password });
@@ -138,7 +143,11 @@ async function run() {
       );
     }
     if (!unconfigured)
-      await consoleUi(browser, () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000)));
+      await consoleUi(
+        browser,
+        () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000)),
+        adminOnly ? () => db.migrate.latest() : null,
+      );
   } finally {
     http.providerRequest = savedRequest;
     await browser?.close();
@@ -150,7 +159,7 @@ async function run() {
   }
 }
 
-async function consoleUi(browser, tick) {
+async function consoleUi(browser, tick, upgrade) {
   const errors = [];
   const p = await isolatedPage(browser, { viewport: { width: 1360, height: 960 } });
   p.setDefaultTimeout(6000);
@@ -162,6 +171,19 @@ async function consoleUi(browser, tick) {
   await p.goto('http://127.0.0.1:8092/');
   const click = async (name) => p.getByRole('button', { name, exact: true }).first().click();
   const label = (name) => p.getByLabel(name, { exact: true });
+  const navigate = async (name) => {
+    const item = name === 'AI Engine' ? 'Overview' : name === 'Overview' ? 'Service overview' : name;
+    if (p.viewportSize().width <= 780) await click('Navigation');
+    await p.locator('#navigation').getByRole('link', { name: item, exact: true }).click();
+  };
+  const account = p.locator('#accountButton');
+  const logout = async (width) => {
+    assert.equal(await p.getByRole('button', { name: 'Sign out' }).count(), 0);
+    await account.click();
+    await snapshot(p, 'Menu-' + width);
+    await click('Sign out');
+    await label('Email address').waitFor();
+  };
   const view = async (name, width = 1360) => {
     await p.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
     await p.waitForTimeout(170);
@@ -173,7 +195,73 @@ async function consoleUi(browser, tick) {
   try {
     await label('Email address').fill('owner@example.test');
     await label('Password').fill(password);
+    const onceFailure = (path, status, json) =>
+      p.route(
+        apiUrl + path,
+        async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, status, json });
+        },
+        { times: 1 },
+      );
+    await onceFailure('/admin/ai', 500, { error: { message: 'Unable to complete the request.' } });
     await click('Sign in');
+    await p.getByText(/Check that the API is up to date/).waitFor();
+    await navigate('Model Routing');
+    await p.locator('.ai-grid').waitFor();
+    const urls = await p.locator('#navigation a').evaluateAll((links) => links.map((a) => a.href));
+    for (const url of [...urls, webOrigins[1] + '/ai']) {
+      const response = await p.request.get(url);
+      assert.equal(response.status(), 200, url);
+      assert.match(response.headers()['content-type'], /text\/html/);
+    }
+    assert.equal((await p.request.get(webOrigins[1] + '/missing.js')).status(), 404);
+    assert.equal(await p.locator('#toast').innerText(), '');
+    assert.equal(new URL(p.url()).pathname, '/model-routing');
+    if (upgrade) {
+      await p.getByText('AI Engine is read-only').waitFor();
+      assert.equal(await p.getByRole('button', { name: 'Save route' }).count(), 0);
+      await snapshot(p, 'Engine-Upgrade');
+      await upgrade();
+      await click('Check again');
+      await p.getByRole('button', { name: 'Save route' }).waitFor();
+    }
+    await p.reload();
+    await p.locator('.ai-grid').waitFor();
+    await onceFailure('/admin/ai', 200, { providers: [], routes: {} });
+    await navigate('Model Library');
+    await p.getByText(/Restart the API/).waitFor();
+    await click('Reload');
+    await p.locator('.ai-page').waitFor();
+    await p.goBack();
+    await p.locator('.ai-grid').waitFor();
+    await p.goForward();
+    await p.locator('.ai-page').waitFor();
+    assert.equal(new URL(p.url()).pathname, '/model-library');
+    await onceFailure('/admin/ai/requests', 503, { error: { message: 'Unavailable' } });
+    await p.goto('http://127.0.0.1:8092/#ai');
+    await p.getByText(/Recent requests couldn’t load/).waitFor();
+    await p.locator('.ai-stats').waitFor();
+    await click('Reload activity');
+    await p.locator('.ai-stats').waitFor();
+    assert.equal(p.url(), 'http://127.0.0.1:8092/');
+    await p.goto('http://127.0.0.1:8092/#users');
+    await view('Users');
+    await p.setViewportSize({ width: 820, height: 844 });
+    await snapshot(p, 'Workspace-Users-820');
+    await p.setViewportSize({ width: 1360, height: 960 });
+    assert.equal(new URL(p.url()).pathname, '/users');
+    await account.click();
+    await p.keyboard.press('Escape');
+    assert.equal(await account.getAttribute('aria-expanded'), 'false');
+    await account.click();
+    await p.locator('#main h1').click();
+    assert.equal(await account.getAttribute('aria-expanded'), 'false');
+    await account.click();
+    await p.locator('#accountMenu a').click();
+    await view('System Settings');
+    assert.equal(new URL(p.url()).pathname, '/system');
+    await navigate('Overview');
     await view('Overview');
     const nav = [
       'Users',
@@ -186,7 +274,7 @@ async function consoleUi(browser, tick) {
       'Audit Logs',
     ];
     for (const name of nav) {
-      await p.getByRole('link', { name, exact: true }).click();
+      await navigate(name);
       await view(name);
       if (name === 'Users') {
         await p.locator('tr').filter({ hasText: 'staff@example.test' }).getByRole('button').click();
@@ -242,7 +330,7 @@ async function consoleUi(browser, tick) {
         await click('Configure model');
         await click('Settings');
         await click('Close');
-        await click('Providers');
+        await navigate('Providers');
         await click('Send test prompt');
         await label('Prompt').fill('Interface contract verification');
         await click('Send prompt');
@@ -264,7 +352,7 @@ async function consoleUi(browser, tick) {
         await click('Save changes');
         await p.getByRole('heading', { name: 'InferHub' }).waitFor();
         await shot('Providers');
-        await click('Model Library');
+        await navigate('Model Library');
         for (const id of ['local/chat', 'local/backup']) {
           await click('+ Add model');
           await p.locator('#modelVendor').selectOption('inferhub');
@@ -283,7 +371,7 @@ async function consoleUi(browser, tick) {
         }
         await label('Provider').selectOption('');
         await shot('Library');
-        await click('Model Routing');
+        await navigate('Model Routing');
         const choose = async (term) => {
           await label('Search models').fill(term);
           await click('Select');
@@ -322,7 +410,7 @@ async function consoleUi(browser, tick) {
         await click('Simulate');
         await p.getByText(/→ fallback/).waitFor();
         await click('Close');
-        await click('Playground');
+        await navigate('Playground');
         await click('+ Select model');
         await choose('isolated-model');
         await click('+ Select model');
@@ -339,7 +427,7 @@ async function consoleUi(browser, tick) {
         await click('Execution trace');
         await p.locator('dialog .ai-trace').waitFor();
         await click('Close');
-        await click('Request Logs');
+        await navigate('Request Logs');
         await p.locator('.ai-log').first().waitFor();
         assert.equal(await p.locator('.ai-log[open]').count(), 0);
         await shot('Logs');
@@ -352,25 +440,37 @@ async function consoleUi(browser, tick) {
         const csv = fs.readFileSync(await file.path(), 'utf8');
         assert.match(csv, /PROVIDER_SATURATED/);
         assert.doesNotMatch(csv, /Isolated transport reply|Capacity test|Interface contract verification/);
-        await click('Usage & Costs');
+        await navigate('Usage & Costs');
         await p.locator('#group').selectOption('date');
         await click('Apply');
         await shot('Costs');
-        await click('Overview');
+        await navigate('AI Engine');
         await shot('Overview');
+        await p.setViewportSize({ width: 820, height: 844 });
+        assert.equal(
+          await p.locator('.ai-page table').evaluate((table) => getComputedStyle(table).display),
+          'block',
+        );
+        await p.setViewportSize({ width: 1360, height: 720 });
+        await account.click();
+        await snapshot(p, 'Menu-Short');
+        await p.keyboard.press('Escape');
         await p.setViewportSize({ width: 390, height: 844 });
-        await p.locator('.ai-account').getByRole('button', { name: 'Sign out' }).click();
+        await click('Navigation');
+        await snapshot(p, 'Navigation-390');
+        await p.keyboard.press('Escape');
+        await logout(390);
         await label('Email address').fill('owner@example.test');
         await label('Password').fill(password);
         await click('Sign in');
         await p.setViewportSize({ width: 1360, height: 960 });
         await ready();
-        await p.locator('.sidebar-bottom').getByRole('button', { name: 'Sign out' }).click();
+        await logout(1360);
         await label('Email address').fill('owner@example.test');
         await label('Password').fill(password);
         await click('Sign in');
         await ready();
-        await p.getByRole('link', { name: '← Admin console' }).click();
+        await navigate('Overview');
         await view('Overview');
       }
       if (name === 'Topics & Sources') {
@@ -422,10 +522,10 @@ async function consoleUi(browser, tick) {
     }
     await p.setViewportSize({ width: 375, height: 844 });
     for (const name of ['Overview', ...nav]) {
-      await p.getByRole('combobox', { name: 'Management' }).selectOption({ label: name });
+      await navigate(name);
       await view(name, 375);
     }
-    await p.getByRole('button', { name: 'Sign out', exact: true }).last().click();
+    await logout(375);
     await label('Email address').waitFor();
     assert.deepEqual(errors, []);
   } catch (e) {
