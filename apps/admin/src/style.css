@@ -1240,3 +1240,43 @@ h2 {
 .bids input[type='checkbox'] {
   flex-shrink: 0;
 }
+
+.audit-history .td-sub {
+  max-width: none;
+  font-size: 12px;
+  white-space: normal;
+  line-height: 1.5;
+}
+.audit-probe {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.audit-probe .wraptext {
+  min-width: 0;
+  flex: 1 1 150px;
+}
+.audit-probe.failed .td-title {
+  color: var(--bad);
+}
+.audit-probe.passed .td-title {
+  color: var(--good);
+}
+@container (min-width: 761px) {
+  .audit-history .table {
+    table-layout: fixed;
+    line-height: 1.45;
+  }
+  .audit-history th:nth-child(1) {
+    width: 17%;
+  }
+  .audit-history th:nth-child(2) {
+    width: 21%;
+  }
+  .audit-history th:nth-child(3),
+  .audit-history th:nth-child(4) {
+    width: 15%;
+  }
+}

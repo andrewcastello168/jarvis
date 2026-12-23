@@ -2,6 +2,7 @@ import { providerRequest, retryAfter } from '../discovery/http';
 import { endpointUrl } from '../discovery/urls';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
+import { catalogHints, validationHint } from './inferhub';
 import { inferhubBids } from './bids';
 import {
   AiFailure,
@@ -244,11 +245,13 @@ export class InferHubProvider implements AiProvider {
         }),
       };
       const started = Date.now();
-      const record = (decision: string, status?: number) =>
+      const record = (decision: string, status?: number, hint?: string, settings?: string) =>
         request.onExchange?.({
           latency: Date.now() - started,
           status,
           decision,
+          ...(hint && { hint }),
+          ...(settings && { settings }),
           bid:
             this.key === 'inferhub'
               ? {
@@ -281,6 +284,25 @@ export class InferHubProvider implements AiProvider {
       const error = result.success ? result.data.error : undefined;
       const code = error?.code || error?.error_class;
       const conflict = error?.code && error.error_class && error.code !== error.error_class;
+      // A validation error can be a list of field issues instead of an OpenAI error.
+      // HTTP status alone is not evidence of zero charges. Do not retry, rebid or fall back.
+      if (response.status === 422 && this.key === 'inferhub') {
+        const ambiguous = hasBillingEvidence(payload) || conflict;
+        const hint = ambiguous
+          ? 'HTTP 422 · Conflicting response or possible usage. Verify the charge before sending again.'
+          : validationHint(payload);
+        // Only include typed, non-content options. The saved configuration may
+        // differ from the effective options sent after route and catalog limits.
+        const settings = [
+          model.outputParameter + '=' + model.maxOutputTokens,
+          'stream=' + stream,
+          this.options.temperature !== undefined && 'temperature=' + this.options.temperature,
+          stream && model.streamUsageOption && 'stream_options.include_usage=true',
+          structured && 'response_format=json_schema',
+        ].filter(Boolean).join(' · ');
+        record(ambiguous || !result.success ? 'uncertain' : 'refused', response.status, hint, settings);
+        throw new AiFailure(ambiguous ? 'INVALID_PROVIDER_RESPONSE' : 'PROVIDER_REJECTED', false, hint);
+      }
       // Never replay a refusal that also carries usage, output, or contradictory instructions.
       if (
         hasBillingEvidence(payload) ||
@@ -332,13 +354,33 @@ export class InferHubProvider implements AiProvider {
         }
         continue;
       }
+      const failure = normalizeError(response.status, code);
+      if (inferhub && failure.code === 'PROVIDER_RATE_LIMITED' && hint && waitMs !== undefined && waitMs > 0) {
+        const advice = `Rate limited. The provider requested a wait of ${Math.ceil(waitMs / 1000)} seconds.`;
+        record('refused', response.status, advice);
+        throw new AiFailure(failure.code, failure.unbilled, advice);
+      }
       record('refused', response.status);
-      throw normalizeError(response.status, code);
+      throw failure;
     }
   }
 
   async complete(request: CompletionRequest, signal: AbortSignal): Promise<CompletionResponse> {
     const json = await readJson(await this.chat(request, false, signal));
+    // Some gateways place a refusal in a successful HTTP envelope. The request
+    // was accepted, so even a recognizable error cannot authorize a replay.
+    const embedded = providerError.safeParse(json);
+    if (this.key === 'inferhub' && embedded.success) {
+      const { code, error_class } = embedded.data.error;
+      const failure = normalizeError(0, code || error_class);
+      if (
+        hasBillingEvidence(json) ||
+        (code && error_class && code !== error_class) ||
+        failure.code === 'PROVIDER_UNAVAILABLE'
+      )
+        throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+      throw new AiFailure(failure.code);
+    }
     const result = z
       .object({
         choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
@@ -437,26 +479,38 @@ export class InferHubProvider implements AiProvider {
           await response.body?.cancel().catch(() => {});
           throw normalizeError(response.status);
         }
+        const raw = await readJson(response);
         const result = z
           .object({
             data: z
               .array(
-                z.object({
-                  id: z.string().min(1).max(160),
-                  pricing: z
-                    .object({
-                      input_usd_per_million: z.number().nonnegative().max(100000),
-                      output_usd_per_million: z.number().nonnegative().max(100000),
-                    })
-                    .optional()
-                    .catch(undefined),
-                }),
+                z
+                  .object({
+                    id: z.string().min(1).max(160),
+                    pricing: z
+                      .object({
+                        input_usd_per_million: z.number().nonnegative().max(100000),
+                        output_usd_per_million: z.number().nonnegative().max(100000),
+                      })
+                      .optional()
+                      .catch(undefined),
+                  })
+                  .passthrough(),
               )
               .max(10000),
           })
-          .safeParse(await readJson(response));
+          .safeParse(raw);
         if (!result.success) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
-        return result.data.data.filter((item) => !this.token || !item.id.includes(this.token));
+        return result.data.data
+          .filter((item) => !this.token || !item.id.includes(this.token))
+          .map((item) => {
+            const hints = this.key === 'inferhub' ? catalogHints(item) : undefined;
+            return {
+              id: item.id,
+              ...(item.pricing && { pricing: item.pricing }),
+              ...(hints && { hints }),
+            };
+          });
       } catch (error) {
         if (signal.aborted) throw signal.reason;
         if (error instanceof AiFailure && error.code !== 'PROVIDER_UNAVAILABLE') throw error;

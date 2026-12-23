@@ -203,12 +203,14 @@ const api = async <T>(
     return api(path, method, body, false, signal);
   }
   const data = res.status === 204 ? {} : await res.json().catch(() => null);
-  if (!res.ok || !data)
-    throw Error(
+  if (!res.ok || !data) {
+    const error = Error(
       data?.error?.fields?.map((f: { path: string; message: string }) => f.path + ' · ' + f.message).join(' · ') ||
         data?.error?.message ||
         'The API is unavailable. Check your connection.',
     );
+    throw Object.assign(error, { traceId: data?.error?.traceId });
+  }
   return data;
 };
 async function authenticate(action: string, body: object) {
@@ -738,6 +740,44 @@ function integration(data: Integration) {
     )
   );
 }
+function auditDetails(log: Audit) {
+  const detail = log.detail as {
+    models?: string[];
+    enabled?: boolean;
+    rotated?: boolean;
+    result?: string;
+    request_id?: string;
+    trace_id?: string;
+    error_code?: string;
+    model?: string;
+    responded_by?: string;
+  };
+  if (log.action === 'provider.checked' && detail.result === 'success')
+    return subtitle('Catalog checked', 'Inference was not tested');
+  if (log.action === 'provider.updated' && detail.result === 'success' && Array.isArray(detail.models)) {
+    const status = [detail.enabled ? 'Enabled' : 'Disabled', detail.rotated ? 'Credential updated' : '']
+      .filter(Boolean)
+      .join(' · ');
+    return subtitle(status, detail.models.join(' · ') || 'No models configured');
+  }
+  if (log.action !== 'provider.prompt' && log.action !== 'route.prompt') return summary(log.detail);
+  const result =
+    detail.result === 'success'
+      ? detail.request_id
+        ? 'Inference passed'
+        : 'Authorized · outcome not recorded'
+      : detail.result === 'started'
+        ? 'Test started'
+        : detail.result === 'failed'
+          ? 'Test failed'
+          : detail.result;
+  const text = [detail.responded_by || detail.model, detail.error_code?.toLowerCase().replaceAll('_', ' ')]
+    .filter(Boolean)
+    .join(' · ');
+  const trace = detail.trace_id ? btn('Trace', 'audit-trace', detail.trace_id, 'secondary sm') : '';
+  const tone = detail.result === 'failed' ? 'failed' : detail.result === 'success' && detail.request_id ? 'passed' : '';
+  return `<div class="audit-probe ${tone}">${subtitle(result, text)}${trace}</div>`;
+}
 function summary(details: object): string {
   return (
     Object.entries(details)
@@ -780,6 +820,7 @@ async function content() {
         card(
           'Activity history',
           tools('Search actor, action or target') +
+            '<div class="audit-history">' +
             table(
               ['Time', 'Actor', 'Action', 'Target', 'Details'],
               logs
@@ -789,9 +830,10 @@ async function content() {
                   esc(x.email || x.actor_id),
                   esc(x.action.replace(/[._]/g, ' ')),
                   esc(x.target),
-                  summary(x.detail),
+                  auditDetails(x),
                 ]),
             ) +
+            '</div>' +
             pager(logs.length),
         )
       );
@@ -983,6 +1025,7 @@ const ai = AIEngine({
   tab: (i) => navigate(engineLinks[i][0]),
 });
 async function action(name: string, value: string) {
+  if (page === 'audit' && name === 'audit-trace') return ai.openTrace(value);
   if (page === 'ai') {
     if (name.startsWith('ai-')) return ai.action(name.slice(3), value);
     if (name === 'close' && !ai.close()) return;

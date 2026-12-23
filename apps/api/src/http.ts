@@ -3,8 +3,8 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 
 export class ApiError extends HttpException {
-  constructor(status: number, code: string, message: string, fields?: { path: string; message: string }[]) {
-    super({ code, message, ...(fields ? { fields } : {}) }, status);
+  constructor(status: number, code: string, message: string, fields?: { path: string; message: string }[], traceId?: string) {
+    super({ code, message, ...(fields ? { fields } : {}), ...(traceId && { traceId }) }, status);
   }
 }
 

@@ -72,8 +72,22 @@ async function run() {
   const savedFetch = global.fetch;
   global.fetch = async (url, init) => {
     if (String(url).startsWith('https://api.inferhub.dev/')) {
-      assert.equal(url, 'https://api.inferhub.dev/v1/models');
-      return Response.json({ data: [{ id: bareId }, { id: 'ag/gemini-3.8-flash-high' }] });
+      if (url.endsWith('/models'))
+        return Response.json({
+          data: [
+            { id: bareId, owned_by: 'alias' },
+            { id: 'ag/gemini-3.8-flash-high', output_modality: 'text' },
+          ],
+        });
+      assert.equal(url, 'https://api.inferhub.dev/v1/chat/completions');
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, bareId);
+      return Response.json(
+        {
+          detail: [{ loc: ['body', 'model'], input: body.messages, msg: 'Private validation message' }],
+        },
+        { status: 422 },
+      );
     }
     return savedFetch(url, init);
   };
@@ -382,6 +396,45 @@ async function consoleUi(browser, tick, upgrade) {
         const savedEntry = p.locator('.ai-entry').filter({ has: p.getByText(bareId, { exact: true }) });
         await savedEntry.getByRole('button', { name: 'Settings' }).waitFor();
         await snapshot(p, 'InferHub-Saved');
+        await savedEntry.getByText(/Alias · availability/).waitFor();
+        await savedEntry.locator('[data-action=ai-test]').click();
+        await label('Prompt').fill('Interface contract verification');
+        await click('Send prompt');
+        await p
+          .locator('#reply')
+          .getByText(/HTTP 422 · model rejected/)
+          .waitFor();
+        await p
+          .locator('#probeModel')
+          .getByText(/Request rejected/)
+          .waitFor();
+        assert.doesNotMatch(await p.locator('#reply').innerText(), /Private validation message/);
+        await shot('Validation');
+        await click('Execution trace');
+        await p
+          .locator('dialog .ai-trace')
+          .getByText(/HTTP 422 · model rejected/)
+          .waitFor();
+        await p.locator('dialog .ai-trace').getByText(/Sent max_tokens=1024 · stream=false/).waitFor();
+        await shot('Validation-Trace');
+        await click('Close');
+        await navigate('Audit Logs');
+        const rejection = p.locator('tr').filter({ hasText: 'provider rejected' }).first();
+        await rejection.getByText('Test failed', { exact: true }).waitFor();
+        await p.getByText('Catalog checked', { exact: true }).first().waitFor();
+        await snapshot(p, 'Audit-Outcome');
+        await p.setViewportSize({ width: 390, height: 844 });
+        await snapshot(p, 'Audit-Outcome-Mobile');
+        await rejection.getByRole('button', { name: 'Trace' }).click();
+        await p
+          .locator('dialog .ai-trace')
+          .getByText(/Budget held/)
+          .waitFor();
+        await snapshot(p, 'Audit-Trace-Mobile');
+        await click('Close');
+        await p.setViewportSize({ width: 1360, height: 960 });
+        await navigate('Model Library');
+        await ready();
         await p.locator('#libraryQuery').fill('');
         for (const id of ['local/chat', 'local/backup']) {
           await click('+ Add model');

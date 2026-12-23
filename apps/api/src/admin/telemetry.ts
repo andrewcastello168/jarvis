@@ -75,7 +75,8 @@ export async function activity(db: Knex, raw: unknown, aggregate = false) {
       count(*) filter(where input_tokens is null or output_tokens is null) as missing,
       sum(charged_micros) filter(where cost_kind='confirmed') as reported,
       sum(charged_micros) filter(where cost_kind='estimated') as estimated,
-      sum(charged_micros) filter(where cost_kind in ('reserved','held')) as held`),
+      sum(charged_micros) filter(where cost_kind='held') as held,
+      sum(charged_micros) filter(where cost_kind='reserved') as pending`),
       )
       .groupByRaw('1,2')
       .orderBy(f.group === 'date' ? 'label' : 'attempts', 'desc');

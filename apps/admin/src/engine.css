@@ -651,3 +651,56 @@
     min-width: fit-content;
   }
 }
+.ai-failure {
+  display: grid;
+  white-space: normal;
+  justify-items: start;
+  gap: 8px;
+  padding: 14px 16px;
+  margin-top: 12px;
+  background: var(--panel2);
+  border-left: 3px solid var(--bad);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.ai-failure p,
+.ai-trace p {
+  margin: 0;
+  line-height: 1.5;
+}
+#probeModel {
+  margin-bottom: 18px;
+}
+.ai-failure.has-trace-hint:has(details[open]) > p {
+  display: none;
+}
+.ai-failure details {
+  min-width: 0;
+  width: 100%;
+}
+.ai-failure summary {
+  cursor: pointer;
+}
+.ai-trace {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ai-trace small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.55;
+  margin-top: 5px;
+}
+.ai-trace .ai-warn {
+  color: var(--warn);
+  margin: 10px 0;
+}
+.ai-failure .ai-trace {
+  background: transparent;
+  margin: 8px 0;
+  color: var(--text);
+}
+.ai-failure .ai-trace .ai-panel {
+  margin: 10px 0;
+  padding: 12px;
+}
