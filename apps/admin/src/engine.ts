@@ -1,4 +1,9 @@
 import { esc, btn, field, select, notice, when, pair, actions, tick, fmt, options, subtitle, table } from './ui.js';
+const pricingLabels = { standard: 'Standard · No bid', fixed: 'Fixed bid', automatic: 'Automatic bid' };
+type PricingMode = keyof typeof pricingLabels;
+const pricingMode = (m: Model): PricingMode =>
+  m.providerPricing ? 'standard' : m.adaptiveBidding ? 'automatic' : 'fixed';
+
 type Model = {
   id: string;
   name: string;
@@ -14,6 +19,7 @@ type Model = {
   outputMicrosPerMillion: number;
   cachedMicrosPerMillion?: number;
   adaptiveBidding?: boolean;
+  providerPricing?: boolean;
 };
 export type TestResult = { testedAt: string | null; testOk: boolean | null };
 type ProviderOptions = {
@@ -46,6 +52,8 @@ type Log = {
     status?: number;
     decision: string;
     hint?: string;
+    pricing?: PricingMode;
+    stream?: boolean;
     settings?: string;
     bid?: Pick<Model, 'inputMicrosPerMillion' | 'outputMicrosPerMillion'>;
   }[];
@@ -88,6 +96,7 @@ export type Engine = {
   migrationRequired?: boolean;
   providers: Vendor[];
   vendors: string[];
+  supportsProviderPricing?: boolean;
   inferhubBidDefaults?: Pick<Model, 'inputMicrosPerMillion' | 'outputMicrosPerMillion'>;
   bases: Record<string, string>;
   effective: Record<
@@ -256,7 +265,12 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
           ref,
           used: used.get(ref) ?? [],
           search: [id, m?.name, v.key, v.name].join(' ').toLowerCase(),
-          estimate: m ? (m.inputMicrosPerMillion * 1000 + m.outputMicrosPerMillion * 250) / 1e6 : undefined,
+          estimate:
+            m && !m.providerPricing
+              ? (m.inputMicrosPerMillion * 1000 + m.outputMicrosPerMillion * 250) / 1e6
+              : m && typeof v.prices[id]?.input === 'number'
+                ? v.prices[id].input * 1000 + v.prices[id].output * 250
+                : undefined,
         };
       });
     });
@@ -301,13 +315,19 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
   }
   function price(e: Entry) {
     if (!e.m) return catalogPrice(e);
+    if (e.m.providerPricing)
+      return (
+        muted(pricingLabels.standard) +
+        catalogPrice(e) +
+        (e.estimate != null ? muted('Catalog estimate ' + usd(e.estimate)) : '')
+      );
     const rate = (v: number) =>
       '$' + (v / 1e6).toLocaleString('en-US', { maximumFractionDigits: 6, minimumFractionDigits: 2 });
     const cap = e.v.key === 'inferhub';
     return (
       (e.v.prices[e.id] ? catalogPrice(e) : '') +
       muted(
-        (cap ? 'Bid cap ' : 'Configured ') +
+        (cap ? (e.m.adaptiveBidding ? 'Automatic bid · Max ' : 'Fixed bid ') : 'Configured ') +
           rate(e.m.inputMicrosPerMillion) +
           ' / ' +
           rate(e.m.outputMicrosPerMillion) +
@@ -647,11 +667,11 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
     );
   }
 
-  function priceSummary(input: number, output: number) {
-    const usd = (value: number) =>
-      '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
-    return 'Price limits · ' + usd(input) + ' input / ' + usd(output) + ' output per 1M tokens';
-  }
+  const pricingHelp = {
+    standard: 'InferHub sets the price. No bid limits are sent. Charges can exceed the local budget reservation.',
+    fixed: 'Send these limits on every request. Lower limits may reduce availability.',
+    automatic: 'Start at 5% of each limit. Raise only after an explicit low-bid refusal, never on a capacity error.',
+  };
 
   function modelPricing(i: number, vendor: string, m?: Model) {
     const defaults = engine().inferhubBidDefaults;
@@ -672,43 +692,23 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
           'required min="0.000001" max="1000" step="0.000001"',
         ),
       );
-    const limits = m ?? defaults;
-    const input = limits.inputMicrosPerMillion / 1e6;
-    const output = limits.outputMicrosPerMillion / 1e6;
-    const attrs = 'required min="0.000001" max="1000" step="0.000001"';
+    const limits = m && !m.providerPricing ? m : defaults;
+    const standard = engine().supportsProviderPricing;
+    const mode = m ? pricingMode(m) : standard ? 'standard' : 'automatic';
+    const attrs = 'required min="0.000001" max="1000" step="0.000001"' + (mode === 'standard' ? ' disabled' : '');
+    const choices = Object.entries(pricingLabels).filter(([key]) => key !== 'standard' || standard);
     return (
       '<div class="bids">' +
-      tick(i + '-adaptiveBidding', 'Start low and raise only if needed', m ? !!m.adaptiveBidding : true) +
-      '<details><summary>' +
-      priceSummary(input, output) +
-      '</summary>' +
-      '<p>With automatic bidding, JARVIS raises the offer only if the price is too low. Turn it off to bid these limits immediately.</p>' +
+      select(i + '-pricing', 'InferHub pricing', choices, mode) +
+      '<p aria-live="polite">' + pricingHelp[mode] + '</p>' +
+      '<div class="bid-limits"' + (mode === 'standard' ? ' hidden' : '') + '>' +
       pair(
-        field(i + '-inputMicrosPerMillion', 'Max input · USD / 1M', input, 'number', attrs),
-        field(i + '-outputMicrosPerMillion', 'Max output · USD / 1M', output, 'number', attrs),
+        field(i + '-inputMicrosPerMillion', 'Max input · USD / 1M', limits.inputMicrosPerMillion / 1e6, 'number', attrs),
+        field(i + '-outputMicrosPerMillion', 'Max output · USD / 1M', limits.outputMicrosPerMillion / 1e6, 'number', attrs),
       ) +
-      '</details></div>'
+      '</div></div>'
     );
   }
-  editor.addEventListener('input', (e) => {
-    if (!(e.target instanceof HTMLInputElement)) return;
-    const details = e.target.closest<HTMLDetailsElement>('.bids details');
-    if (!details) return;
-    const [input, output] = details.querySelectorAll<HTMLInputElement>('input');
-    details.querySelector('summary')!.textContent =
-      input.validity.valid && output.validity.valid
-        ? priceSummary(input.valueAsNumber, output.valueAsNumber)
-        : 'Check price limits';
-  });
-  editor.addEventListener(
-    'invalid',
-    (e) => {
-      if (!(e.target instanceof HTMLInputElement)) return;
-      const details = e.target.closest<HTMLDetailsElement>('.bids details');
-      if (details) details.open = true;
-    },
-    true,
-  );
 
   function attachCatalog(input: HTMLInputElement) {
     const pop = get('modelOptions');
@@ -728,6 +728,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       input.setAttribute('aria-expanded', 'false');
       input.removeAttribute('aria-activedescendant');
     };
+    const useProviderPricing = () => get('0-pricing')?.value === 'standard';
     function quote() {
       const v = currentVendor();
       const chosen = byKey(v.key + '|' + input.value.trim());
@@ -736,7 +737,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       const calc = a * 1000 + b * 250;
       preview.innerHTML =
         (chosen ? catalogInfo(chosen) + catalogPrice(chosen) : muted('Catalog price unavailable')) +
-        (a > 0 && b > 0
+        (!useProviderPricing() && a > 0 && b > 0
           ? muted((cap ? 'At bid limits ' : 'Estimate ') + usd(calc) + ' for 1,000 in + 250 out · excluding fees')
           : '');
     }
@@ -764,7 +765,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       input.removeAttribute('aria-activedescendant');
       const rates = ['input', 'output'].map((k) => Number(get('0-' + k + 'MicrosPerMillion').value));
       const limit =
-        v.key === 'inferhub' && rates.every((n) => n > 0)
+        v.key === 'inferhub' && !useProviderPricing() && rates.every((n) => n > 0)
           ? muted('At bid limits ' + usd(rates[0] * 1000 + rates[1] * 250) + ' · 1,000 in + 250 out')
           : '';
       pop.innerHTML =
@@ -790,7 +791,16 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
     input.placeholder = 'Search or enter a model ID';
     closeList();
     quote();
-    editor.querySelector<HTMLElement>('[data-pricing]')!.oninput = quote;
+    const pricing = editor.querySelector<HTMLElement>('[data-pricing]')!;
+    pricing.oninput = quote;
+    pricing.onchange = (event) => {
+      if (!(event.target instanceof HTMLSelectElement)) return;
+      const limits = pricing.querySelector<HTMLElement>('.bid-limits')!;
+      limits.hidden = useProviderPricing();
+      for (const field of limits.querySelectorAll('input')) field.disabled = limits.hidden;
+      pricing.querySelector('p')!.textContent = pricingHelp[event.target.value as PricingMode];
+      quote();
+    };
     if (input.readOnly) {
       get('syncCatalog')?.remove();
       return;
@@ -887,13 +897,13 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         'required maxlength="160" pattern="[a-zA-Z0-9][a-zA-Z0-9._\\/\\-]*"',
       ) +
       '<div id="modelOptions" role="listbox" aria-label="Available models" hidden></div></div><div id="modelPrice"></div>' +
-      pair(
-        input('maxInputTokens', 'Input limit', m?.maxInputTokens ?? 8192, 256, 32768),
-        input('maxOutputTokens', 'Output limit', m?.maxOutputTokens ?? 1024, 64, 8192),
-      ) +
       '<div data-pricing>' +
       modelPricing(i, vendor, m) +
       '</div>' +
+      pair(
+        input('maxInputTokens', 'Max input tokens', m?.maxInputTokens ?? 8192, 256, 32768),
+        input('maxOutputTokens', 'Max output tokens', m?.maxOutputTokens ?? 1024, 64, 8192),
+      ) +
       pair(
         input('timeoutMs', 'Timeout (ms)', m?.timeoutMs ?? 15000, 250, 120000),
         select(
@@ -906,7 +916,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
           m?.outputParameter || 'max_tokens',
         ),
       ) +
-      tick(i + '-streaming', 'Streaming chat', m?.streaming ?? false) +
+      tick(i + '-streaming', 'Streaming chat', m?.streaming ?? (vendor === 'inferhub')) +
       tick(i + '-structuredOutput', 'Structured output', m?.structuredOutput ?? false) +
       tick(i + '-streamUsageOption', 'Request stream usage', m?.streamUsageOption ?? false) +
       tick(i + '-enabled', 'Enabled', m?.enabled ?? true) +
@@ -1046,14 +1056,18 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
           model[name] = Number(data.get(i + name));
         if (!model.name) model.name = String(model.id).slice(0, 80);
         const bidding = vendor === 'inferhub' && !!engine().inferhubBidDefaults;
-        if (bidding) model.adaptiveBidding = data.has(i + 'adaptiveBidding');
-        for (const name of ['inputMicrosPerMillion', 'outputMicrosPerMillion']) {
-          const rate = Number(data.get(i + name));
-          model[name] = Math.round(rate * 1e6);
+        if (bidding && data.get(i + 'pricing') === 'standard') {
+          model.providerPricing = true;
+        } else {
+          if (bidding) model.adaptiveBidding = data.get(i + 'pricing') === 'automatic';
+          for (const name of ['inputMicrosPerMillion', 'outputMicrosPerMillion']) {
+            const rate = Number(data.get(i + name));
+            if (!Number.isFinite(rate) || rate <= 0) throw Error('Enter positive input and output prices.');
+            model[name] = Math.round(rate * 1e6);
+          }
+          if (m?.cachedMicrosPerMillion != null) model.cachedMicrosPerMillion = m.cachedMicrosPerMillion;
         }
         for (const name of ['streaming', 'structuredOutput', 'streamUsageOption']) model[name] = data.has(i + name);
-        const cached = p?.models.find((m) => m.id === model.id)?.cachedMicrosPerMillion;
-        if (cached != null) model.cachedMicrosPerMillion = cached;
 
         if (!m && p.models.some((row) => row.id === model.id))
           throw Error('This ID already exists. Open its settings in Model Library.');
@@ -1077,7 +1091,9 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       if (entry) get('0-name').value = entry.id.slice(0, 80);
     }
     get('modelVendor').onchange = () => {
-      editor.querySelector('[data-pricing]')!.innerHTML = modelPricing(0, get('modelVendor').value);
+      const selected = get('modelVendor').value;
+      editor.querySelector('[data-pricing]')!.innerHTML = modelPricing(0, selected);
+      editor.querySelector<HTMLInputElement>('[name="0-streaming"]')!.checked = selected === 'inferhub';
     };
     attachCatalog(get('0-id'));
   }
@@ -1141,11 +1157,22 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
     return `<div class="ai-failure" role="alert"><strong>${esc(name)}Test failed</strong>
       <p>${esc(message)}</p>${typeof traceId === 'string' ? button('Execution trace', 'trace', traceId) : ''}</div>`;
   }
+  function probeInfo(e: Entry) {
+    if (!e.m || e.v.key !== 'inferhub') return modelInfo(e);
+    const mode = pricingMode(e.m);
+    return (
+      '<div class="probe-info">' +
+      modelInfo(e) +
+      muted(pricingLabels[mode] + (e.m.streaming ? ' · Streaming' : ' · Non-streaming')) +
+      (mode === 'standard' ? muted('InferHub sets the price. This request has no bid cap.') : '') +
+      '</div>'
+    );
+  }
   function test(id: string) {
     drawer(
       'Test model',
       '<div id="probeModel">' +
-        modelInfo(byKey(id)!) +
+        probeInfo(byKey(id)!) +
         '</div>' +
         promptField('') +
         muted(costWarning) +
@@ -1167,7 +1194,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
             running = undefined;
             await refresh();
             const model = byKey(id);
-            if (reply.isConnected && model) get('probeModel').innerHTML = modelInfo(model);
+            if (reply.isConnected && model) get('probeModel').innerHTML = probeInfo(model);
           }
         }
       },
@@ -1199,7 +1226,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         : comparison
             .map(
               (id, i) =>
-                `<div class="ai-line">${byKey(id) ? modelInfo(byKey(id)!) : esc(id)}${button('Remove', 'uncompare', i)}</div>`,
+                `<div class="ai-line">${byKey(id) ? probeInfo(byKey(id)!) : esc(id)}${button('Remove', 'uncompare', i)}</div>`,
             )
             .join('') + (comparison.length < 4 ? button('+ Select model', 'compare') : '')
     }
@@ -1313,6 +1340,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
       x.hint ?? (x.status === 422 ? 'Provider rejected this request. The original log has no field details.' : '');
     return (
       muted((x.status ?? '—') + ' · ' + x.decision + ' · ' + x.latency + ' ms to headers' + bid) +
+      (x.pricing ? muted(pricingLabels[x.pricing] + (x.stream ? ' · Streaming' : ' · Non-streaming')) : '') +
       (x.settings ? muted('Sent ' + x.settings) : '') +
       (hint ? '<p class="ai-warn">' + esc(hint) + '</p>' : '')
     );
@@ -1393,6 +1421,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
         'Reported USD',
         'Estimated USD',
         'Billing',
+        'Pricing',
         'Access',
         'UTC',
       ],
@@ -1421,6 +1450,7 @@ export function AIEngine({ api, editor, drawer, refresh, notify, owner: isOwner,
             r.cost_kind === 'confirmed' ? usd(r.cost) : '',
             r.cost_kind === 'estimated' ? usd(r.cost) : '',
             r.cost_kind,
+            r.exchanges?.[0]?.pricing ?? '',
             r.access_mode,
             r.created_at,
           ]);

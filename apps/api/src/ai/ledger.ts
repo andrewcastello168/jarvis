@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import { standardReserveRates, type Bid } from './bids';
 import { topicPurposes, type AiConfig, type Model, type Purpose } from './config';
 import { AiFailure, type AiProvider, type Exchange, type TokenUsage } from './contracts';
 
@@ -16,7 +17,7 @@ function since(period: Period, now: Date) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), period === 'daily' ? now.getUTCDate() : 1));
 }
 
-function price(model: Model, input: number, output: number, minimum: number) {
+function price(model: Bid, input: number, output: number, minimum: number) {
   return Math.max(minimum, Math.ceil((input * model.inputMicrosPerMillion + output * model.outputMicrosPerMillion) / 1_000_000));
 }
 
@@ -47,7 +48,7 @@ export class AiLedger {
         await trx('jarvis_models').insert(models.map(model => ({
           provider_key: provider.key, model_id: model.id, name: model.name, enabled: model.enabled,
           capabilities: {
-            adaptiveBidding: model.adaptiveBidding,
+            providerPricing: model.providerPricing, adaptiveBidding: model.adaptiveBidding,
             streaming: model.streaming, structuredOutput: model.structuredOutput,
             streamUsageOption: model.streamUsageOption, outputParameter: model.outputParameter,
           },
@@ -90,9 +91,10 @@ export class AiLedger {
   }
 
   async reserve(userId: string, requestId: string, purpose: Purpose, provider: AiProvider, model: Model, access?: string,
-    trace?: { id: string; attempt: number; reason?: string; probeRoute?: string }) {
+    trace?: { id: string; attempt: number; reason?: string; probeRoute?: string }, catalogPrice?: { input: number; output: number }) {
     const minimum = provider.simulated ? 0 : 10;
-    const reserved = price(model, model.maxInputTokens, model.maxOutputTokens, minimum);
+    const rates = model.providerPricing ? standardReserveRates(catalogPrice) : model;
+    const reserved = price(rates, model.maxInputTokens, model.maxOutputTokens, minimum);
     return this.transaction(async trx => {
       const now = new Date();
       await this.closeExpired(trx, now);
@@ -169,7 +171,7 @@ export class AiLedger {
     } else if (failure?.unbilled) {
       chargedMicros = 0;
       costKind = 'none';
-    } else if (outcome === 'completed' && usage?.inputTokens !== undefined && usage.outputTokens !== undefined) {
+    } else if (!model.providerPricing && outcome === 'completed' && usage?.inputTokens !== undefined && usage.outputTokens !== undefined) {
       chargedMicros = price(model, usage.inputTokens, usage.outputTokens, minimum);
       costKind = 'estimated';
     }

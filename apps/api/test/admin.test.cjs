@@ -880,7 +880,7 @@ test('production rejects all isolated integration switches', () => {
   }
 });
 
-test('InferHub defaults are optional only with adaptive bids, with one reservation and settlement per prompt', async (t) => {
+test('InferHub adaptive bids can use default limits, with one reservation and settlement per prompt', async (t) => {
   const path = '/admin/ai/providers/inferhub';
   const model = {
     id: 'local/test',
@@ -919,9 +919,10 @@ test('InferHub defaults are optional only with adaptive bids, with one reservati
     assert.equal(Number(current.reserved_micros), 800);
     if (calls.length === 1 || calls.length > 3)
       return Response.json({ error: { code: 'no_provider_under_bid' } }, { status: 402 });
-    return Response.json({
-      choices: [{ message: { content: 'OK' } }],
-      usage: { prompt_tokens: 1000, completion_tokens: 100, ...(calls.length === 3 && { cost: '0.000013' }) },
+    assert.equal(JSON.parse(init.body).stream, true);
+    const usage = { prompt_tokens: 1000, completion_tokens: 100, ...(calls.length === 3 && { cost: '0.000013' }) };
+    return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: 'OK' } }], usage }) + '\n\ndata: [DONE]\n\n', {
+      headers: { 'content-type': 'text/event-stream' },
     });
   });
   const probe = (status = 200) =>
@@ -1401,4 +1402,105 @@ test('probe outcomes match the trace, honor refreshed model metadata and keep pr
   assert.equal(incompatible.error.code, 'MODEL_CAPABILITY');
   assert.equal(calls.length, 2);
   await request(user, route, 'PUT', { route: previous ?? 'inherit' });
+});
+
+test('Standard pricing persists, reserves budget and requires reported costs for probes, routes and chat', async (t) => {
+  const actor = await login('owner');
+  const path = '/admin/ai/providers/inferhub';
+  const routePath = '/admin/ai/routes/assistant_chat';
+  const previous = (await request(actor, '/admin/ai')).routes.assistant_chat;
+  const model = {
+    id: 'ag/gemini-3.8-flash-high',
+    name: 'Chat',
+    enabled: true,
+    streaming: true,
+    maxInputTokens: 8192,
+    maxOutputTokens: 1024,
+    timeoutMs: 15000,
+    providerPricing: true,
+  };
+  const payload = { enabled: true, name: 'InferHub', models: [model], key: secret() };
+  for (const invalid of [
+    { adaptiveBidding: true },
+    { inputMicrosPerMillion: 1234 },
+    { inputMicrosPerMillion: 1, outputMicrosPerMillion: 2 },
+    { providerPricing: false, inputMicrosPerMillion: 0, outputMicrosPerMillion: 0 },
+  ])
+    await request(actor, path, 'PUT', { ...payload, models: [{ ...model, ...invalid }] }, 400);
+  await request(actor, '/admin/ai/providers/openai', 'PUT', payload, 409);
+  await request(actor, path, 'PUT', payload);
+  const snapshot = async () => (await request(actor, '/admin/ai')).providers.find((p) => p.key === 'inferhub');
+  const persisted = (await snapshot()).models.find((m) => m.id === model.id);
+  assert.equal(persisted.providerPricing, true);
+  const save = (m) => request(actor, path, 'PUT', { name: 'InferHub', enabled: true, models: [m] });
+  await save(persisted);
+  await request(actor, routePath, 'PUT', {
+    route: {
+      provider: 'inferhub',
+      model: model.id,
+      fallbacks: [{ provider: 'openai', model: 'test-structured' }],
+    },
+  });
+  const calls = [];
+  let outcome = 'success';
+  const offers = { input_usd_per_million: 1, output_usd_per_million: 2 };
+  t.mock.method(global, 'fetch', async (url, init) => {
+    if (url.endsWith('/models')) return Response.json({ data: [{ id: model.id, pricing: offers }] });
+    const body = JSON.parse(init.body);
+    calls.push({ body, headers: init.headers });
+    if (outcome === 'capacity')
+      return Response.json(
+        { error: { type: 'no_capacity', source: 'inferhub', error_class: 'rate_limit' } },
+        { status: 503 },
+      );
+    const usage = { prompt_tokens: 9, completion_tokens: 122, ...(outcome === 'success' && { cost: 0.00001857 }) };
+    if (!body.stream) return Response.json({ choices: [{ message: { content: 'OK' } }], usage });
+    return new Response(
+      'data: ' + JSON.stringify({ choices: [{ delta: { content: 'OK' } }], usage }) + '\n\ndata: [DONE]\n\n',
+      {
+        headers: { 'content-type': 'text/event-stream' },
+      },
+    );
+  });
+  const probe = () => request(actor, path + '/prompt', 'POST', { model: model.id, prompt: 'test' });
+  const first = await probe();
+  assert.equal(first.text, 'OK');
+  assert.equal(calls[0].body.stream, true);
+  assert.equal(first.usage.costKind, 'confirmed');
+  assert.equal(first.usage.chargedMicros, 19);
+  const firstRow = await db('jarvis_token_usage').where({ request_id: first.requestId }).first();
+  assert.ok(Number(firstRow.reserved_micros) > 10);
+  assert.equal(firstRow.exchanges[0].pricing, 'standard');
+  assert.equal(firstRow.exchanges[0].bid, undefined);
+  await request(actor, path + '/test', 'POST', {});
+  outcome = 'missing cost';
+  const run = await app
+    .get(BrainService)
+    .chat(actor.userId, randomUUID(), [{ role: 'user', content: 'test' }], AbortSignal.timeout(3000));
+  const reply = await run.execute();
+  assert.equal(reply.usage.costKind, 'held');
+  assert.equal(reply.usage.chargedMicros, 10240);
+  outcome = 'capacity';
+  const version = (await request(actor, '/admin/ai')).version;
+  const failure = await request(actor, routePath + '/prompt', 'POST', { prompt: 'test', version }, 409);
+  assert.equal(failure.error.code, 'PROVIDER_SATURATED');
+  assert.match(failure.error.message, /no_capacity/);
+  const rows = await request(actor, '/admin/ai/requests?trace=' + failure.error.traceId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].cost_kind, 'held');
+  assert.equal(calls.length, 3);
+  for (const c of calls) {
+    assert.equal(c.body.model, model.id);
+    assert.deepEqual(Object.keys(c.headers).sort(), ['Authorization', 'Content-Type']);
+  }
+  outcome = 'success';
+  await save({ ...model, streaming: false });
+  await probe();
+  assert.equal(calls.at(-1).body.stream, false);
+  assert.equal(calls.at(-1).headers['x-max-input-price'], undefined);
+  await save({ ...model, providerPricing: false, inputMicrosPerMillion: 50000, outputMicrosPerMillion: 150000 });
+  await probe();
+  assert.equal(calls.at(-1).headers['x-max-input-price'], '0.050000');
+  assert.equal(calls.at(-1).headers['x-max-output-price'], '0.150000');
+  await request(actor, routePath, 'PUT', { route: previous ?? 'inherit' });
 });

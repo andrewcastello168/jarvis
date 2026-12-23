@@ -43,7 +43,8 @@ const providerInput = z.strictObject({
         },
         modelSchema.refine(
           (model) =>
-            model.inputMicrosPerMillion > 0 && model.outputMicrosPerMillion > 0 && !model.id.startsWith('mock/'),
+            !model.id.startsWith('mock/') &&
+            (model.providerPricing === true || (model.inputMicrosPerMillion > 0 && model.outputMicrosPerMillion > 0)),
         ),
       ),
     )
@@ -112,6 +113,7 @@ export class ProviderController {
       vendors: vendors.options,
       bases,
       inferhubBidDefaults,
+      supportsProviderPricing: true,
       purposes,
       effective: Object.fromEntries(
         purposes.map((purpose) => {
@@ -166,8 +168,8 @@ export class ProviderController {
   configure(@Req() req: AuthenticatedRequest, @Param('vendor') raw: string, @Body() body: unknown) {
     const vendor = validate(vendorId, raw);
     const input = validate(providerInput, body);
-    if (vendor !== 'inferhub' && input.models.some((model) => model.adaptiveBidding))
-      throw conflict('Automatic bidding is available only for InferHub.');
+    if (vendor !== 'inferhub' && input.models.some((model) => model.adaptiveBidding || model.providerPricing))
+      throw conflict('Standard pricing and automatic bids are available only for InferHub.');
     if (new Set(input.models.map((row) => row.id)).size !== input.models.length)
       throw conflict('Duplicate model ID. Edit the existing model in Model Library.');
     // InferHub publishes both single-segment IDs and upstream/model IDs.
@@ -245,6 +247,7 @@ export class ProviderController {
                 name: model.name,
                 enabled: model.enabled,
                 capabilities: {
+                  providerPricing: model.providerPricing,
                   adaptiveBidding: model.adaptiveBidding,
                   streaming: model.streaming,
                   structuredOutput: model.structuredOutput,
@@ -264,7 +267,12 @@ export class ProviderController {
             .merge();
         await tx('jarvis_system').increment('version');
       },
-      { models: input.models.map((row) => row.id), enabled: input.enabled, rotated: !!input.key },
+      {
+        models: input.models.map((row) => row.id),
+        ...(vendor === 'inferhub' && { standard_pricing: input.models.filter((m) => m.providerPricing).map((m) => m.id) }),
+        enabled: input.enabled,
+        rotated: !!input.key,
+      },
     );
   }
 

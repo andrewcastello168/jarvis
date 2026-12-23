@@ -19,3 +19,14 @@ export function inferhubBids(limit: Bid): Bid[] {
   }
   return bids;
 }
+
+// A local reservation for Standard mode, never a quote or a price sent on the wire.
+// Use higher published rates when available. A provider can charge above this reserve.
+export function standardReserveRates(quote?: { input: number; output: number }): Bid {
+  const rate = (usd: number | undefined, floor: number) =>
+    usd !== undefined && Number.isFinite(usd) ? Math.max(floor, Math.ceil(usd * 1_000_000)) : floor;
+  return {
+    inputMicrosPerMillion: rate(quote?.input, inferhubBidDefaults.inputMicrosPerMillion),
+    outputMicrosPerMillion: rate(quote?.output, inferhubBidDefaults.outputMicrosPerMillion),
+  };
+}

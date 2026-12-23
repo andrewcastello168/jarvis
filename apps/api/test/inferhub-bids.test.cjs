@@ -270,3 +270,117 @@ test('a rate limit inside HTTP 200 is diagnosed but cannot release funds or repl
     ['accepted'],
   );
 });
+
+test('Standard omits all four auction headers, with a real stream shape and no accepted bid', async () => {
+  const modelId = 'ag/gemini-3.8-flash-high';
+  const sent = [];
+  const frames = [
+    {
+      choices: [{ delta: { content: 'Hasil dari 1 + 1 adalah **2**.', role: 'assistant' }, finish_reason: null }],
+    },
+    { choices: [{ delta: {}, finish_reason: 'stop' }] },
+    {
+      choices: [],
+      usage: {
+        prompt_tokens: 9,
+        completion_tokens: 122,
+        completion_tokens_details: { reasoning_tokens: 111 },
+        total_tokens: 131,
+        cost: 0.00001857,
+      },
+    },
+  ];
+  const provider = new InferHubProvider('local-secret', async (url, init) => {
+    assert.equal(url, 'https://api.inferhub.dev/v1/chat/completions');
+    assert.deepEqual(init.headers, { Authorization: 'Bearer local-secret', 'Content-Type': 'application/json' });
+    sent.push(JSON.parse(init.body));
+    return new Response(
+      ':heartbeat\n\n' + frames.map((f) => 'data: ' + JSON.stringify(f) + '\n\n').join('') + 'data: [DONE]\n\n',
+      {
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      },
+    );
+  });
+  const messages = [{ role: 'user', content: 'Berapa 1+1?' }];
+  const exchanges = [];
+  const events = [];
+  for await (const event of provider.stream(
+    {
+      model: { ...model, id: modelId, maxOutputTokens: 1024, adaptiveBidding: false, providerPricing: true },
+      messages,
+      onExchange: (item) => exchanges.push(item),
+      onBidAccepted: () => assert.fail('unexpected bid'),
+    },
+    deadline(),
+  ))
+    events.push(event);
+  assert.deepEqual(sent, [{ model: modelId, messages, stream: true, max_tokens: 1024 }]);
+  assert.equal(exchanges[0].pricing, 'standard');
+  assert.equal(exchanges[0].bid, undefined);
+  assert.equal(events[0].text, 'Hasil dari 1 + 1 adalah **2**.');
+  assert.equal(events[1].usage.outputTokens, 122);
+  assert.equal(events[1].usage.confirmedMicros, 19);
+});
+
+test('InferHub no_capacity takes precedence over rate_limit and never rebids or authorizes fallback', async () => {
+  const error = {
+    type: 'no_capacity',
+    source: 'inferhub',
+    error_class: 'rate_limit',
+    message: 'private upstream text',
+  };
+  for (const providerPricing of [true, false]) {
+    for (const status of [503, 429, 200]) {
+      const exchanges = [];
+      const provider = new InferHubProvider('local', async () =>
+        Response.json({ error }, { status, headers: { 'Retry-After': '0' } }),
+      );
+      const input = {
+        ...request,
+        model: { ...model, providerPricing, adaptiveBidding: !providerPricing },
+        onExchange: (item) => exchanges.push(item),
+      };
+      await assert.rejects(attempt(provider, input), (err) => {
+        assert.equal(err.code, 'PROVIDER_SATURATED');
+        assert.equal(err.unbilled, false);
+        assert.match(err.adminHint, providerPricing ? /No bid limits/ : /Bid limits can narrow/);
+        assert.doesNotMatch(err.adminHint, /private upstream/);
+        return true;
+      });
+      assert.equal(exchanges.length, 1);
+      assert.equal(exchanges[0].bid === undefined, providerPricing);
+      if (status !== 200) assert.match(exchanges[0].hint, /no_capacity/);
+    }
+  }
+  for (const payload of [{ error: { ...error, code: 'no_provider_under_bid' } }, { error, usage: { cost: 1 } }]) {
+    let calls = 0;
+    const provider = new InferHubProvider('local', async () => {
+      calls++;
+      return Response.json(payload, { status: 402 });
+    });
+    await assert.rejects(attempt(provider), { code: 'INVALID_PROVIDER_RESPONSE', unbilled: false });
+    assert.equal(calls, 1);
+  }
+});
+
+test('streamed no_capacity and HTTP 200 JSON errors retain the reservation and never replay', async () => {
+  const payload = { error: { type: 'no_capacity', error_class: 'rate_limit' } };
+  for (const sse of [true, false]) {
+    let calls = 0;
+    const provider = new InferHubProvider('local', async () => {
+      calls++;
+      return sse
+        ? new Response('data: ' + JSON.stringify(payload) + '\n\n', {
+            headers: { 'content-type': 'text/event-stream' },
+          })
+        : Response.json(payload);
+    });
+    await assert.rejects(
+      async () => {
+        for await (const event of provider.stream(request, deadline())) assert.fail(event.type);
+      },
+      { code: 'PROVIDER_SATURATED', unbilled: false },
+    );
+    assert.equal(calls, 1);
+  }
+});

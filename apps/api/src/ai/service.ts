@@ -225,6 +225,7 @@ export class BrainService implements OnModuleInit {
       maxOutputTokens: Math.min(base.maxOutputTokens, params?.maxOutputTokens ?? base.maxOutputTokens),
     };
     let provider = this.provider;
+    let catalogPrice: { input: number; output: number } | undefined;
     let access: string | undefined;
     let personalKey: string | undefined;
     if (this.config.management.available) {
@@ -247,8 +248,9 @@ export class BrainService implements OnModuleInit {
           .crossJoin(this.db.raw('lateral jsonb_array_elements(p.catalog) as item'))
           .where('p.key', vendor)
           .whereRaw("item->>'id' = ?", [model.id])
-          .first(this.db.raw("item->'hints' as hints"));
+          .first(this.db.raw("item->'hints' as hints, item->'price' as price"));
         hints = entry?.hints;
+        catalogPrice = entry?.price;
         if (hints?.output && hints.output !== 'text')
           throw new AiFailure(
             'MODEL_CAPABILITY',
@@ -305,6 +307,7 @@ export class BrainService implements OnModuleInit {
       model,
       access,
       access ? trace : undefined,
+      catalogPrice,
     );
     const exchanges: Exchange[] = [];
     let acceptedBid: Bid | undefined;
@@ -371,7 +374,9 @@ export class BrainService implements OnModuleInit {
             throw new AiFailure('AI_CANCELLED', true);
           combined.throwIfAborted();
           dispatched = true;
-          if (streaming && model.streaming) {
+          // Admin returns one result, but consumes the same InferHub stream as chat.
+          const streamProbe = input.purpose === 'provider_probe' && provider.key === 'inferhub';
+          if ((streaming || streamProbe) && model.streaming) {
             for await (const event of provider.stream(request, combined)) {
               combined.throwIfAborted();
               if (event.type === 'usage') {
