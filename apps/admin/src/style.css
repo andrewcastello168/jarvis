@@ -1222,23 +1222,21 @@ h2 {
 }
 
 .bids {
-  margin: 0 0 16px;
+  margin-bottom: 16px;
+  padding-top: 16px;
   border-block: 1px solid var(--border);
-  padding: 6px 0;
-}
-.bids summary {
-  color: var(--brand);
-  cursor: pointer;
-  font-size: 14px;
-  padding: 10px 0;
 }
 .bids p {
   color: var(--muted);
-  font-size: 14px;
-  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  margin: -6px 0 16px;
 }
-.bids input[type='checkbox'] {
-  flex-shrink: 0;
+.probe-info > small {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+  line-height: 1.45;
 }
 
 .audit-history .td-sub {

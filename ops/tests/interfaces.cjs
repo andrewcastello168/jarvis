@@ -22,6 +22,7 @@ const apiUrl = 'http://127.0.0.1:3102';
 const webOrigins = ['http://127.0.0.1:8091', 'http://127.0.0.1:8092'];
 const allowed = [apiUrl, ...webOrigins];
 const bareId = 'gemini-3.8-flash';
+const geminiId = 'ag/gemini-3.8-flash-high';
 const adminOnly = process.argv.includes('--admin-only');
 const unconfigured = process.argv.includes('--unconfigured');
 const config = readConfig({
@@ -76,11 +77,30 @@ async function run() {
         return Response.json({
           data: [
             { id: bareId, owned_by: 'alias' },
-            { id: 'ag/gemini-3.8-flash-high', output_modality: 'text' },
+            { id: geminiId, output_modality: 'text' },
           ],
         });
       assert.equal(url, 'https://api.inferhub.dev/v1/chat/completions');
       const body = JSON.parse(init.body);
+      if (body.model === geminiId) {
+        assert.equal(body.stream, true);
+        const headers = new Headers(init.headers);
+        if (headers.has('x-max-input-price')) {
+          assert.equal(headers.get('x-max-input-price'), '0.010000');
+          assert.equal(headers.get('x-max-output-price'), '0.040000');
+          return Response.json(
+            { error: { type: 'no_capacity', source: 'inferhub', error_class: 'rate_limit' } },
+            { status: 503 },
+          );
+        }
+        assert.deepEqual([...headers.keys()], ['authorization', 'content-type']);
+        return new Response(
+          ':heartbeat\n\ndata: {"choices":[{"delta":{"content":"Hasil dari 1 + 1 adalah **2**."}}]}\n\n' +
+            'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":122,"cost":0.00001857}}\n\n' +
+            'data: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
       assert.equal(body.model, bareId);
       return Response.json(
         {
@@ -386,8 +406,12 @@ async function consoleUi(browser, tick, upgrade) {
         await input.press('Enter');
         assert.equal(await input.inputValue(), bareId);
         assert.match(await p.locator('#modelPrice').innerText(), /Listed in catalog · Price unavailable/);
-        assert.equal(await label('Max input · USD / 1M').inputValue(), '0.2');
-        assert.equal(await label('Max output · USD / 1M').inputValue(), '0.8');
+        const pricing = label('InferHub pricing');
+        assert.equal(await pricing.inputValue(), 'standard');
+        assert.ok(await label('Streaming chat').isChecked());
+        assert.ok(await label('Max input · USD / 1M').isDisabled());
+        assert.ok(await label('Max output · USD / 1M').isHidden());
+        assert.doesNotMatch(await p.locator('#modelPrice').innerText(), /At bid limits/);
         await click('Configure model');
         await p.locator('dialog').waitFor({ state: 'hidden' });
         await p.reload();
@@ -415,7 +439,7 @@ async function consoleUi(browser, tick, upgrade) {
           .locator('dialog .ai-trace')
           .getByText(/HTTP 422 · model rejected/)
           .waitFor();
-        await p.locator('dialog .ai-trace').getByText(/Sent max_tokens=1024 · stream=false/).waitFor();
+        await p.locator('dialog .ai-trace').getByText(/Sent max_tokens=1024 · stream=true/).waitFor();
         await shot('Validation-Trace');
         await click('Close');
         await navigate('Audit Logs');
@@ -436,16 +460,55 @@ async function consoleUi(browser, tick, upgrade) {
         await navigate('Model Library');
         await ready();
         await p.locator('#libraryQuery').fill('');
+        // Reproduce the refusal, switch the same model to Standard, then verify it after reload.
+        await label('Provider').selectOption('inferhub');
+        await click('+ Add model');
+        await input.fill(geminiId);
+        await input.press('ArrowDown');
+        await input.press('Enter');
+        await pricing.selectOption('automatic');
+        assert.match(await p.locator('#modelPrice').innerText(), /At bid limits/);
+        await shot('Automatic');
+        await click('Configure model');
+        await p.locator('dialog').waitFor({ state: 'hidden' });
+        await ready();
+        const gemini = p.locator('.ai-entry').filter({ has: p.getByText(geminiId, { exact: true }) });
+        const testGemini = async () => {
+          await gemini.locator('[data-action=ai-test]').click();
+          await label('Prompt').fill('Berapa 1+1?');
+          await click('Send prompt');
+        };
+        await testGemini();
+        await p.locator('#reply').getByText(/no_capacity/).waitFor();
+        await p.locator('#probeModel').getByText(/At capacity/).waitFor();
+        await shot('NoCapacity');
+        await click('Close');
+        await gemini.getByRole('button', { name: 'Settings' }).click();
+        assert.equal(await pricing.inputValue(), 'automatic');
+        await pricing.selectOption('standard');
+        assert.ok(await label('Max input · USD / 1M').isHidden());
+        assert.doesNotMatch(await p.locator('#modelPrice').innerText(), /At bid limits/);
+        await shot('Standard');
+        await click('Save settings');
+        await p.locator('dialog').waitFor({ state: 'hidden' });
+        await p.reload();
+        await ready();
+        await testGemini();
+        await p.locator('#reply').getByText(/Hasil dari/).waitFor();
+        assert.match(await p.locator('#reply').innerText(), /Input 9 · Output 122 · Reported cost/);
+        await shot('Standard-Reply');
+        await click('Execution trace');
+        await p.locator('dialog .ai-trace').getByText(/Standard · No bid/).first().waitFor();
+        await shot('Standard-Trace');
+        await click('Close');
         for (const id of ['local/chat', 'local/backup']) {
           await click('+ Add model');
           await p.locator('#modelVendor').selectOption('inferhub');
           await input.fill(id);
           await input.press('Escape');
           await p.locator('[name="0-name"]').fill(id.endsWith('chat') ? 'Primary chat' : 'Backup chat');
-          const automatic = label('Start low and raise only if needed');
-          assert.ok(await automatic.isChecked());
-          assert.equal(await p.locator('.bids details').getAttribute('open'), null);
-          await p.locator('.bids summary').click();
+          await pricing.selectOption(id.endsWith('chat') ? 'automatic' : 'fixed');
+          assert.ok(await label('Max input · USD / 1M').isVisible());
           assert.equal(await label('Max input · USD / 1M').inputValue(), '0.2');
           await label('Max output · USD / 1M').fill('0.123456');
           await click('Configure model');
@@ -522,7 +585,9 @@ async function consoleUi(browser, tick, upgrade) {
         const file = await download;
         const csv = fs.readFileSync(await file.path(), 'utf8');
         assert.match(csv, /PROVIDER_SATURATED/);
-        assert.doesNotMatch(csv, /Isolated transport reply|Capacity test|Interface contract verification/);
+        assert.match(csv, /standard/);
+        assert.match(csv, /automatic/);
+        assert.doesNotMatch(csv, /Isolated transport reply|Capacity test|Interface contract verification|Hasil dari|Berapa/);
         await navigate('Usage & Costs');
         await p.locator('#group').selectOption('date');
         await click('Apply');
