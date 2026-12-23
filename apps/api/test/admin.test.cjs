@@ -961,3 +961,56 @@ test('InferHub bid exhaustion cannot trigger a fallback and policy edits stop ad
   assert.deepEqual(calls, [route.model]);
   await request(owner, path, 'PUT', { route: 'inherit' });
 });
+
+test('managed chat fails over once on exhausted capacity and never replays an accepted stream', async (t) => {
+  const path = '/admin/ai/routes/assistant_chat';
+  const route = {
+    provider: 'inferhub',
+    model: 'local/test',
+    fallback: { provider: 'openai', model: 'test-structured' },
+  };
+  const previous = (await request(owner, '/admin/ai')).routes.assistant_chat;
+  await request(owner, path, 'PUT', { route });
+  const calls = [];
+  let inStream = false;
+  const events = (body) => new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  t.mock.method(global, 'fetch', async (_, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.stream, true);
+    calls.push([body.model, init.headers['x-max-input-price']]);
+    if (inStream) return events('data: {"error":{"code":"rate_limit"}}\n\n');
+    if (body.model === route.model)
+      return Response.json(
+        { error: { error_class: 'capacity_saturated' } },
+        { status: 429, headers: { 'retry-after': '0' } },
+      );
+    return events('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n');
+  });
+  const send = async () => {
+    const run = await app
+      .get(BrainService)
+      .chat(owner.userId, randomUUID(), [{ role: 'user', content: 'Hello' }], AbortSignal.timeout(5000));
+    return run.execute();
+  };
+  assert.equal((await send()).text, 'OK');
+  assert.deepEqual(calls, [
+    [route.model, '0.010000'],
+    [route.model, '0.010000'],
+    [route.fallback.model, undefined],
+  ]);
+  inStream = true;
+  calls.length = 0;
+  await assert.rejects(send(), { code: 'PROVIDER_RATE_LIMITED', unbilled: false });
+  assert.equal(calls.length, 1);
+  const rows = (await request(owner, '/admin/ai/logs')).filter(
+    (row) => row.model_id === route.model && row.purpose === 'assistant_chat',
+  );
+  assert.deepEqual(
+    rows.map((r) => [r.error_code, r.cost_kind]),
+    [
+      ['PROVIDER_RATE_LIMITED', 'held'],
+      ['PROVIDER_SATURATED', 'none'],
+    ],
+  );
+  await request(owner, path, 'PUT', { route: previous ?? 'inherit' });
+});

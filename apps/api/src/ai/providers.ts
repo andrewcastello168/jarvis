@@ -1,4 +1,4 @@
-import { providerRequest } from '../discovery/http';
+import { providerRequest, retryAfter } from '../discovery/http';
 import { endpointUrl } from '../discovery/urls';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
@@ -108,7 +108,10 @@ function normalizeError(status: number, errorClass?: string) {
   if (status === 404 || errorClass === 'model_not_found') return new AiFailure('PROVIDER_MODEL', true);
   if (errorClass === 'insufficient_quota' || (status === 402 && errorClass !== 'no_provider_under_bid'))
     return new AiFailure('PROVIDER_BALANCE', true);
-  if (status === 429 || errorClass === 'rate_limit') return new AiFailure('PROVIDER_BUSY', status === 429);
+  if (errorClass === 'capacity_saturated') return new AiFailure('PROVIDER_SATURATED', status === 429);
+  if (errorClass === 'rate_limit' || errorClass === 'rate_limit_exceeded')
+    return new AiFailure('PROVIDER_RATE_LIMITED', status === 429);
+  if (status === 429) return new AiFailure('PROVIDER_BUSY', true);
   if (errorClass === 'upstream_timeout') return new AiFailure('AI_TIMEOUT');
   if (status === 400 || status === 422 || errorClass === 'invalid_request' || errorClass === 'content_refused') {
     return new AiFailure('PROVIDER_REJECTED');
@@ -201,10 +204,11 @@ export class InferHubProvider implements AiProvider {
     const adaptive = this.key === 'inferhub' && model.adaptiveBidding;
     const bids = adaptive ? inferhubBids(model) : [model];
     let tier = 0;
+    const expiresAt = Date.now() + model.timeoutMs;
     let capacityRetries = 0;
     for (;;) {
       // Every retry follows an explicit refusal before inference. Keep one deadline and reservation.
-      if (adaptive && (tier || capacityRetries) && request.authorizeRetry) {
+      if ((tier || capacityRetries) && request.authorizeRetry) {
         if (signal.aborted || !(await request.authorizeRetry())) throw new AiFailure('AI_CANCELLED', true);
       }
       if (signal.aborted) throw new AiFailure('AI_CANCELLED', true);
@@ -239,34 +243,42 @@ export class InferHubProvider implements AiProvider {
       const payload = await readJson(response, 16384).catch(() => null);
       const result = providerError.safeParse(payload);
       const error = result.success ? result.data.error : undefined;
-      if (adaptive) {
-        const signals = [error?.code, error?.error_class].filter((value) => value !== undefined);
-        if (hasBillingEvidence(payload) || new Set(signals).size > 1 || (response.status === 402 && !signals[0]))
-          throw new AiFailure('INVALID_PROVIDER_RESPONSE');
-        if (response.status === 402 && signals[0] === 'no_provider_under_bid') {
+      const code = error?.code || error?.error_class;
+      const conflict = error?.code && error.error_class && error.code !== error.error_class;
+      // Never replay a refusal that also carries usage, output, or contradictory instructions.
+      if ((adaptive || response.status === 429) && (hasBillingEvidence(payload) || conflict))
+        throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+      if (adaptive && response.status === 402) {
+        if (!code) throw new AiFailure('INVALID_PROVIDER_RESPONSE');
+        if (code === 'no_provider_under_bid') {
           if (tier + 1 === bids.length) throw new AiFailure('PROVIDER_BID_LIMIT', true);
           tier++;
           continue;
         }
       }
-      const wait = Number(response.headers.get('retry-after') ?? '2');
+      // Honor both HTTP forms of Retry-After. Don't retry early when the hint is too long or malformed.
+      const hint = response.headers.get('retry-after');
+      const waitMs = hint == null ? 2000 : retryAfter(hint);
+      const inferhub = this.key === 'inferhub';
+      const canRetry = inferhub ? code === 'capacity_saturated' : this.options.retries && code !== 'insufficient_quota';
+      const maxWaitMs = inferhub ? 10000 : 3000;
       if (
-        capacityRetries < (this.options.retries ?? 1) &&
         response.status === 429 &&
-        (error?.code === 'capacity_saturated' ||
-          (this.key !== 'inferhub' && this.options.retries && error?.code !== 'insufficient_quota')) &&
-        wait >= 0 &&
-        wait <= 3
+        canRetry &&
+        capacityRetries < (this.options.retries ?? 1) &&
+        waitMs !== undefined &&
+        waitMs <= maxWaitMs &&
+        Date.now() + Math.max(100, waitMs) < expiresAt
       ) {
         try {
           capacityRetries++;
-          await delay(Math.max(wait, 0.1) * 1000, undefined, { signal });
+          await delay(Math.max(waitMs, 100), undefined, { signal });
         } catch {
           throw new AiFailure('AI_CANCELLED', true);
         }
         continue;
       }
-      throw normalizeError(response.status, error?.code ?? error?.error_class);
+      throw normalizeError(response.status, code);
     }
   }
 
@@ -311,7 +323,12 @@ export class InferHubProvider implements AiProvider {
         }
         const json = decodeJson(event);
         const error = providerError.safeParse(json);
-        if (error.success) throw normalizeError(0, error.data.error.error_class);
+        if (error.success) {
+          const { code, error_class } = error.data.error;
+          const failure = normalizeError(0, error_class || code);
+          // A stream has already started. Even a retryable error cannot establish non-billing.
+          throw new AiFailure(failure.code);
+        }
         const result = z
           .object({
             choices: z.array(z.object({ delta: z.object({ content: z.string().nullish() }).optional() })).optional(),

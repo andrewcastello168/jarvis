@@ -766,8 +766,9 @@ select {
   border-color: #40527d;
   color: #e0e7ff;
 }
-.tab:hover {
+.btn.tab:hover:not(:disabled) {
   background: #1f2c43;
+  color: var(--text);
 }
 .subhead {
   margin: 18px 0 12px;

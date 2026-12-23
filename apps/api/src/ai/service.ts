@@ -342,9 +342,15 @@ export class BrainService implements OnModuleInit {
           !forced &&
           access === 'managed' &&
           params?.fallback &&
-          ['PROVIDER_AUTH', 'PROVIDER_BUSY', 'PROVIDER_MODEL', 'PROVIDER_BALANCE', 'PROVIDER_UNAVAILABLE'].includes(
-            failure.code,
-          ) &&
+          [
+            'PROVIDER_AUTH',
+            'PROVIDER_BUSY',
+            'PROVIDER_SATURATED',
+            'PROVIDER_RATE_LIMITED',
+            'PROVIDER_MODEL',
+            'PROVIDER_BALANCE',
+            'PROVIDER_UNAVAILABLE',
+          ].includes(failure.code) &&
           !signal.aborted &&
           this.override(input.purpose) === route
         ) {

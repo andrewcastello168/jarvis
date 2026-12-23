@@ -472,6 +472,13 @@ function routeValue(key: string) {
   const value = engine.routes[key];
   return !value ? 'inherit' : value === 'off' ? 'off' : value.provider + '|' + value.model;
 }
+function requestCost(row: Log) {
+  if (row.cost != null) return subtitle((Number(row.cost) / 1e6).toFixed(6), row.cost_kind);
+  if (row.cost_kind === 'none') return 'No debit recorded';
+  if (row.cost_kind === 'held') return 'Budget held';
+  if (row.cost_kind === 'reserved') return 'Reserved';
+  return '—';
+}
 function health(result: TestResult) {
   return result.testedAt
     ? badge(result.testOk ? 'validated' : 'failed') + ' ' + when(result.testedAt)
@@ -539,7 +546,7 @@ async function aiPage() {
             subtitle(r.status, r.error_code),
             esc((r.input_tokens ?? '—') + ' / ' + (r.output_tokens ?? '—')),
             r.latency == null ? '—' : fmt(r.latency) + ' ms',
-            r.cost == null ? '—' : subtitle((Number(r.cost) / 1e6).toFixed(6), r.cost_kind),
+            requestCost(r),
           ]),
         ),
       )
