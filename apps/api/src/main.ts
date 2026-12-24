@@ -1,6 +1,7 @@
 import { argon2 } from 'node:crypto';
 import knex from 'knex';
 import { createApp } from './app.js';
+export { default } from './app.js';
 import { loadApiEnv, readConfig, readNewsConfig } from './config.js';
 
 async function bootstrap() {
@@ -31,7 +32,7 @@ async function bootstrap() {
   }
 }
 
-bootstrap().catch((error: unknown) => {
+if (import.meta.main) bootstrap().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : 'JARVIS could not start.');
   process.exitCode = 1;
 });
