@@ -108,7 +108,9 @@ Assistant saves chats to your account. Open its history to search, rename, archi
 
 ## Phase 4A public discovery
 
-Run `pnpm --filter @jarvis/api db:migrate` and register an operator-reviewed source file with `pnpm --filter @jarvis/api discovery register "$(pwd)/docs/discovery-sources.example.json"`. Run `pnpm --filter @jarvis/api discovery poll` for a bounded cycle, or set `JARVIS_DISCOVERY_SCHEDULER=true` in the root `.env` for local scheduled collection. Radar shows Latest and Sources to signed-in readers. [Discovery setup and commands](docs/DISCOVERY_ENGINE.md)
+For a configured database, start `pnpm dev:news` in place of `pnpm dev:api`, start `pnpm dev:admin` separately, then open **Topics & Sources → Set up feeds**. [Start local workers, approve feeds and check briefings](docs/DISCOVERY_ENGINE.md#get-news-into-radar-from-admin). The workers act on the configured database and can run paid operations if enabled.
+
+For CLI setup, run `pnpm --filter @jarvis/api db:migrate` and register an operator-reviewed source file with `pnpm --filter @jarvis/api discovery register "$(pwd)/docs/discovery-sources.example.json"`. Run `pnpm --filter @jarvis/api discovery poll` for a bounded cycle, or set `JARVIS_DISCOVERY_SCHEDULER=true` in the root `.env` for local scheduled collection. Radar shows Latest and Sources to signed-in readers. [Discovery setup and commands](docs/DISCOVERY_ENGINE.md)
 
 ## Phase 4B personalized Radar
 

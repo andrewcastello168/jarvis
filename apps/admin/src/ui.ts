@@ -12,7 +12,7 @@ export const badge = (value: string) => {
     ? 'good'
     : ['disabled', 'failed', 'interrupted', 'suspended'].includes(value)
       ? 'bad'
-      : ['paused', 'preparing', 'partial', 'delayed', 'pending', 'unconfirmed'].includes(value)
+      : ['paused', 'preparing', 'partial', 'delayed', 'pending', 'needs source', 'unconfirmed'].includes(value)
         ? 'warn'
         : 'brand';
   return '<span class="badge ' + tone + '">' + esc(value) + '</span>';
