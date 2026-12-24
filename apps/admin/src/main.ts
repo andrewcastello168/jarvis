@@ -803,7 +803,7 @@ function integration(data: Integration) {
     card(
       'Lapse',
       '<div class="status-list">' +
-        row('Expiration tracking', badge('read only')) +
+        row('Reminders and expirations', badge('User consent')) +
         row('Available to users', badge(data.enabled && data.configured ? 'enabled' : 'disabled')) +
         row(
           'OAuth settings',
@@ -1191,7 +1191,7 @@ async function action(name: string, value: string) {
             integrationState.redirect || suggestedCallback,
             'url',
           ) +
-          notice('Authorization Code with S256 PKCE. JARVIS requests items:read only.'),
+          notice('Authorization Code with S256 PKCE. Read access is required. Users can opt into create, update and delete permissions if registered in Lapse.'),
         async (data) => save('integrations/lapse/config', 'PUT', Object.fromEntries(data)),
       );
       break;

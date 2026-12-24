@@ -17,6 +17,7 @@ type RequestPinned = (
   maxBytes: number,
   signal: AbortSignal,
   form?: string,
+  method?: 'POST'|'PATCH'|'DELETE',
 ) => Promise<RawResponse>;
 const resolveHost: Resolve = (hostname) => lookup(hostname, { all: true, order: 'verbatim' });
 const redirects = new Set([301, 302, 303, 307, 308]);
@@ -75,12 +76,12 @@ function sameAddress(actual: string | undefined, expected: string) {
   );
 }
 
-const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal, form) =>
+const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal, form, method) =>
   new Promise((resolve, reject) => {
     const client = request(
       url,
       {
-        method: form === undefined ? 'GET' : 'POST',
+        method: method ?? (form === undefined ? 'GET' : 'POST'),
         headers,
         signal,
         agent: false,
@@ -101,7 +102,7 @@ const httpsPinned: RequestPinned = (url, ip, headers, maxBytes, signal, form) =>
         if (!sameAddress(response.socket.remoteAddress, ip.address)) {
           response.destroy();
           reject(new DiscoveryError('DNS_POLICY'));
-        } else if (status !== 200) {
+        } else if (status !== 200 && !(method && status === 201)) {
           resolve({ status, headers: response.headers, body: null });
           response.destroy();
         } else {
@@ -133,6 +134,7 @@ export async function issuerRequest(
   token?: string,
   form?: URLSearchParams,
   basic?: string,
+  write?: {method:'POST'|'PATCH'|'DELETE'; key:string; version?:string; body?:unknown},
 ) {
   const url = endpointUrl(origin + path);
   if (url.origin !== origin) throw new Error('Issuer mismatch');
@@ -142,16 +144,21 @@ export async function issuerRequest(
   if (token) headers.Authorization = 'Bearer ' + token;
   if (basic && form) headers.Authorization = 'Basic ' + basic;
   if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+  if (write) {
+    headers['Idempotency-Key'] = write.key;
+    if (write.version) headers['If-Match'] = '"' + write.version + '"';
+    if (write.body) headers['Content-Type'] = 'application/json';
+  }
   const response = await httpsPinned(
     url,
     addresses.find((ip) => ip.family === 4) ?? addresses[0],
     headers,
     512 * 1024,
     signal,
-    form?.toString(),
+    write ? JSON.stringify(write.body) : form?.toString(), write?.method,
   );
   const data: unknown = response.body?.length ? JSON.parse(response.body.toString('utf8')) : null;
-  return { status: response.status, data };
+  return { status: response.status, data, etag: response.headers.etag };
 }
 
 function decodeXml(body: Buffer) {

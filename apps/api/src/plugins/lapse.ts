@@ -94,6 +94,8 @@ export class MockLapse implements PluginAdapter {
     const today = zoneDay(now, zone);
     const owned = () => db<Row>('jarvis_plugin_mock_items').where({ user_id: connection.user_id, connection_id: connection.id });
     const single = (row: Row) => ({ items: [report(row, today)], total: 1, hasMore: false });
+    if (call.tool === 'lapse.categories' || call.tool === 'lapse.items.delete' || call.tool === 'lapse.events.create' ||
+      call.tool === 'lapse.items.update' && call.args.event) throw new ApiError(400,'PLUGIN_TOOL','Requires Lapse.');
     if (call.tool === 'lapse.items.create') {
       const count = await owned().count<{ count: string }[]>('* as count').first();
       if (Number(count?.count) >= 40) throw new ApiError(409, 'PLUGIN_CAPACITY', 'This mock account can hold up to 40 items.');

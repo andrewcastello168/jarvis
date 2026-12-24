@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { AccessGuard } from '../auth';
 import { validate, type AuthenticatedRequest } from '../http';
-import { action, scopes } from './contracts';
+import { action, scopes, writeScopes } from './contracts';
 import { PluginService } from './service';
 
 async function cancellable<T>(response: Response, run: (signal: AbortSignal) => Promise<T>) {
@@ -33,9 +33,9 @@ export class PluginController {
   @Post('plugins/:slug/connect')
   @HttpCode(200)
   connect(@Req() { identity }: AuthenticatedRequest, @Param('slug') slug: string, @Body() body: unknown) {
-    const input = validate(z.strictObject({ mode: z.enum(['live','mock']) }), body);
+    const input = validate(z.strictObject({ mode: z.enum(['live','mock']), scopes: z.array(z.enum(writeScopes)).max(3).optional() }), body);
     if (this.plugins.live !== (input.mode === 'live')) validate(z.never(), body);
-    return this.plugins.connect(identity.userId, slug);
+    return this.plugins.connect(identity.userId, slug, new Date(), input.scopes);
   }
 
   @Delete('plugins/:slug/connection')

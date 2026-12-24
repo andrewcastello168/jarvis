@@ -5,6 +5,7 @@ import type { Config } from '../config';
 import { issuerRequest } from '../discovery/http';
 import { ApiError } from '../http';
 import { type Call, type Connection, type PluginAdapter, tools } from './contracts';
+import { liveItem, label, mutate } from './live-items';
 import { fingerprint, open, seal } from './crypto';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('base64url');
@@ -18,10 +19,15 @@ const grant = z.object({
   access_token: token,
   refresh_token: token.optional(),
   token_type: z.literal('Bearer'),
-  scope: z.literal('items:read'),
+  scope: z.string().max(100),
   expires_in: z.number().int().min(1).max(600),
 });
-const stored = z.object({ access: token, refresh: token.optional(), until: z.number() });
+const stored = z.object({
+  access: token,
+  refresh: token.optional(),
+  until: z.number(),
+  scopes: z.array(z.string()).default(['items:read']),
+});
 const failure = () => new ApiError(409, 'PLUGIN_CONNECTION', 'Link Lapse again from Integrations.');
 export class GrantExpired extends Error {}
 type Settings = NonNullable<Config['plugins']['oauth']>;
@@ -58,7 +64,21 @@ export class LapseOAuth implements PluginAdapter {
     );
   }
 
-  async start(tx: Knex.Transaction, user: string, plugin: string) {
+  permits(row: Connection, scope: string) {
+    try {
+      const credentials = stored.parse(
+        open(this.key, this.binding(row.id, row.user_id), row.credential_ciphertext!),
+      );
+      return credentials.scopes.includes(scope === 'items:renew' ? 'items:update' : scope);
+    } catch {
+      return false;
+    }
+  }
+
+  async start(tx: Knex.Transaction, user: string, plugin: string, requested: string[] = []) {
+    const scopes = [...new Set(['items:read', ...requested])];
+    if (scopes.some((value) => !['items:read', 'items:create', 'items:update', 'items:delete'].includes(value)))
+      throw failure();
     const state = nonce(),
       verifier = nonce();
     const state_hash = hash(state);
@@ -68,7 +88,7 @@ export class LapseOAuth implements PluginAdapter {
         user_id: user,
         plugin_id: plugin,
         state_hash,
-        verifier: seal(this.key, this.binding(state_hash, user), verifier),
+        verifier: seal(this.key, this.binding(state_hash, user), { verifier, scopes }),
         expires_at: new Date(Date.now() + 300000),
       })
       .onConflict(['user_id', 'plugin_id'])
@@ -78,7 +98,7 @@ export class LapseOAuth implements PluginAdapter {
       resource: 'urn:lapse:integrations:v1',
       client_id: client,
       redirect_uri: redirect,
-      scope: 'items:read',
+      scope: scopes.join(' '),
       state,
       code_challenge: hash(verifier),
       code_challenge_method: 'S256',
@@ -90,7 +110,7 @@ export class LapseOAuth implements PluginAdapter {
     return Buffer.from(this.settings.client + ':' + this.settings.secret).toString('base64');
   }
 
-  private async exchange(values: Record<string, string>, signal: AbortSignal) {
+  private async exchange(values: Record<string, string>, signal: AbortSignal, scopes: string[]) {
     const { origin } = this.settings;
     const response = await this.send(
       origin,
@@ -103,6 +123,7 @@ export class LapseOAuth implements PluginAdapter {
     if ([400, 401, 403].includes(response.status)) throw new GrantExpired();
     if (response.status !== 200) throw failure();
     const issued = grant.parse(response.data);
+    if (issued.scope.split(' ').sort().join(' ') !== [...scopes].sort().join(' ')) throw new GrantExpired();
     const identity = await this.send(origin, '/integrations/v1/identity', signal, issued.access_token);
     if (identity.status !== 200) throw new GrantExpired();
     const { subject: sub } = z
@@ -114,6 +135,7 @@ export class LapseOAuth implements PluginAdapter {
     return {
       subject: fingerprint(this.key, [origin, sub]),
       credentials: {
+        scopes,
         access: issued.access_token,
         refresh: issued.refresh_token,
         until: Date.now() + issued.expires_in * 1000,
@@ -131,7 +153,10 @@ export class LapseOAuth implements PluginAdapter {
     // disconnect or by a newer challenge must never recreate an old connection.
     return db.transaction(async (outer) => {
       const owner = await outer('jarvis_users').where({ id: user, status: 'active' }).forUpdate().first('id');
-      const [pending] = await outer('jarvis_plugin_oauth').where({ state_hash, user_id: user }).delete().returning('*');
+      const [pending] = await outer('jarvis_plugin_oauth')
+        .where({ state_hash, user_id: user })
+        .delete()
+        .returning('*');
       if (issuer !== this.settings.origin || !owner || !pending || !code || +pending.expires_at <= Date.now())
         return false;
       if (
@@ -143,10 +168,20 @@ export class LapseOAuth implements PluginAdapter {
         return false;
       return outer
         .transaction(async (tx) => {
-          const verifier = z.string().parse(open(this.key, this.binding(state_hash, user), pending.verifier));
+          const challenge = open(this.key, this.binding(state_hash, user), pending.verifier);
+          const { verifier, scopes } =
+            typeof challenge === 'string'
+              ? { verifier: challenge, scopes: ['items:read'] }
+              : z.object({ verifier: z.string(), scopes: z.array(z.string()) }).parse(challenge);
           const { subject, credentials } = await this.exchange(
-            { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: this.settings.redirect },
+            {
+              grant_type: 'authorization_code',
+              code,
+              code_verifier: verifier,
+              redirect_uri: this.settings.redirect,
+            },
             AbortSignal.timeout(6000),
+            scopes,
           );
           const id = randomUUID(),
             now = new Date();
@@ -160,13 +195,16 @@ export class LapseOAuth implements PluginAdapter {
             verified_at: now,
             expires_at: new Date(credentials.refresh ? Date.now() + 30 * 86400000 : credentials.until),
           });
-          await tx('jarvis_plugin_permissions').insert({
-            user_id: user,
-            connection_id: id,
-            scope: 'items:read',
-            policy: 'lapse-read-v1',
-            granted_at: now,
-          });
+          const local = scopes.includes('items:update') ? [...scopes, 'items:renew'] : scopes;
+          await tx('jarvis_plugin_permissions').insert(
+            local.map((scope) => ({
+              user_id: user,
+              connection_id: id,
+              scope,
+              policy: 'lapse-v3',
+              granted_at: now,
+            })),
+          );
           await tx('jarvis_plugin_audit').insert({
             user_id: user,
             connection_id: id,
@@ -181,7 +219,9 @@ export class LapseOAuth implements PluginAdapter {
   }
 
   async revoke(row: Connection) {
-    const credentials = stored.parse(open(this.key, this.binding(row.id, row.user_id), row.credential_ciphertext!));
+    const credentials = stored.parse(
+      open(this.key, this.binding(row.id, row.user_id), row.credential_ciphertext!),
+    );
     const result = await this.send(
       this.settings.origin,
       '/oauth/revoke',
@@ -217,11 +257,24 @@ export class LapseOAuth implements PluginAdapter {
       params.set('cursor', data.nextCursor);
     }
     // Never broaden an ambiguous filter into a read of all categories.
-    throw new ApiError(422, 'PLUGIN_ARGUMENTS', 'No unique matching category. Try asking for all Lapse expirations.');
+    throw new ApiError(
+      422,
+      'PLUGIN_ARGUMENTS',
+      'No unique matching category. Try asking for all Lapse expirations.',
+    );
   }
 
-  async execute(tx: Knex.Transaction, row: Connection, call: Call, zone: string, _now: Date, signal: AbortSignal) {
-    if (row.mode !== 'live' || tools[call.tool].write) throw failure();
+  async execute(
+    tx: Knex.Transaction,
+    row: Connection,
+    call: Call,
+    zone: string,
+    _now: Date,
+    signal: AbortSignal,
+    key: string,
+  ) {
+    if (row.mode !== 'live' || (tools[call.tool].write && !this.permits(row, tools[call.tool].scope)))
+      throw failure();
     const binding = this.binding(row.id, row.user_id);
     let credentials = stored.parse(open(this.key, binding, row.credential_ciphertext!));
     if (credentials.until <= Date.now() + 5000) {
@@ -229,6 +282,7 @@ export class LapseOAuth implements PluginAdapter {
       const next = await this.exchange(
         { grant_type: 'refresh_token', refresh_token: credentials.refresh },
         signal,
+        credentials.scopes,
       ).catch(() => {
         throw new GrantExpired();
       }); // A lost response may already have rotated the refresh family.
@@ -255,34 +309,51 @@ export class LapseOAuth implements PluginAdapter {
       if (response.status !== 200) throw failure();
       return response.data;
     };
-    // Explicitly select expiration fields. Discard notes, reminders and any event information.
-    const label = z
-      .string()
-      .max(240)
-      .transform((value) =>
-        value
-          .replace(/[\p{Cc}\p{Cf}<>]/gu, ' ')
-          .trim()
-          .slice(0, 100),
+    if (tools[call.tool].write) {
+      return mutate(call, key, (path, write) =>
+        this.send(
+          this.settings.origin,
+          '/integrations/v1/items' + path,
+          signal,
+          credentials.access,
+          undefined,
+          undefined,
+          write,
+        ),
       );
-    const expiration = z
-      .object({
-        itemKind: z.literal('EXPIRATION').optional(),
-        id: z.uuid(),
-        name: label,
-        category: label.nullable(),
-        version: z.string().regex(/^[a-f0-9]{64}$/),
-        expiryType: z.enum(['ONCE', 'NEVER', 'RECURRING']),
-        effectiveExpiryDate: z.iso.date().nullable(),
-        renewalMode: z.enum(['MANUAL', 'AUTOMATIC']).nullable(),
-        canRenew: z.boolean(),
-      })
-      .transform(({ itemKind: _kind, ...item }) => ({ ...item, category: item.category || 'Lapse' }));
+    }
+    if (call.tool === 'lapse.categories') {
+      const categories = [];
+      const query = new URLSearchParams({ kind: call.args.kind });
+      for (let n = 0; n < 8; n++) {
+        const response = await this.send(
+          this.settings.origin,
+          '/integrations/v1/categories?' + query,
+          signal,
+          credentials.access,
+        );
+        if ([401, 403].includes(response.status)) throw new GrantExpired();
+        if (response.status !== 200) throw failure();
+        const page = z
+          .object({
+            items: z.array(z.object({ id: z.number().int().positive(), name: label })).max(20),
+            nextCursor: z.string().max(512).nullable(),
+          })
+          .parse(response.data);
+        categories.push(...page.items);
+        if (!page.nextCursor) return { items: [], categories, total: categories.length, hasMore: false };
+        query.set('cursor', page.nextCursor);
+      }
+      return { items: [], categories, total: categories.length, hasMore: true };
+    }
     if (call.tool === 'lapse.items.get') {
-      return { items: [expiration.parse(await get('/' + call.args.itemId))], total: 1, hasMore: false };
+      const item = liveItem.parse(await get('/' + call.args.itemId));
+      if (item.id !== call.args.itemId) throw failure();
+      return { items: [item], total: 1, hasMore: false };
     }
     const list = call.tool === 'lapse.items.list' ? call.args : { offset: 0, limit: 20 };
-    const range = call.tool === 'lapse.items.upcoming' || call.tool === 'lapse.items.summary' ? call.args : undefined;
+    const range =
+      call.tool === 'lapse.items.upcoming' || call.tool === 'lapse.items.summary' ? call.args : undefined;
     if (range) {
       params.set('from', range.from);
       params.set('to', range.to);
@@ -291,13 +362,31 @@ export class LapseOAuth implements PluginAdapter {
         : range.categoryId;
       if (categoryId) params.set('categoryId', String(categoryId));
     }
-    params.set('kind', 'EXPIRATION');
-    const page = z.object({ items: z.array(expiration).max(20), nextCursor: z.string().min(1).max(512).nullable() });
-    const items: z.output<typeof expiration>[] = [];
+    // Omitting kind uses the grant version's default (both kinds for v2, expirations for v1).
+    if (!(
+      (range?.includeEvents && !range.category) ||
+      (call.tool === 'lapse.items.list' && call.args.includeEvents)
+    ))
+      params.set('kind', 'EXPIRATION');
+    const page = z.object({ items: z.array(liveItem).max(20), nextCursor: z.string().min(1).max(512).nullable() });
+    const items: z.output<typeof liveItem>[] = [];
     let more = false;
     for (let i = 0; i < 8; i++) {
       const result = page.parse(await get(''));
-      items.push(...result.items);
+      for (const entry of result.items) {
+        if (entry.event && !range?.includeEvents && !(call.tool === 'lapse.items.list' && call.args.includeEvents))
+          throw failure();
+        // The filtered list may include an overlapping or recurring occurrence without an exact date in the projection.
+        if (
+          entry.event &&
+          range &&
+          (!entry.effectiveExpiryDate ||
+            entry.effectiveExpiryDate < range.from ||
+            entry.effectiveExpiryDate > range.to)
+        )
+          entry.effectiveExpiryDate = null;
+        items.push(entry);
+      }
       more = !!result.nextCursor;
       if (!result.nextCursor || (!range && items.length >= list.offset + list.limit)) break;
       params.set('cursor', result.nextCursor);

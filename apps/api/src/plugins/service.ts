@@ -28,9 +28,12 @@ function verifyResult(call: Call, raw: unknown, live: boolean) {
   const value = resultView.parse(raw);
   if (value.total < value.items.length || new Set(value.items.map(item => item.id)).size !== value.items.length) throw new Error('Invalid result');
   const { tool, args } = call;
+  if (live && tool === 'lapse.categories') return { ...value, categoryKind: args.kind };
+  if (live && tools[tool].write) return value; // Verified against the provider receipt in LapseOAuth.
+  if (tool === 'lapse.events.create' || tool === 'lapse.items.delete' || tool === 'lapse.categories') throw new Error();
   if (tool === 'lapse.items.upcoming' || tool === 'lapse.items.summary') {
     if (value.from !== args.from || value.to !== args.to || value.items.some(item =>
-      !item.effectiveExpiryDate || item.effectiveExpiryDate < args.from || item.effectiveExpiryDate > args.to ||
+      (!item.effectiveExpiryDate ? !(live && args.includeEvents && item.event) : item.effectiveExpiryDate < args.from || item.effectiveExpiryDate > args.to) ||
       !live && args.categoryId && mockCategories.find(category => category.id === args.categoryId)?.name !== item.category)) throw new Error('Invalid range result');
   } else if (tool !== 'lapse.items.list') {
     const item = value.items[0];
@@ -86,17 +89,24 @@ export class PluginService {
     }).where('expires_at', '>', now).first();
   }
 
+  private allowed(connection: Connection, scope: Scope) {
+    if (!isWrite(scope)) return true;
+    const adapter = this.adapter;
+    if (connection.mode === 'live') return adapter instanceof LapseOAuth && adapter.permits(connection,scope);
+    return this.config.plugins.mockWrites && scope !== 'items:delete';
+  }
+
   private async granted(db: Knex, connection: Connection, scope: Scope) {
-    if (isWrite(scope) && !this.config.plugins.mockWrites) return false;
-    const required = scope === 'briefing:read' ? ['briefing:read', 'items:read'] : [scope];
+    if (!this.allowed(connection, scope)) return false;
+    const required = scope === 'briefing:read' || connection.mode === 'live' && isWrite(scope) ? [scope, 'items:read'] : [scope];
     const grants = await db('jarvis_plugin_permissions').where({ user_id: connection.user_id, connection_id: connection.id })
       .whereIn('scope', required).whereNull('revoked_at').pluck('scope');
     return grants.length === required.length;
   }
 
-  async canRead(user: string, now = new Date()) {
-    const connection = await this.active(this.db, user, now);
-    return !!connection && await this.granted(this.db, connection, 'items:read');
+  async canRead(user: string, now = new Date(), db:Knex = this.db) {
+    const connection = await this.active(db, user, now);
+    return !!connection && await this.granted(db, connection, 'items:read');
   }
 
   private log(db: Knex, connection: { id: string; user_id: string }, tool: string, outcome: string, now: Date, scope?: Scope, requestId?: string) {
@@ -117,7 +127,7 @@ export class PluginService {
     await tx('jarvis_plugin_mock_items').where({ connection_id: connection.id }).delete();
   }
 
-  async connect(user: string, slug: string, now = new Date()) {
+  async connect(user: string, slug: string, now = new Date(), requested: string[] = []) {
     if (!this.enabled) throw unavailable();
     return this.db.transaction(async tx => {
       await this.owner(tx, user);
@@ -129,7 +139,7 @@ export class PluginService {
       if (prior) await this.clear(tx, prior, now);
       if (this.adapter instanceof LapseOAuth) {
         if (!await tx('jarvis_plugins').where({id:plugin.id,status:'approved'}).forShare().first()) throw unavailable();
-        return this.adapter.start(tx,user,plugin.id);
+        return this.adapter.start(tx,user,plugin.id,requested);
       }
       const [row] = await tx<Connection>('jarvis_plugin_connections').insert({
         ...scope, external_identity: 'mock:' + randomUUID(), mode: 'mock', verified_at: now, expires_at: new Date(+now + 30 * day),
@@ -168,12 +178,12 @@ export class PluginService {
       if (slug !== 'lapse') throw missing();
       const row = await this.active(tx, user, now);
       if (!row) throw unavailable();
-      if (grant && (isWrite(scope) && !this.config.plugins.mockWrites || scope === 'briefing:read' && !await this.granted(tx, row, 'items:read'))) throw denied();
+      if (grant && (!this.allowed(row,scope) || (scope === 'briefing:read' || this.live && isWrite(scope)) && !await this.granted(tx, row, 'items:read'))) throw denied();
       const selector = { user_id: user, connection_id: row.id, scope };
       const permissions = tx('jarvis_plugin_permissions').where(selector);
       const prior = await permissions.clone().first('revoked_at');
       if (grant && (!prior || prior.revoked_at)) {
-        await tx('jarvis_plugin_permissions').insert({ ...selector, granted_at: now, revoked_at: null, policy: this.live ? 'lapse-read-v1' : policy })
+        await tx('jarvis_plugin_permissions').insert({ ...selector, granted_at: now, revoked_at: null, policy: this.live ? 'lapse-v3' : policy })
           .onConflict(['connection_id', 'scope']).merge();
         await this.log(tx, row, 'permission', 'granted', now, scope);
       }
@@ -184,7 +194,7 @@ export class PluginService {
         }).whereNull('revoked_at').update({ revoked_at: now });
         const affected = tx('jarvis_plugin_executions').where({ connection_id: row.id }).where(q => {
           q.where({ scope });
-          if (scope === 'items:read') q.orWhere({ origin: 'briefing' });
+          if (scope === 'items:read') q.orWhere({ origin: 'briefing' }).orWhere({mutation:true});
         });
         await affected.clone().where({ state: 'pending' }).update({ state: 'cancelled', finished_at: now, updated_at: now });
         await affected.update({ sealed_arguments: null, sealed_result: null });
@@ -216,7 +226,7 @@ export class PluginService {
     const connected = await this.describe(user, plugin, now);
     const permissions = await Promise.all(scopes.map(async scope => ({
       scope, granted: connection ? await this.granted(this.db, connection, scope) : false,
-      available: connected.mode !== 'unavailable' && (!isWrite(scope) || this.config.plugins.mockWrites),
+      available: connected.mode !== 'unavailable' && (!isWrite(scope) || !!connection && this.allowed(connection,scope)),
     })));
     const pending = connection ? await this.db<Execution>('jarvis_plugin_executions').where({ connection_id: connection.id, state: 'pending' })
       .where('confirm_until', '>', now).orderBy('created_at', 'desc').limit(8).select('id', 'tool', 'created_at') : [];
@@ -268,6 +278,10 @@ export class PluginService {
       const recent = await tx('jarvis_plugin_executions').where({ user_id: user }).where('created_at', '>=', new Date(+now - 60_000)).count('* as total').first();
       if (Number(recent?.total) >= this.config.plugins.attempts) throw new ApiError(429, 'PLUGIN_RATE', 'Try again in a minute.');
       if (spec.write && source.origin === 'briefing') throw denied();
+      if (this.live && spec.write && 'itemId' in call.args && (!('expectedName' in call.args) ||
+        !call.args.expectedName || !call.args.version || call.args.version.length!==64)) {
+        throw new ApiError(400,'PLUGIN_ARGUMENTS','Open the current Lapse item before editing.');
+      }
       const allowed = await this.granted(tx, connection, scope);
       const row = { id: randomUUID(), user_id: user, connection_id: connection.id, tool: call.tool };
       const state = !allowed ? 'denied' : spec.write ? 'pending' : 'running';
@@ -328,7 +342,7 @@ export class PluginService {
       }
       if (parent.aborted) { await this.settle(tx, row, 'cancelled', now); return; }
       const profile = await tx('jarvis_profiles').where({ user_id: user }).first('timezone');
-      const signal = AbortSignal.any([parent, AbortSignal.timeout(3000)]);
+      const signal = AbortSignal.any([parent, AbortSignal.timeout(this.live ? 10000 : 3000)]);
       // Serialize global disable with the last access check and outbound read.
       if (!await tx('jarvis_plugins').where({id:connection.plugin_id,status:'approved'}).forShare().first('id')) {
         await this.settle(tx,row,'denied',now,'PLUGIN_SCOPE');
@@ -336,7 +350,7 @@ export class PluginService {
       }
       try {
         const execute = async (save:Knex.Transaction) => {
-          const operation = this.adapter.execute(save, connection, call, profile?.timezone ?? 'UTC', now, signal);
+          const operation = this.adapter.execute(save, connection, call, profile?.timezone ?? 'UTC', now, signal, row.id);
           const raw = this.live ? await operation : await abortable(operation, signal);
           signal.throwIfAborted();
           return verifyResult(call, raw, this.live);
@@ -345,7 +359,7 @@ export class PluginService {
         // Only local simulated writes require rollback on verification failure.
         const result = this.live ? await execute(tx) : await tx.transaction(execute);
         if (row.origin === 'briefing') result.items = result.items
-          .sort((a,b) => a.effectiveExpiryDate!.localeCompare(b.effectiveExpiryDate!)).slice(0,3);
+          .sort((a,b) => (a.effectiveExpiryDate ?? '9999').localeCompare(b.effectiveExpiryDate ?? '9999')).slice(0,3);
         await this.settle(tx, row, 'succeeded', now, undefined, result);
       } catch (error) {
         if (error instanceof GrantExpired) {
@@ -394,14 +408,36 @@ export class PluginService {
       permitted = preference?.privacy?.personalization !== false;
     }
     let result: Result | undefined;
-    let change: unknown;
+    let change: Call['args'] | undefined;
     if (permitted && this.enabled && +row.expires_at > +now) {
       try {
         if (state === 'succeeded' && row.sealed_result) result = resultView.parse(open(this.key, binding(row, 'result'), row.sealed_result));
         if (state === 'pending' && row.sealed_arguments) change = action(row.tool, open(this.key, binding(row, 'args'), row.sealed_arguments)).args;
       } catch { /* Damaged or inaccessible sealed fields remain private. */ }
     }
-    return { id: row.id, plugin: 'Lapse', mode: this.config.plugins.mode==='mock' ? 'mock' as const : 'live' as const, tool: row.tool, label: tools[row.tool]?.label ?? 'Lapse action',
+    // Resolve a display label only from this grant's own recent, encrypted category lookup.
+    // Never trust a name supplied by the client or include it in the provider mutation.
+    let categoryName: string | undefined;
+    if (this.live && connection && change && 'mcId' in change && change.mcId &&
+        (row.tool === 'lapse.events.create' || row.tool === 'lapse.items.create') &&
+        await this.granted(db, connection, 'items:read')) {
+      const kind = row.tool === 'lapse.events.create' ? 'EVENT' : 'EXPIRATION';
+      const categoryId = change.mcId;
+      const lookups = await db<Execution>('jarvis_plugin_executions')
+        .where({ user_id: row.user_id, connection_id: connection.id, tool: 'lapse.categories', state: 'succeeded' })
+        .where('expires_at', '>', now).whereBetween('created_at', [new Date(+row.created_at - 30 * 60_000), row.created_at])
+        .whereNotNull('sealed_result').orderBy('created_at', 'desc').limit(4);
+      for (const lookup of lookups) {
+        try {
+          const list = resultView.parse(open(this.key, binding(lookup, 'result'), lookup.sealed_result!));
+          if (list.categoryKind !== kind) continue;
+          categoryName = list.categories?.find(category => category.id === categoryId)?.name;
+          break;
+        } catch { /* An unreadable label must not change the reviewed arguments. */ }
+      }
+    }
+    return { categoryName, id: row.id, plugin: 'Lapse', mode: this.config.plugins.mode==='mock' ? 'mock' as const : 'live' as const, tool: row.tool, label: this.live && row.tool==='lapse.items.list' ? 'Lapse items' :
+      this.live && row.tool==='lapse.items.upcoming' ? 'Upcoming in Lapse' : tools[row.tool]?.label ?? 'Lapse action',
       scope: row.scope, state, mutation: row.mutation, result, change, canConfirm: !!change && state === 'pending', confirmUntil: row.confirm_until,
       code: row.code, createdAt: row.created_at, dataAvailable: !!result };
   }
@@ -435,7 +471,7 @@ export class PluginService {
     const connection = await this.active(this.db, user, now);
     if (!connection || !await this.granted(this.db, connection, 'briefing:read')) return;
     try {
-      const report = await this.run(user, requestId, { tool: 'lapse.items.upcoming', args: { from, to } }, { origin: 'briefing' }, signal, now);
+      const report = await this.run(user, requestId, { tool: 'lapse.items.upcoming', args: { from, to, ...(this.live && {includeEvents:true}) } }, { origin: 'briefing' }, signal, now);
       if (report.result?.items.length) return { execution: report.id };
       if (report.result && !report.result.total && !report.result.hasMore) return { status: 'empty' as const };
     } catch { /* Briefing generation is independent from plugin availability. */ }
