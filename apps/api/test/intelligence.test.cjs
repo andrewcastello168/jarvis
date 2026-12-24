@@ -181,9 +181,14 @@ test('direct personal questions use current, consented interests and Radar follo
 
 test('briefings still run before migration 19 and monitor availability recovers without restarting', async () => {
   const { ProactiveEngine } = require('../dist/proactive/engine');
+  const { inspectDatabase } = require('../scripts/check-db.cjs');
+  const check = () => db.transaction(inspectDatabase, { readOnly: true });
   const owner = await register('Forest');
   await db.migrate.down({ name: '202612250019_intelligence.cjs' });
   try {
+    const before = await check();
+    assert.ok(before.includes('Automations | missing jarvis_automations, jarvis_automation_runs'));
+    assert.ok(before.includes('Migration 19 | not recorded'));
     const state = await api(owner, '/automations');
     assert.equal(state.available, false);
     assert.equal(state.reason, 'migration');
@@ -198,6 +203,9 @@ test('briefings still run before migration 19 and monitor availability recovers 
   } finally {
     await db.migrate.latest();
   }
+  const after = await check();
+  assert.ok(after.includes('Automations | both tables accessible to this role'));
+  assert.ok(after.includes('Migration 19 | recorded'));
   assert.equal((await api(owner, '/automations')).available, true);
 });
 
