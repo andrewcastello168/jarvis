@@ -1,6 +1,6 @@
 # JARVIS architecture
 
-The current mobile app uses three-step onboarding and four tabs. [V1 Personalization](PERSONALIZATION.md) defines the profile, recommendations, and subscription flow. Earlier phase endpoints remain available for legacy clients.
+The current mobile app uses three-step onboarding and four tabs. [V3 services and endpoints](PERSONAL_INTELLIGENCE.md) cover Home, device sessions, scheduled monitors and confirmed Lapse actions. [V1 Personalization](PERSONALIZATION.md) defines the profile, recommendations, and subscription flow. Earlier phase endpoints remain available for legacy clients.
 
 The pnpm workspace contains Expo in `apps/mobile`, a separate [management console](ADMIN_CONSOLE.md) in `apps/admin` and NestJS in `apps/api`. Both clients use the same session and role checks. PostgreSQL and Knex persist accounts and personal preferences. Development uses the local JARVIS Compose database. [Database design](DATABASE.md) describes the current and planned schemas. [Lapse reference](LAPSE_REFERENCE.md) records the source review.
 

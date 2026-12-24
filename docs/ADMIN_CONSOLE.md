@@ -75,7 +75,7 @@ Each scheduled or console run goes through the same operation lease, with item-l
 
 The local calendar date and IANA zone determine eligibility. The earlier matching instant wins on a repeated hour. A missing minute moves to the first valid minute after the gap. The unique daily record prevents duplicate automatic generation. Users choose any of the 1,440 minutes and can turn push off independently.
 
-Use native development builds to verify speech and device push. [Lapse](LAPSE_INTEGRATION.md) includes a read-only OAuth client and a separate development adapter. Keep it disabled in production pending upstream verification. Meetings are outside the expiration API. Production rejects mock AI, web search, push and Lapse settings.
+Use native development builds to verify speech and device push. [Lapse](LAPSE_INTEGRATION.md) supports OAuth read access and optional individually confirmed changes. Verify the deployed issuer and granted scopes before enabling writes. Production rejects mock AI, web search, push and Lapse settings.
 
 ## Reproducible local verification
 

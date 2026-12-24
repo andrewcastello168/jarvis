@@ -229,3 +229,7 @@ The per-account wall time lives in `jarvis_preferences.notifications.briefingTim
 `202612210015_management.cjs` keeps the existing user, provider, model, topic and ledger tables. It adds user roles, account AI policy and quotas, encrypted personal and provider credentials, a managed catalog flag, a topic discovery pause flag, and per-request access mode and token reservations. The singleton `jarvis_system` stores the owner reference, versioned settings and route overrides. A partial unique index and a trigger enforce a single protected owner. Use the [one-time CLI](ADMIN_CONSOLE.md) with the migration connection only.
 
 `jarvis_admin_audit` records privileged changes and selected account events, with insert and read privileges for the runtime. `jarvis_job_schedules` and `jarvis_job_runs` track the six shared worker operations, their leases, actor IDs, counters and execution times. Existing per-item claims and daily uniqueness remain in force. The cleanup function keeps its reference checks, batch bounds and locks while accepting the configured article retention period. Apply the updated [role grants and Cron schedules](PRODUCTION_V1.md) with the database upgrade.
+
+## Personal intelligence
+
+[Migration 19 and the monitoring lifecycle](PERSONAL_INTELLIGENCE.md#scheduling-and-storage) extend per-account state with recurring checks and bounded run history. The existing encrypted plugin execution and notification tables remain the source of truth for actions and delivery.

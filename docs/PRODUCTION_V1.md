@@ -56,7 +56,7 @@ pnpm --filter @jarvis/api db:status
 
 The check reports the role, schema and driver TLS. For a pooled connection it separately reports PostgreSQL-side TLS as observed behind the pooler. Check the migration history first. A database ending at `202612060012_cleanup_null_guard.cjs` needs `202612120013_personalization.cjs`, `202612200014_backgrounds.cjs`, `202612210015_management.cjs` and `202612220016_v2.cjs`. For newer databases verify the pending list first. Use Knex to apply pending files in order. Verify the topic catalog, the background dictionary and existing subscriptions. Keep earlier migration history intact. See [V1 Personalization](PERSONALIZATION.md).
 
-After migration 17, run these grants as the **migration role**. In this deployment the database admin `postgres` schedules Cron and needs access to the JARVIS tables and cleanup function. Replace that role only if using another verified operator. Repeat the grants after any future migration that creates runtime tables.
+After migration 19, run these grants as the **migration role**. In this deployment the database admin `postgres` schedules Cron and needs access to the JARVIS tables and cleanup function. Replace that role only if using another verified operator. Repeat the grants after any future migration that creates runtime tables.
 
 ```sql
 grant select, insert, update, delete on all tables in schema jarvis to jarvis_api, postgres;
@@ -95,7 +95,7 @@ Use the [Admin Console runbook](ADMIN_CONSOLE.md) for the separate web deploymen
 | `JARVIS_WEB_SEARCH_MODE`, `JARVIS_BRAVE_SEARCH_KEY`, `JARVIS_TOPIC_TRUSTED_HOSTS` | Begin with `disabled`. Use `brave` and a restricted server key only for approved public source discovery. Leave trusted hosts empty until reviewing candidates and publication rights. |
 | `JARVIS_SEARCH_DAILY_LIMIT`, `JARVIS_SEARCH_ACCOUNT_LIMIT`, `JARVIS_TOPIC_SEARCH_QUERIES` | Example first-beta limits `4`, `2`, and `1` respectively. Search has its own accounting separate from AI. |
 | `JARVIS_PUSH_MODE`, `JARVIS_PUSH_KEY`, `JARVIS_EXPO_PUSH_ACCESS_TOKEN` | Begin with `disabled`. For native delivery choose `expo`, use an independent 64-hex encryption key, and supply the Expo access token if Enhanced Push Security is enabled. Preserve the encryption key while registered device tokens still depend on it. |
-| `JARVIS_LAPSE_MODE` | Leave `disabled` for the initial beta. |
+| `JARVIS_LAPSE_MODE`, `JARVIS_PLUGIN_KEY` | Keep the environment fallback disabled for Admin-managed Lapse. Configure an independent, stable 64-hex plugin key and the credential key on the backend. Follow [OAuth registration](LAPSE_INTEGRATION.md) before enabling access. |
 
 Use a password manager or secret generator for each 64-hex key. The environment defaults and model schema are in `.env.example` and [AI Engine](AI_ENGINE.md). Hosted mode disables in-process timers and automatic memory extraction. Manual memory and relevance retrieval remain available.
 

@@ -1,6 +1,6 @@
 # JARVIS
 
-Start with the [consumer V2 guide](docs/CONSUMER_V2.md) for migration 17, local workers, provider routing, delegated Lapse and deployment.
+Start with [JARVIS V3](docs/PERSONAL_INTELLIGENCE.md) for Home, Assistant, Radar, automations, migration 19, local verification and deployment. The [V2 guide](docs/CONSUMER_V2.md) covers the earlier provider setup and migration 17.
 
 JARVIS is a pnpm workspace with a NestJS API, an Expo Router mobile app and a responsive TypeScript admin console. The two clients share the existing authentication, PostgreSQL database and AI ledger.
 
@@ -75,7 +75,7 @@ Store migration files in `apps/api/migrations`. `pnpm db:stop` retains the datab
 
 ## Phase 1B mobile access
 
-Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and create a local account. Complete onboarding to access Radar, Briefing, Assistant and Settings. Settings includes the dashboard, personal workspace, appearance, integrations, sign-out and password-confirmed account deletion. Phase 1A browser screenshots remain in `docs/screenshots/`.
+Start the API and run `pnpm --filter @jarvis/mobile web`. Open Expo’s URL and create a local account. Complete onboarding to open [Home, Assistant, Radar and Settings](docs/PERSONAL_INTELLIGENCE.md). Home opens the daily briefing and history. Settings includes personalization, memory, monitors, integrations and account security. Phase 1A browser screenshots remain in `docs/screenshots/`.
 
 | Setting | Development value |
 | --- | --- |
@@ -126,11 +126,11 @@ Apply local migrations and enable the daily briefing in notification settings. R
 
 ## Phase 6A plugins
 
-Register the confidential JARVIS client with the Lapse operator, configure Admin → Integrations and authorize under Settings → Lapse. The delegated adapter is read-only. See the [Lapse integration contract](docs/LAPSE_INTEGRATION.md) and [local test instructions](docs/CONSUMER_V2.md).
+Register the confidential JARVIS client with the Lapse operator, configure Admin → Integrations and authorize under Settings → Lapse. The default grant is read-only. Users may authorize individual write permissions. See the [Lapse integration contract](docs/LAPSE_INTEGRATION.md) and [local test instructions](docs/CONSUMER_V2.md).
 
 ## Voice Mode
 
-Open Voice Mode from Assistant, Radar or the dashboard. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. Live Lapse Phase 6B is postponed. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)
+Open Voice Mode from Assistant, Radar or the dashboard. Device recognition sends the final message as text through the existing Assistant API, and device speech synthesis can play the reply automatically. Native recognition requires a development build. Browsers without recognition can use typing or keyboard dictation. [Voice Mode setup and verification](docs/VOICE_ENGINE.md)
 
 ## Production V1
 
