@@ -18,7 +18,7 @@ const page = {
   offset: z.coerce.number().int().min(0).max(10000).default(0),
 };
 const sourceQuery = z.strictObject(page);
-const articleQuery = sourceQuery.extend({ sourceId: id.optional() });
+const articleQuery = sourceQuery.extend({ sourceId: id.optional(), q:z.string().trim().min(1).max(100).optional() });
 export type PublicArticleFields = Pick<
   ArticleRow,
   | 'id'
@@ -62,7 +62,7 @@ export class DiscoveryController {
 
   @Get('articles')
   async articles(@Query() raw: unknown) {
-    const { limit, offset, sourceId } = validate(articleQuery, raw);
+    const { limit, offset, sourceId, q } = validate(articleQuery, raw);
     const query = this.db<ArticleRow>('jarvis_articles').select(
       'id',
       'source_id',
@@ -75,6 +75,7 @@ export class DiscoveryController {
       'fetched_at',
       'attribution_ids',
     );
+    if (q) query.whereRaw("strpos(lower(concat_ws(' ',title,excerpt,topics::text)),lower(?))>0",[q]);
     if (sourceId) query.whereRaw('?::uuid = any(attribution_ids)', [sourceId]);
     const rows = await query
       .orderByRaw('coalesce(published_at, fetched_at) desc')

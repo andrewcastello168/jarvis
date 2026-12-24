@@ -90,7 +90,7 @@ export class PushDelivery {
       });
       const event = await tx<Event>('jarvis_notifications').where({ id: attempt.notification_id, user_id: attempt.user_id }).where('expires_at', '>', now).first();
       if (!current?.prefs.push || !device || device.revoked_at || device.revision !== attempt.device_revision || !event ||
-        +device.last_seen_at < +now - 60 * day || !eventEnabled(event.kind, current) ||
+        +device.last_seen_at < +now - 60 * day || !eventEnabled(event.kind, current,event.evidence) ||
         !await activeFamily(tx, now).where({ 's.user_id': attempt.user_id, 's.family_id': device.family_id }).first('s.id')) {
         await update({ state: 'cancelled', error_code: 'NO_ACTIVE_PERMISSION' });
         return;

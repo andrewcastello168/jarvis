@@ -1,3 +1,4 @@
+import { Automations } from './automations';
 import { cleanup, scheduled } from '../internal/schedules';
 import { Inject, Injectable, Logger, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
@@ -15,7 +16,10 @@ export class ProactiveScheduler implements OnModuleInit, OnModuleDestroy {
   private active?: Promise<void>;
 
   constructor(@Inject(DB) private readonly db: Knex, @Inject(CONFIG) private readonly config: Config,
-    private readonly engine: ProactiveEngine, private readonly delivery: PushDelivery, @Optional() private readonly plugins?: PluginService) {}
+    private readonly engine: ProactiveEngine, private readonly delivery: PushDelivery, @Optional() private readonly plugins?: PluginService,
+    @Optional() private readonly tasks?: Automations) {}
+
+  async monitors(signal:AbortSignal) { return await this.tasks?.runDue(signal) ?? 0; }
 
   onModuleInit() {
     if (!this.config.proactive.enabled) return;
@@ -57,7 +61,7 @@ export class ProactiveScheduler implements OnModuleInit, OnModuleDestroy {
 
   private async cycle(signal: AbortSignal) {
     await scheduled(this.db, this.config, 'proactive', async () => ({
-      briefings: await this.run('briefings', signal), alerts: await this.run('alerts', signal),
+      briefings: await this.run('briefings', signal), alerts: await this.run('alerts', signal), monitors: await this.monitors(signal),
     }));
     await scheduled(this.db, this.config, 'notifications', async () => ({
       delivery: await this.delivery.process(signal), receipts: await this.delivery.receipts(signal),
