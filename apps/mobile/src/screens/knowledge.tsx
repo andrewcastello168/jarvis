@@ -27,10 +27,12 @@ const statuses: ProjectStatus[] = ['active', 'paused', 'completed', 'archived'];
 const sections = { Confirmed: 'active', 'To review': 'candidate', Archived: 'archived' } as const;
 type MemorySection = keyof typeof sections;
 
-export function Memories() {
+export function Memories({ onClear }: { onClear?: () => void }) {
   const { client, account } = useJarvis();
   const router = useRouter();
   const action = useAction();
+  const privacy = account?.preferences.privacy;
+  const recall = privacy?.personalization !== false && privacy?.personalMemory !== false;
   const [view, setView] = useState<MemorySection>('Confirmed');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<Kind>();
@@ -64,9 +66,11 @@ export function Memories() {
 
   return <View style={styles.stack}>
     <SectionHeading title="Personal memory" action="Privacy" onPress={() => router.push('/preference/privacy')} />
-    <Copy tone="muted">{account?.preferences.privacy.automaticMemory && account.preferences.privacy.personalization
-      ? 'JARVIS can suggest memories from eligible messages. Review them here.'
-      : 'You can save your own notes. Automatic extraction is off.'}</Copy>
+    <Copy tone="muted">{!recall
+      ? 'Recall is paused. Your saved notes stay here until you turn it back on in Privacy.'
+      : privacy?.automaticMemory
+        ? 'JARVIS can use confirmed notes across chats and suggest new ones from eligible messages.'
+        : 'JARVIS can use confirmed notes across chats. Automatic suggestions are off.'}</Copy>
     {!!list.data?.pending && <Button kind="quiet" label={`Review ${list.data.pending} pending ${list.data.pending === 1 ? 'memory' : 'memories'}`}
       onPress={() => choose('To review')} />}
     <Segments values={['Confirmed', 'To review', 'Archived']} current={view} onChange={choose} />
@@ -80,8 +84,11 @@ export function Memories() {
     {list.error && <><Notice danger text={list.error} /><Button label="Retry loading memories" kind="outline" onPress={list.retry} /></>}
     {!!action.error && <Notice danger text={action.error} />}
     {!list.data && !list.error && <LoadingView />}
-    {list.data?.items.length === 0 && !editor && <StateView icon={BookOpen} title="Nothing here yet."
-      description={query || kind ? 'Try a different search or category.' : view === 'To review' ? 'Suggested memories will appear here.' : 'Save a thought or preference you want to keep.'} />}
+    {list.data?.items.length === 0 && !editor && <StateView icon={BookOpen}
+      title={query || kind ? 'No matching notes' : view === 'Confirmed' ? 'No saved notes yet' : view === 'To review' ? 'Nothing to review' : 'No archived notes'}
+      description={query || kind ? 'Try a different search or category.' : view === 'To review'
+        ? 'You can manage chat suggestions in Privacy.' : view === 'Archived' ? 'Notes you archive will appear here.'
+        : 'Profile interests and Radar follows are saved separately. Add a note for details like a hobby or a preference.'} />}
     {list.data?.items.map(item => <View key={item.id}>
       <Row icon={item.status === 'archived' ? Archive : BookOpen} title={item.content} subtitle={kinds[item.kind]}
         onPress={() => { setSelected(selected === item.id ? undefined : item.id); setConfirm(false); }} />
@@ -122,11 +129,22 @@ export function Memories() {
       <Label>Category</Label>
       <View style={styles.options}>{kindLabels.map(value => <Option key={value} label={kinds[value]} selected={editor.kind === value}
         onPress={() => setEditor({ ...editor, kind: value })} />)}</View>
-      <Button label="Save memory" disabled={action.busy || !editor.content.trim()} onPress={() => mutate(() =>
-        client.request(editor.id ? `/memories/${editor.id}` : '/memories', { method: editor.id ? 'PATCH' : 'POST',
-          body: { kind: editor.kind, content: editor.content } }))} />
+      <Button label="Save memory" disabled={action.busy || !editor.content.trim()} onPress={() => mutate(async () => {
+        await client.request(editor.id ? `/memories/${editor.id}` : '/memories', {
+          method: editor.id ? 'PATCH' : 'POST',
+          body: { kind: editor.kind, content: editor.content },
+        });
+        if (!editor.id) {
+          setQuery('');
+          setKind(undefined);
+          setCategories(false);
+          choose('Confirmed');
+        }
+      })} />
       <Button label="Cancel" kind="quiet" onPress={() => setEditor(undefined)} />
     </View> : <Button label="Add a memory" icon={Plus} kind="outline" onPress={() => setEditor({ content: '', kind: 'fact' })} />}
+    {onClear && !editor && !list.error && !!list.data?.items.length && !query && !kind &&
+      <Button label="Clear all memories" kind="danger" onPress={onClear} />}
   </View>;
 }
 

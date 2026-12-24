@@ -24,6 +24,7 @@ const allowed = [apiUrl, ...webOrigins];
 const bareId = 'gemini-3.8-flash';
 const geminiId = 'ag/gemini-3.8-flash-high';
 const lapse = require('./lapse-contract.cjs');
+const personalContext = process.argv.includes('--personal-context');
 const contract = process.argv.includes('--lapse-contract') ? lapse.fixture() : null;
 const adminOnly = process.argv.includes('--admin-only');
 const unconfigured = process.argv.includes('--unconfigured');
@@ -221,7 +222,7 @@ async function run() {
         user_id: owner.userId, topic_id: topic.id, topic: topic.name, normalized_topic: topic.normalized_name,
       })));
     }
-    if (!unconfigured && !contract)
+    if (!unconfigured && !contract && !personalContext)
       await consoleUi(
         browser,
         () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000)),
@@ -813,6 +814,7 @@ async function mobile(browser, dispatch) {
     [390, 'dark'],
     [430, 'light'],
   ]) {
+    if (personalContext && ![320, 390].includes(width)) continue;
     if(contract && width!==390) continue;
     if (process.env.JARVIS_UI_WIDTH && width !== Number(process.env.JARVIS_UI_WIDTH)) continue;
     const page = await isolatedPage(browser, {
@@ -832,6 +834,9 @@ async function mobile(browser, dispatch) {
     });
     try {
       page.on('pageerror', (error) => errors.push(error.message));
+      page.on('console', (message) => {
+        if (message.text().includes('Unexpected text node')) errors.push(message.text());
+      });
       await page.route('http://127.0.0.1:3102/auth/register', async (route) => {
         const registration = await route.fetch();
         const { accessToken } = await registration.json();
@@ -896,6 +901,64 @@ async function mobile(browser, dispatch) {
       await visible('Choose your topics');
       assert.ok(await button('Continue').isDisabled());
       await button('Select Software Engineering').click();
+      if (personalContext) {
+        const tab = (name) => page.getByRole('tab', { name, exact: true }).last();
+        let briefings = 0;
+        page.on('request', (request) => {
+          if (request.url() === apiUrl + '/briefings/latest' && request.method() === 'GET') briefings++;
+        });
+        await page.route(apiUrl + '/automations', (route) => route.fulfill({
+          status: 503,
+          headers: { 'Access-Control-Allow-Origin': webOrigins[0], 'Access-Control-Allow-Credentials': 'true' },
+          json: { error: { code: 'TEMPORARY_ERROR', message: 'Try again.' } },
+        }), { times: 1 });
+        await button('Continue').click();
+        await button('Open Home').click();
+        await button('Open daily briefing').waitFor();
+        await button('Retry automations').waitFor();
+        await snap('home-retry');
+        assert.ok(briefings > 0);
+        const initial = briefings;
+        const recovered = page.waitForResponse((response) =>
+          response.url() === apiUrl + '/automations' && response.status() === 200);
+        await button('Retry automations').click();
+        await recovered;
+        await button('Retry automations').waitFor({ state: 'hidden' });
+        await snap('home-recovered');
+        assert.equal(briefings, initial);
+        await tab('Assistant').click();
+        const ask = async (prompt, sources) => {
+          await field('Message JARVIS').fill(prompt);
+          await button('Send message').click();
+          await visible('Used context from ' + sources + '.');
+          await button('Send message').waitFor();
+        };
+        await ask('hobi saya apa dan saya follow apa aja', 'Radar Following, interests');
+        await snap('assistant-lists');
+        await ask('saya ada follow radar apa aja', 'Radar Following');
+        await tab('Settings').click();
+        await button('Memory').click();
+        await visible('No saved notes yet');
+        assert.equal(await button('Clear all memories').count(), 0);
+        await snap('memory-empty');
+        await field('Search memories').fill('unrelated');
+        await button('Add a memory').click();
+        await field('Memory note').fill('Hobi saya bermain catur');
+        await button('Interest').click();
+        await button('Save memory').click();
+        await visible('Hobi saya bermain catur');
+        await button('Clear all memories').waitFor();
+        await snap('memory-confirmed');
+        await button('Go back').click();
+        await tab('Assistant').click();
+        await button('Start new conversation').click();
+        await visible('What’s on your mind?');
+        await ask('apa hobi saya?', 'interests, personal memory');
+        await snap('assistant-memory');
+        assert.deepEqual(errors, []);
+        console.log(width, colorScheme, 'Home retry, Assistant context and personal memory passed');
+        continue;
+      }
       if (contract) {
         await button('Continue').click();
         await button('Open Home').click();

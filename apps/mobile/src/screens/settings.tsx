@@ -463,8 +463,7 @@ export function Preference() {
         {page.id === 'password' && <Password />}
         {page.id === 'memory' && (
           <>
-            <Memories />
-            <Button label="Clear all memories" kind="danger" onPress={() => setClear(true)} />
+            <Memories onClear={() => setClear(true)} />
             {clear && (
               <Sheet title="Clear all memories?" close={() => setClear(false)}>
                 <Copy>

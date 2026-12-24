@@ -59,7 +59,7 @@ export function useLatestBriefing() {
   const [checks, setChecks] = useState(0);
   const result = useAiResource(useCallback(() => client.request<Latest>('/briefings/latest'), [client]), true);
   const { retry } = result;
-  const waiting = progress(result.data?.state);
+  const waiting = !result.loading && progress(result.data?.state);
   const scheduled = result.data?.schedulerEnabled;
   useEffect(() => {
     if (!waiting || !scheduled || checks >= 12 || !online) return;

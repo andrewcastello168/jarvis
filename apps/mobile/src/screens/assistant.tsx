@@ -13,6 +13,14 @@ import { PluginCard } from './plugin-activity';
 import { MarkdownResponse } from './markdown';
 import { Button, Copy, Display, IconButton, Label, LoadingView, Notice, PageHeading, Screen, useTactile } from '../ui';
 
+const sourceLabels: Record<string, string> = {
+  watchlist: 'Radar Following',
+  interest: 'interests',
+  radar: 'Radar articles',
+  conversation: 'this conversation',
+  memory: 'personal memory',
+};
+
 export function Assistant() {
   const router = useRouter();
   const { colors, reducedMotion, online, ai, account, client } = useJarvis();
@@ -63,9 +71,6 @@ export function Assistant() {
     <PageHeading title="Assistant" description={chat.chat?.title}
       action={compactHeader ? undefined : headerActions} />
     {compactHeader && headerActions}
-    {chat.sources.length > 0 && <Copy tone="muted" style={{ marginTop: 10, fontSize: 12 }}>
-      Used context from {chat.sources.map(source => source === 'radar' ? 'Radar' : source).join(', ')}.
-    </Copy>}
     {!!(memory?.active || memory?.suggested) && <View style={styles.serviceNote}>
       <Copy tone="muted" style={{ fontSize: 12 }}>{memory?.suggested
         ? 'JARVIS has a memory suggestion from this chat.' : 'This chat contributed to your memory.'}</Copy>
@@ -104,9 +109,14 @@ export function Assistant() {
         <View style={styles.fromAssistant}>
           <OrbitMark size={21} /><Label accent>{metadata.data?.mode === 'mock' ? 'JARVIS · LOCAL SIMULATION' : 'JARVIS'}</Label>
         </View>
+        {chat.sources?.requestId === item.id && chat.sources.labels.length > 0 && (
+          <Copy tone="muted" style={{ fontSize: 12 }}>
+            Used context from {chat.sources.labels.map(source => sourceLabels[source] ?? source).join(', ')}.
+          </Copy>
+        )}
         {!!item.response && (!item.activity || item.activity.state === 'denied') && <MarkdownResponse text={item.response} />}
         {!!item.activity && <PluginCard entry={item.activity} prompt={item.prompt} />}
-        {!item.activity && item.response && /\b(lapse|remind me|ingatkan)\b/i.test(item.prompt) &&
+        {!item.activity && !!item.response && /\b(lapse|remind me|ingatkan)\b/i.test(item.prompt) &&
           <Button label="Open Lapse settings" kind="quiet" onPress={()=>router.push('/integration/lapse')}/>}
         {item.status === 'generating' && !item.response && <View accessibilityLiveRegion="polite" style={styles.thinking}>
           {!reducedMotion && <ActivityIndicator size="small" color={colors.accent} />}

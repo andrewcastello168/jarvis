@@ -37,6 +37,7 @@ type Run = {
   status: 'running' | 'permission' | 'failed' | 'notified' | 'quiet' | 'muted';
 };
 type Tasks = {
+  available?: boolean;
   upcoming?: PluginActivity['result'];
   items: Task[];
   watches: { id: string; topic: string }[];
@@ -110,6 +111,11 @@ export function Automations() {
           <DataError message={result.error} retry={result.retry} />
         ) : !data ? (
           <LoadingView />
+        ) : data.available === false ? (
+          <>
+            <Notice text="Automations need a server update. Ask the workspace owner to finish setup." />
+            <Button label="Check again" kind="outline" onPress={result.retry} />
+          </>
         ) : (
           <>
             <Copy tone="muted">
