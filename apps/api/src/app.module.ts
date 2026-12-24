@@ -41,9 +41,9 @@ import { PluginRouting } from './plugins/routing.js';
 import { PLUGIN_ADAPTER_OVERRIDE, PluginService } from './plugins/service.js';
 import type { AiProvider } from './ai/contracts.js';
 
-@Controller('health')
+@Controller()
 class HealthController {
-  @Get()
+  @Get(['', 'health'])
   check() { return { status: 'ok' }; }
 }
 
