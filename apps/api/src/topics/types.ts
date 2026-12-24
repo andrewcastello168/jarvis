@@ -1,6 +1,7 @@
 import { normalized, words } from '../radar/candidates';
 
 // Reserved operator evidence. Automatic relevance checks may only supply keywords.
+export const curatedFeed = 'catalog:whole-feed';
 export const dedicatedFeed = 'operator:whole-feed';
 export type Topic = { id: string; name: string; normalized_name: string; description: string; keywords: string[]; facets: string[];
   language: string | null; master?: boolean; expansion_status: string; expansion_version: number };

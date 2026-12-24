@@ -56,15 +56,8 @@ export class JobRunner {
     switch (operation) {
       case 'cleanup':
         return cleanup(this.db);
-      case 'topics': {
-        const outcomes = [];
-        for (let i = 0; i < 2 && !signal.aborted; i++) {
-          const outcome = await this.topics.runOne(signal);
-          if (outcome.state === 'idle') break;
-          outcomes.push(outcome.state);
-        }
-        return { outcomes };
-      }
+      case 'topics':
+        return this.topics.runCycle(signal, 2);
       case 'discovery': {
         const results = await this.discovery.runCycle(signal, undefined, { retainLogs: false, hourly: true });
         return { outcomes: results.map((result) => result.outcome) };

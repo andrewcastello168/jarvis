@@ -15,7 +15,8 @@ import { TopicCatalog, assessCoverage, createTopic, ensureCoverage, exactTopic, 
 import { Deferred, Fenced, TopicJobs, type Lease } from './jobs';
 import { expandPrompt, expansion, relevancePrompt, resolution, resolvePrompt, sourceDecision } from './scoring';
 import { advertisedFeeds, BraveWebSearch, MockWebSearch, searchCandidate, type WebSearchProvider } from './search';
-import { cooldownMs, corroboratedAlias, dedicatedFeed, type Review, type Subscription, type Topic } from './types';
+import { connectFeeds } from './feeds';
+import { curatedFeed, cooldownMs, corroboratedAlias, dedicatedFeed, type Review, type Subscription, type Topic } from './types';
 
 export const TOPIC_TRANSPORT = Symbol('TOPIC_TRANSPORT');
 export type TopicTransport = { feed: FeedTransport; publisher: Pick<SecureFeedHttp, 'publisherHome'>; search?: WebSearchProvider };
@@ -67,7 +68,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     if (!this.config.topics.enabled) return;
     const tick = () => {
       if (this.scheduled || this.stop.signal.aborted) return;
-      this.scheduled = scheduled(this.db, this.config, 'topics', () => this.runOne(this.stop.signal).then(row => ({ outcomes: [row.state] }))).catch(() => {
+      this.scheduled = scheduled(this.db, this.config, 'topics', () => this.runCycle(this.stop.signal, 1)).catch(() => {
         console.error('JARVIS topic discovery cycle did not complete.');
       }).finally(() => { this.scheduled = undefined; });
     };
@@ -87,6 +88,16 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     if (!active || (this.config.ai.appConcurrency > 1 && active.actor !== userId)) return;
     active.control.abort();
     await Promise.race([active.done, delay(700)]);
+  }
+
+  async runCycle(signal: AbortSignal, limit: number) {
+    const outcomes = await connectFeeds(this.db, this.config.discovery, this.transport.feed, signal);
+    for (let i = 0; i < limit && !signal.aborted; i++) {
+      const outcome = await this.runOne(signal);
+      if (outcome.state === 'idle') break;
+      outcomes.push(outcome.state);
+    }
+    return { outcomes };
   }
 
   async runOne(signal = this.stop.signal, key?: string) {
@@ -237,7 +248,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
       } else if (known) {
         await this.jobs.fenced(job, async tx => {
           await tx('jarvis_topic_sources').where({ topic_id: topic.id, source_id: source.id })
-            .whereRaw('not (?=any(evidence))', [dedicatedFeed]).update({
+            .whereRaw('not (array[?,?]::text[] && evidence)', [dedicatedFeed, curatedFeed]).update({
             facets: [], evidence: match.evidence, score: match.score, validated_at: new Date(), updated_at: new Date(),
           });
         });
@@ -271,7 +282,7 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
       topic_id: topic.id, source_id: sourceId, status: 'active', score: evidence.score,
       facets: evidence.facets, evidence: evidence.evidence, origin, validated_at: new Date(), updated_at: new Date(),
     }).onConflict(['topic_id', 'source_id']).merge(['score', 'facets', 'evidence', 'validated_at', 'updated_at'])
-      .whereRaw('not (?=any(jarvis_topic_sources.evidence))', [dedicatedFeed]);
+      .whereRaw('not (array[?,?]::text[] && jarvis_topic_sources.evidence)', [dedicatedFeed, curatedFeed]);
     await markRadarDue(tx, topic.id);
   }
 
