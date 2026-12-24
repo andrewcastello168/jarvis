@@ -16,7 +16,7 @@ export function useConversation() {
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState<{ input: ChatRequest; turn: Turn }>();
-  const [sources, setSources] = useState<{ id: string; labels: string[] }>();
+  const [sources, setSources] = useState<{ conversationId: string; requestId: string; labels: string[] }>();
   const [older, setOlder] = useState<{ id: string; turns: Turn[]; before: number | null }>();
   const [localError, setLocalError] = useState<string>();
   const load = useCallback(() => id ? client.request<ConversationDetail>(pathFor(id)) : Promise.resolve(null), [client, id]);
@@ -55,6 +55,7 @@ export function useConversation() {
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
+    setSources(undefined);
     setLocalError(undefined);
     pendingRefreshes.current = 0;
     let input: ChatRequest | undefined;
@@ -79,7 +80,9 @@ export function useConversation() {
         date: new Date().toISOString(), response: '', status: 'generating' } });
       await client.streamChat(submitted, controller.signal, event => {
         if (controller.signal.aborted) return;
-        if (event.type === 'context') setSources({ id: submitted.conversationId, labels: event.sources });
+        if (event.type === 'context') setSources({
+          conversationId: submitted.conversationId, requestId: submitted.requestId, labels: event.sources,
+        });
         else setLive(current => current?.input === submitted
           ? { ...current, turn: { ...current.turn, ...(event.type === 'tool' ? { activity: event.activity } : { response: current.turn.response + event.text }) } } : current);
       });
@@ -111,7 +114,8 @@ export function useConversation() {
   }
 
   return {
-    id, chat, turns: visible, generating, busy, sources: sources?.id === id ? sources?.labels ?? [] : [],
+    id, chat, turns: visible, generating, busy,
+    sources: sources?.conversationId === id ? sources : undefined,
     loadOlder, hasOlder: !!before, loading: !!id && !chat && !resource.error, error: localError || resource.error,
     refresh, send, stop: () => active.current?.abort(),
   };

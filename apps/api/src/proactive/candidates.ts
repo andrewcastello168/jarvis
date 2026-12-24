@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 import type { ArticleRow } from '../discovery/types';
 import { matching, words } from '../radar/candidates';
 import type { Watchlist } from '../radar/types';
+import { monitorStorage } from './monitor-storage';
 import { subscriptionSignals } from '../topics/signals';
 import { calendarDate } from '../schemas';
 import { daysAfter } from './time';
@@ -76,6 +77,7 @@ export async function findInsight(db: Knex, owner: string, localDay: string, sto
 
 export async function insightView(db: Knex, owner: string, evidence: Evidence) {
   if (evidence.kind === 'monitor') {
+    if (await monitorStorage(db) !== 'ready') return null;
     const monitor = await db('jarvis_automations').where({id:evidence.id,user_id:owner,enabled:true,kind:evidence.source}).first();
     if (!monitor) return null;
     if (evidence.source==='lapse') {

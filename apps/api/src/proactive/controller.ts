@@ -7,6 +7,7 @@ import { presentArticles, type PublicArticleFields } from '../discovery/controll
 import { ApiError, validate, type AuthenticatedRequest } from '../http';
 import { calendarDate, uuid } from '../schemas';
 import { PluginService } from '../plugins/service';
+import { monitorStorage } from './monitor-storage';
 import { monitorList } from './automations';
 import { completedFeed, insightView } from './candidates';
 import { notificationDefaults } from './config';
@@ -48,7 +49,7 @@ export class ProactiveController {
         const article = records.get(ref.id);
         return article ? [{ ...article, excerpt: ref.excerpt }] : [];
       }),
-      monitors: personalized && row.content.monitors?.length ? (await monitorList(this.db,row.user_id)
+      monitors: personalized && row.content.monitors?.length && await monitorStorage(this.db) === 'ready' ? (await monitorList(this.db,row.user_id)
         .where('m.enabled',true).whereIn('m.id',row.content.monitors.map(m=>m.id)))
         .map(item=>({id:item.id,topic:item.topic,kind:item.kind,at:row.content.monitors!.find(m=>m.id===item.id)!.at})) : [],
       lapseStatus: personalized ? row.content.lapseStatus : undefined,

@@ -12,16 +12,24 @@ export function useAiResource<T>(load: () => Promise<T>, clearOnBlur = false) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
+  // Keep the current result visible during a same-screen poll. Drop private data on blur or a new loader.
+  useFocusEffect(useCallback(() => () => {
+    if (clearOnBlur) setData(undefined);
+  }, [load, clearOnBlur]));
   useFocusEffect(useCallback(() => {
     let active = true;
     setError(undefined);
+    setLoading(true);
     void load().then(value => { if (active) setData(value); }).catch(error => {
-      if (active) setError(errorMessage(error));
-    });
-    return () => { active = false; if (clearOnBlur) setData(undefined); };
+      if (!active) return;
+      if (clearOnBlur) setData(undefined);
+      setError(errorMessage(error));
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [load, attempt, clearOnBlur]));
   const retry = useCallback(() => setAttempt(value => value + 1), []);
-  return { data, error, retry };
+  return { data, error, retry, loading };
 }
 
 function Credentials({ data, retry }: { data: AiMetadata; retry: () => void }) {

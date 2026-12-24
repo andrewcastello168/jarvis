@@ -56,6 +56,13 @@ export function Home() {
   const top = personalized && feed.data?.items[0];
   const unreadCount = unread.data?.count;
   const state = latest.data?.state;
+  const failures = [
+    { label: 'daily briefing', error: latest.error, retry: latest.refresh },
+    { label: 'connected apps', error: catalog.error, retry: catalog.retry },
+    { label: 'automations', error: tasks.error, retry: tasks.retry },
+    { label: 'Radar', error: feed.error, retry: feed.retry },
+    { label: 'notifications', error: unread.error, retry: unread.retry },
+  ].filter((section) => section.error);
   const headline = latest.error
     ? 'Briefing unavailable'
     : state === 'ready'
@@ -68,20 +75,20 @@ export function Home() {
         ? 'Set up your briefing'
         : state === 'failed'
           ? 'Review your briefing'
-          : state === 'waiting'
+          : !state || state === 'waiting'
             ? 'Today’s briefing'
-            : !state
-              ? 'Checking your briefing…'
-              : 'Preparing your briefing';
+            : 'Preparing your briefing';
   const subtitle = latest.error
     ? null
-    : state === 'waiting'
-      ? latest.data?.schedulerEnabled && latest.data.nextAt
-        ? 'Scheduled · ' + localWhen(latest.data.nextAt, zone)
-        : 'Generate a summary on demand'
-      : state === 'ready' && briefing?.generatedAt
-        ? localWhen(briefing.generatedAt, zone)
-        : null;
+    : !state
+      ? 'Checking for updates…'
+      : state === 'waiting'
+        ? latest.data?.schedulerEnabled && latest.data.nextAt
+          ? 'Scheduled · ' + localWhen(latest.data.nextAt, zone)
+          : 'Generate a summary on demand'
+        : state === 'ready' && briefing?.generatedAt
+          ? localWhen(briefing.generatedAt, zone)
+          : null;
 
   function refresh() {
     latest.refresh();
@@ -225,26 +232,32 @@ export function Home() {
                   ? 'Reconnect Lapse'
                   : lapse.liveAvailable
                     ? 'Connect Lapse'
-                    : 'Lapse unavailable'
+                    : 'Lapse'
             }
             subtitle={
               lapse.connected
                 ? 'Review reminders and expirations'
                 : lapse.liveAvailable
                   ? 'Bring reminders into your day'
-                  : 'Account linking is not configured'
+                  : 'The workspace owner needs to enable linking'
             }
             onPress={() => router.push('/integration/lapse')}
           />
         )}
-        {!goal && !next && !unreadCount && (
-          <Row
-            icon={CalendarClock}
-            title="Set up a recurring check"
-            subtitle="Monitor a topic you follow"
-            onPress={() => router.push('/automations')}
-          />
-        )}
+        {personalized &&
+          tasks.data &&
+          tasks.data.available !== false &&
+          !tasks.error &&
+          !goal &&
+          !next &&
+          !unreadCount && (
+            <Row
+              icon={CalendarClock}
+              title="Set up a recurring check"
+              subtitle="Monitor a topic you follow"
+              onPress={() => router.push('/automations')}
+            />
+          )}
       </View>
       {top && (
         <View style={styles.section}>
@@ -258,8 +271,17 @@ export function Home() {
           />
         </View>
       )}
-      {(latest.error || catalog.error || tasks.error || feed.error || unread.error) && (
-        <Button kind="quiet" label="Some updates couldn’t load. Retry" onPress={refresh} />
+      {failures.length > 0 && (
+        <View style={styles.section}>
+          <Copy tone="muted" accessibilityLiveRegion="polite">
+            Couldn’t load {failures.map((section) => section.label).join(', ')}.
+          </Copy>
+          <Button
+            kind="outline"
+            label={failures.length === 1 ? 'Retry ' + failures[0].label : 'Retry missed updates'}
+            onPress={() => failures.forEach((section) => section.retry())}
+          />
+        </View>
       )}
     </Screen>
   );

@@ -45,6 +45,10 @@ All new application endpoints require a current bearer session. The API derives 
 
 Migration 202612250019_intelligence.cjs creates jarvis_automations and jarvis_automation_runs. It adds a due index, unique per-user source constraints, a per-monitor local-day key and a timezone invalidation trigger. The updated push invalidation function distinguishes monitor consent from ordinary insights. Existing accounts start with zero monitors. An empty-table rollback is supported for isolated tests. Use a forward fix if any monitors exist.
 
+During a rolling update, `GET /automations` returns `available: false` with a reason of `migration` or `permissions` if the monitor tables are missing or the current role lacks the required grants. Writes then fail with HTTP 503 and `MONITORS_UNAVAILABLE`. Briefings and other jobs skip the unavailable monitor data. The API checks again on the next request. Home identifies failed network requests and retries only those sections.
+
+Run `pnpm db:check` with the API connection to inspect table availability without modifying data. This check reports access for the current role. When migration 19 or its grants are missing, follow [the migration runbook](PRODUCTION_V1.md#3-rehearse-then-apply-migrations) with the migration role. A successful storage check does not verify the scheduler or a Lapse connection.
+
 A due check claims a one-minute lease using SKIP LOCKED, releases its transaction before reading the source and revalidates ownership, privacy and the lease before publication. A transient read failure is eligible for up to three checks with five-minute spacing in the same day. A restart can reclaim an expired lease. New topic articles must match the subscription, fall in the monitoring window and survive negative feedback and prior-alert checks. A Lapse monitor checks today and tomorrow. No personal reminder text enters a push. A matching check may still be muted by the alert preference or daily limit. Delivery rechecks eligibility and quiet hours. Run status “Added to inbox” records insertion, not device receipt. Run retention is 90 days. Encrypted Lapse execution snapshots expire independently after 30 days and are cleared on disconnect.
 
 ## Local validation
@@ -81,6 +85,10 @@ CHROMIUM_PATH=/usr/bin/chromium pnpm test:interfaces --lapse-contract
 ~~~
 
 Browser tests use isolated database schemas and test transports. The Lapse contract suite exercises the real application callback, permission checks, Assistant, review and receipt verification with a local issuer substitute. These tests cannot establish external availability, pricing or delivery.
+
+### Focused browser regression
+
+With the local Compose test environment, an API build, Chromium and the web export configured as above, run `pnpm test:interfaces --personal-context`. For Expo development exports, set `EXPO_NO_BUNDLE_SPLITTING=1` and use `--dev` to include React Native Web text node diagnostics. The journey checks Home recovery after a failed automations request, both Indonesian prompts, chat context labels and manual memory creation with an active filter. It uses the isolated test provider.
 
 ## Release requirements and limits
 

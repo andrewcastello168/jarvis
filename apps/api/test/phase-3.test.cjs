@@ -264,6 +264,33 @@ test('opted-in auto-confirmed memories survive source deletion with evidence rem
   assert.equal((await memoryList(a.accessToken)).length, 1);
 });
 
+test('the streaming provider sees the current topic list and profile interests without replaying old replies', async () => {
+  const { accessToken: token } = await signup('personal-context');
+  await json('/profile/onboarding', token, 'POST', {
+    displayName: 'Reader', language: 'English', timezone: 'UTC', interests: [], goals: [],
+  });
+  await json('/profile', token, 'PATCH', { otherInterests: ['Photography'] });
+  const topic = await db('jarvis_topics').where({ name: 'Software Engineering' }).first();
+  const channel = await json('/channels', token, 'POST', { topicId: topic.id });
+  const chat = await begin(token);
+  const question = 'hobi saya apa dan saya follow apa aja';
+  const events = await stream(await send(token, chat.id, question));
+  assert.deepEqual(events[0].sources, ['watchlist', 'interest']);
+  const messages = probe.chats.at(-1);
+  assert.equal(messages.at(-1).content, question);
+  assert.equal(messages[1].role, 'user');
+  assert.match(messages[1].content, /Software Engineering/);
+  assert.match(messages[1].content, /Photography/);
+  assert.ok(Buffer.byteLength(messages[1].content) + 16 <= 400);
+  await json('/channels/' + channel.id, token, 'DELETE', null, 204);
+  const next = await stream(await send(token, chat.id, 'saya ada follow radar apa aja'));
+  assert.deepEqual(next[0].sources, ['watchlist']);
+  const updated = probe.chats.at(-1);
+  assert.equal(updated.length, 3);
+  assert.match(updated[1].content, /Radar Following \(0\)/);
+  assert.doesNotMatch(updated[1].content, /Software Engineering|Photography/);
+});
+
 test('context is relevant, bounded, and isolated, and projects and retention are user-controlled', async () => {
   const a = await signup('context-owner');
   const b = await signup('context-stranger');
