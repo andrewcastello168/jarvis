@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, type TextInput, View, useWindowDimensions } from 'react-native';
 import {
   BrainCircuit,
   Cpu,
@@ -208,7 +208,8 @@ export function ChannelPicker({
   children,
   validating,
   open,
-  onSearch,
+  focusSearch,
+  onFocused,
 }: {
   recommendations?: Recommendations;
   selected: (item: InterestOption) => boolean;
@@ -217,9 +218,17 @@ export function ChannelPicker({
   children?: ReactNode;
   validating?: (value: boolean) => void;
   open?: (item: InterestOption) => void;
-  onSearch?: (active: boolean) => void;
+  focusSearch?: boolean;
+  onFocused?: () => void;
 }) {
   const { client, online } = useJarvis();
+  const searchInput = useRef<React.ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (focusSearch) {
+      searchInput.current?.focus();
+      onFocused?.();
+    }
+  }, [focusSearch, onFocused]);
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<{ query: string; topics: InterestOption[]; failed?: boolean }>();
   const [message, setMessage] = useState('');
@@ -249,7 +258,6 @@ export function ChannelPicker({
   }, [client, online, term]);
 
   const change = (value: string) => {
-    onSearch?.(!!value.trim());
     setQuery(value);
     setResult(undefined);
     setMessage('');
@@ -300,6 +308,7 @@ export function ChannelPicker({
     <View style={styles.stack}>
       <Field
         label=""
+        inputRef={searchInput}
         accessibilityLabel="Search or add a topic"
         placeholder={children ? 'Search or add a topic' : 'Search topics'}
         value={query}
@@ -390,9 +399,11 @@ export function usePreparingUpdates(preparing: boolean, refresh: () => void) {
 function Directory({
   channels,
   explore,
-  onSearch,
+  focusSearch,
+  onFocused,
 }: {
-  onSearch?: (active: boolean) => void;
+  focusSearch?: boolean;
+  onFocused?: () => void;
   channels: ReturnType<typeof useChannels>;
   explore?: () => void;
 }) {
@@ -495,7 +506,8 @@ function Directory({
           select={select}
           busy={disabled}
           open={open}
-          onSearch={onSearch}
+          focusSearch={focusSearch}
+          onFocused={onFocused}
         />
       )}
       {!!catalog.error && <DataError message={catalog.error} retry={catalog.retry} />}
@@ -522,7 +534,11 @@ function Directory({
 export function Following(props: { channels: ReturnType<typeof useChannels>; explore: () => void }) {
   return <Directory {...props} />;
 }
-export function Explore(props: { onSearch?: (active: boolean) => void; channels: ReturnType<typeof useChannels> }) {
+export function Explore(props: {
+  focusSearch?: boolean;
+  onFocused?: () => void;
+  channels: ReturnType<typeof useChannels>;
+}) {
   return <Directory {...props} />;
 }
 

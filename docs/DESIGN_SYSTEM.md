@@ -35,7 +35,7 @@ Group related rows under short headings. Use one direct Lapse entry under Connec
 
 | Component | Specification |
 | --- | --- |
-| Screen and PageHeading | Safe-area edges, scrollable content, keyboard handling, optional fixed footer and status notices. One page heading per route. |
+| Screen and PageHeading | Safe-area edges, scrollable content, keyboard handling, optional fixed header, fixed footer and status notices. Keep the Radar navigation and Reader back action in the header. Place Explore filters above their results. One page heading per route. |
 | Button and IconButton | Minimum 44 by 44. Primary uses accent and on-accent text. Provide named icon controls, visible feedback, and semantic disabled and selected states. |
 | Field | Visible label and error message. Inputs use 16 px type. Use correct keyboard, autocomplete, and submit behavior. |
 | Row and Segments | Rows are separated with hairlines. Segments identify selection with the accent underline and accessibility state. Both wrap where required. |

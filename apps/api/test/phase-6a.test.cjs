@@ -358,6 +358,32 @@ test('local plugin read works with AI disabled and live mode stays unavailable',
   assert.equal(meta.localPlugins, true);
   assert.equal(toolEvent(await send(stranger, await createChat(stranger), 'Show Lapse items')).state, 'succeeded');
   const live = new PluginService(db, { ...config, plugins: { ...config.plugins, mode: 'live' } }, null);
-  assert.equal((await live.catalog(stranger.userId))[0].mode, 'unavailable');
+  const [unconfigured] = await live.catalog(stranger.userId);
+  assert.equal(unconfigured.mode, 'unavailable');
+  assert.equal(unconfigured.unavailableReason, 'setup');
   await assert.rejects(live.connect(stranger.userId, 'lapse'), error => error.getStatus() === 503);
+});
+
+test('Lapse public preflight checks the issuer, S256 and delegated read scope without credentials', async () => {
+  const { checkLapseIssuer } = require('../dist/plugins/oauth');
+  const origin = 'https://lapse.example';
+  const metadata = {
+    issuer: origin,
+    authorization_response_iss_parameter_supported: true,
+    authorization_endpoint: origin + '/oauth/authorize',
+    token_endpoint: origin + '/oauth/token',
+    revocation_endpoint: origin + '/oauth/revoke',
+    code_challenge_methods_supported: ['S256'],
+    scopes_supported: ['items:read'],
+  };
+  const check = (overrides, status = 200) => checkLapseIssuer(origin, async (...args) => {
+    assert.equal(args.length, 3);
+    assert.deepEqual(args.slice(0, 2), [origin, '/.well-known/oauth-authorization-server']);
+    return { status, data: { ...metadata, ...overrides } };
+  });
+  assert.equal((await check({})).ok, true);
+  assert.equal((await check({}, 503)).ok, false);
+  assert.equal((await check({ issuer: 'https://other.example' })).ok, false);
+  assert.equal((await check({ code_challenge_methods_supported: ['plain'] })).ok, false);
+  assert.equal((await check({ scopes_supported: [] })).ok, false);
 });

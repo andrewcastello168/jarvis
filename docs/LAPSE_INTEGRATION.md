@@ -2,6 +2,12 @@
 
 JARVIS uses the existing [delegated integration](https://github.com/andrewcastello168/Lapse/blob/dead7dcd293f9a50fe59a0d3ce4fc05323723df6/docs/JARVIS_INTEGRATION.md) reviewed on Lapse main at `dead7dc`. This revision includes the integration CRUD endpoints required for V3. Source review and isolated transport tests do not establish whether a particular Lapse deployment has enabled it.
 
+## Check the public issuer before setup
+
+Run `pnpm lapse:check https://lapse-api.vercel.app` from the repository root if the Lapse repository homepage is your deployed issuer. Otherwise substitute your exact HTTPS origin. This reads public OAuth metadata through the same restricted client as Admin. It does not read user data or require credentials. Verify the issuer and deployment if the check fails. A pass still requires client registration and a live grant.
+
+In Mobile, **Setup required** means the API lacks a usable integration configuration. **Lapse is turned off** means a configured integration is disabled in Admin. **Check setup** reads the workspace state again. Network errors have a separate retry action.
+
 ## Operator setup
 
 1. In the Lapse deployment, confirm that `202611300001_jarvis_integration_v1.cjs` and `202612010001_integration_item_crud.cjs` have been applied. Set `LAPSE_INTEGRATION_ISSUER` to the public HTTPS API origin, with no path or trailing slash. Set `LAPSE_INTEGRATION_PRIVATE_KEY` to a separate base64-encoded RSA PEM of at least 2,048 bits. Use the existing issuer key if one is provisioned. For a self-hosted reverse proxy configure the trusted immediate TLS proxy IP as specified by Lapse.

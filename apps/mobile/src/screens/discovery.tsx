@@ -2,7 +2,7 @@ import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
-import { ArrowUpRight, CircleAlert, Radio } from '../icons';
+import { ArrowUpRight, CircleAlert, Radio, Sparkles } from '../icons';
 import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
 import {
@@ -14,7 +14,6 @@ import {
   Label,
   LoadingView,
   Notice,
-  PageHeading,
   Screen,
   StateView,
   Tag,
@@ -109,18 +108,22 @@ export function ArticleRow({ article }: { article: Article }) {
   );
 }
 
-export function ArticleCover({ article }: { article: Article }) {
+export function ArticleCover({ article, reader = false }: { article: Article; reader?: boolean }) {
   const [failed, setFailed] = useState('');
   const { colors } = useJarvis();
   const router = useRouter();
+  if (reader && (!article.thumbnail || article.thumbnail === failed)) return null;
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={'Open ' + article.title}
+      disabled={reader}
+      accessible={!reader}
+      accessibilityRole={reader ? undefined : 'button'}
+      accessibilityLabel={reader ? undefined : 'Open ' + article.title}
       onPress={() => router.push({ pathname: '/article/[id]', params: { id: article.id } })}
       style={{
         width: '100%',
         aspectRatio: 2.35,
+        marginBottom: reader ? space.xl : 0,
         overflow: 'hidden',
         borderRadius: 16,
         backgroundColor: colors.accentWash,
@@ -310,20 +313,17 @@ export function CollectedArticle({ id }: { id: string }) {
   );
   const article = result.data?.id === id ? result.data : undefined;
   return (
-    <Screen full>
+    <Screen full header={
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: space.sm }}>
+        <BackButton fallback="/radar" />
+        <Copy weight="bold" style={{ fontSize: 18, lineHeight: 26 }}>Reader</Copy>
+        <View style={{ width: 44 }} />
+      </View>
+    }>
       {article ? (
         <>
-          <View
-            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}
-          >
-            <BackButton fallback="/radar" />
-            <Copy weight="bold" style={{ fontSize: 18 }}>
-              Reader
-            </Copy>
-            <View style={{ width: 44 }} />
-          </View>
-          <ArticleCover article={article} />
-          <View style={styles.stack}>
+          <ArticleCover reader article={article} />
+          <View style={{ gap: space.lg }}>
             <View style={styles.sourceMeta}>
               <Tag>{article.source?.name ?? 'Public feed'}</Tag>
               <Copy tone="muted" style={{ fontSize: 12 }}>
@@ -336,9 +336,19 @@ export function CollectedArticle({ id }: { id: string }) {
               </Copy>
             </View>
             <Display size={39}>{article.title}</Display>
+            {!!article.topics.length && (
+              <Copy tone="muted" style={styles.topics}>
+                {article.topics.join(' · ')}
+              </Copy>
+            )}
+            <View style={[styles.excerpt, { borderColor: colors.border }]}>
+              <Label accent>{article.content ? 'FROM THE FEED' : 'PUBLISHER EXCERPT'}</Label>
+              <Copy selectable style={{ fontSize: 16, lineHeight: 26 }}>{article.content || article.excerpt || 'This feed did not provide an excerpt.'}</Copy>
+            </View>
             {article.canSummarize && !summary && (
               <Button
                 kind="outline"
+                icon={Sparkles}
                 label={action.busy ? 'Summarizing…' : 'Summarize article'}
                 disabled={action.busy}
                 onPress={() =>
@@ -358,15 +368,6 @@ export function CollectedArticle({ id }: { id: string }) {
                 <Copy selectable>{summary}</Copy>
               </View>
             )}
-            {!!article.topics.length && (
-              <Copy tone="muted" style={styles.topics}>
-                {article.topics.join(' · ')}
-              </Copy>
-            )}
-            <View style={[styles.excerpt, { borderColor: colors.border }]}>
-              <Label accent>{article.content ? 'FROM THE FEED' : 'PUBLISHER EXCERPT'}</Label>
-              <Copy selectable>{article.content || article.excerpt || 'This feed did not provide an excerpt.'}</Copy>
-            </View>
             {article.url && (
               <ExternalButton
                 label={article.source ? `Read at ${article.source.name}` : 'Open publisher article'}
@@ -394,7 +395,9 @@ export function CollectedArticle({ id }: { id: string }) {
                 {topics.length ? 'Related topics · ' + topics.join(' · ') : 'No matching source topics.'}
               </Copy>
             )}
-            <ArticleFeedback id={id} />
+            <View style={[styles.excerpt, { borderColor: colors.border }]}>
+              <ArticleFeedback id={id} />
+            </View>
             {article.attributions.length > 1 && (
               <Copy tone="muted">
                 Also listed by{' '}
@@ -409,7 +412,6 @@ export function CollectedArticle({ id }: { id: string }) {
         </>
       ) : (
         <>
-          <PageHeading title="Collected article" back={<BackButton fallback="/radar" />} />
           {result.error ? <DataError message={result.error} retry={result.retry} /> : <LoadingView />}
           {result.error && (
             <Button label="Back to Radar" kind="quiet" icon={CircleAlert} onPress={() => router.replace('/radar')} />
@@ -434,6 +436,6 @@ const styles = StyleSheet.create({
   sourceTitle: { flex: 1, minWidth: 0 },
   sourceHeading: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   sourceMeta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm },
-  topics: { textTransform: 'capitalize', fontSize: 12 },
-  excerpt: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space.md, gap: space.sm },
+  topics: { fontSize: 13, lineHeight: 20 },
+  excerpt: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space.xl, gap: space.md },
 });

@@ -32,6 +32,26 @@ const failure = () => new ApiError(409, 'PLUGIN_CONNECTION', 'Link Lapse again f
 export class GrantExpired extends Error {}
 type Settings = NonNullable<Config['plugins']['oauth']>;
 
+// Public metadata only. No client secret, account or access token is needed.
+export async function checkLapseIssuer(origin: string, send = issuerRequest) {
+  const { status, data } = await send(origin, '/.well-known/oauth-authorization-server', AbortSignal.timeout(4000));
+  const ok = (
+    status === 200 &&
+    z
+      .object({
+        issuer: z.literal(origin),
+        authorization_response_iss_parameter_supported: z.literal(true),
+        revocation_endpoint: z.literal(origin + '/oauth/revoke'),
+        authorization_endpoint: z.literal(origin + '/oauth/authorize'),
+        token_endpoint: z.literal(origin + '/oauth/token'),
+        code_challenge_methods_supported: z.array(z.string()).refine((a) => a.includes('S256')),
+        scopes_supported: z.array(z.string()).refine((a) => a.includes('items:read')),
+      })
+      .safeParse(data).success
+  );
+  return { status, ok };
+}
+
 export class LapseOAuth implements PluginAdapter {
   readonly mode = 'live';
   readonly slug = 'lapse';
@@ -46,22 +66,7 @@ export class LapseOAuth implements PluginAdapter {
   }
 
   async health() {
-    const { origin } = this.settings;
-    const response = await this.send(origin, '/.well-known/oauth-authorization-server', AbortSignal.timeout(4000));
-    return (
-      response.status === 200 &&
-      z
-        .object({
-          issuer: z.literal(origin),
-          authorization_response_iss_parameter_supported: z.literal(true),
-          revocation_endpoint: z.literal(origin + '/oauth/revoke'),
-          authorization_endpoint: z.literal(origin + '/oauth/authorize'),
-          token_endpoint: z.literal(origin + '/oauth/token'),
-          code_challenge_methods_supported: z.array(z.string()).refine((a) => a.includes('S256')),
-          scopes_supported: z.array(z.string()).refine((a) => a.includes('items:read')),
-        })
-        .safeParse(response.data).success
-    );
+    return (await checkLapseIssuer(this.settings.origin, this.send)).ok;
   }
 
   permits(row: Connection, scope: string) {

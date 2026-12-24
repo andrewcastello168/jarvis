@@ -564,6 +564,7 @@ test('V2 delegated Lapse OAuth binds PKCE, owner and one-use state, isolates gra
   const toggle = (who, enabled, status) => request(who, '/admin/integrations/lapse', 'PUT', { enabled }, status);
   await toggle(admin, false, 403);
   await toggle(owner, false);
+  assert.equal((await service.detail(owner.userId, 'lapse')).unavailableReason, 'disabled');
   const before = calls;
   await assert.rejects(read());
   assert.equal(calls, before);
