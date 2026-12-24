@@ -6,7 +6,7 @@ Use the reviewed integration commit for each release. Git-triggered Vercel deplo
 
 ## 1. Verify the release locally
 
-From the repository root, use Node.js 24.22.3 and pnpm 11.25.0. Point the suite at the repository's disposable Compose database. Remove hosted variables from the shell before running local tests.
+From the repository root, use Node.js 24.22.3 and pnpm 11.25.0. Point the suite at the repository's disposable Compose database. Remove hosted variables from the shell and check both `apps/api/.env` and the root `.env` before running local tests.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -44,6 +44,26 @@ alter role jarvis_api in database postgres set lock_timeout = '2s';
 4. Copy the hostname and database from the Supabase Connect panel. The API normally uses the shared transaction pooler on port `6543` with username `jarvis_api.PROJECT_REF`. The migration role uses a direct connection where available, or the shared session pooler on port `5432` as `jarvis_migrator.PROJECT_REF`. A direct connection uses `jarvis_migrator` without the project suffix. URL-encode the password and supply a PostgreSQL URI without query parameters. Keep the hostname for certificate verification. If a specific CA is needed, supply that PEM through `JARVIS_DATABASE_CA_BASE64`. Knex verifies the certificate and rejects a hosted role whose effective schema differs from `jarvis`. Use a fresh connection after changing role defaults. [Supabase connection options](https://supabase.com/docs/guides/database/connecting-to-postgres) · [Custom pooler roles](https://supabase.com/kb/troubleshooting/tenant-or-user-not-found)
 
 ## 3. Rehearse, then apply migrations
+
+### Read-only checks
+
+`pnpm db:check` runs in a read-only transaction. It uses the API's environment order, with shell variables taking priority over `apps/api/.env` and then the root `.env`. It works before a build and needs no TypeScript runtime flags. The Nest application itself still requires the pinned Node 24 runtime.
+
+The check reports table access for the current connection. Only roles allowed to read Knex metadata can see whether migration 19 is recorded. Keep metadata access restricted. The following query can also run under an authorized operator in Supabase SQL Editor.
+
+```sql
+select (select name from jarvis.jarvis_knex_migrations order by id desc limit 1) as latest,
+       exists (select 1 from jarvis.jarvis_knex_migrations
+               where name = '202612250019_intelligence.cjs') as applied_19,
+       to_regclass('jarvis.jarvis_automations') as automations,
+       to_regclass('jarvis.jarvis_automation_runs') as runs;
+```
+
+If the latest file is `202612240018_ai_routing.cjs`, `applied_19` is false and both tables are missing, verify the pending list with the migration role. For an 18 to 19 upgrade expect exactly `202612250019_intelligence.cjs`. If only one table exists, or the recorded migration and tables disagree, inspect the schema before proceeding. Never insert Knex history manually.
+
+### Apply a reviewed upgrade
+
+Knex migration commands retain their existing connection selection from the shell and root `.env`. Set `JARVIS_DATABASE_URL` for the migration role in the operator process explicitly. A successful check with the API role does not select a migration connection.
 
 Use a reviewed, restorable backup before changing an existing installation. If the plan lacks a backup feature you need, create and restore a schema-scoped dump in a disposable database. Keep data dumps private and include `jarvis_knex_migrations` in the schema backup. Select the migration connection from the credential store in the current shell, then run the following from the workspace root only after approval for the selected database.
 

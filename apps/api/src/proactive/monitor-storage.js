@@ -1,8 +1,13 @@
-import type { Knex } from 'knex';
+// @ts-check
 
 // V3 may be rolled out while the database is at migration 18, or before the restricted
 // runtime role has its grants. Recheck on the next request so rollout needs no restart.
-export async function monitorStorage(db: Knex): Promise<'ready' | 'migration' | 'permissions'> {
+/**
+ * Shared by Nest and the pre-build database check, including on Node without TS support.
+ * @param {import('knex').Knex} db
+ * @returns {Promise<'ready' | 'migration' | 'permissions'>}
+ */
+async function monitorStorage(db) {
   const {
     rows: [result],
   } = await db.raw(`
@@ -20,3 +25,5 @@ export async function monitorStorage(db: Knex): Promise<'ready' | 'migration' | 
   `);
   return result.state;
 }
+
+module.exports = { monitorStorage };
