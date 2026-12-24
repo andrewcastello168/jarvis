@@ -15,7 +15,7 @@ import { TopicCatalog, assessCoverage, createTopic, ensureCoverage, exactTopic, 
 import { Deferred, Fenced, TopicJobs, type Lease } from './jobs';
 import { expandPrompt, expansion, relevancePrompt, resolution, resolvePrompt, sourceDecision } from './scoring';
 import { advertisedFeeds, BraveWebSearch, MockWebSearch, searchCandidate, type WebSearchProvider } from './search';
-import { cooldownMs, corroboratedAlias, type Review, type Subscription, type Topic } from './types';
+import { cooldownMs, corroboratedAlias, dedicatedFeed, type Review, type Subscription, type Topic } from './types';
 
 export const TOPIC_TRANSPORT = Symbol('TOPIC_TRANSPORT');
 export type TopicTransport = { feed: FeedTransport; publisher: Pick<SecureFeedHttp, 'publisherHome'>; search?: WebSearchProvider };
@@ -236,7 +236,8 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
         await this.map(job, topic, source.id, match, 'reuse');
       } else if (known) {
         await this.jobs.fenced(job, async tx => {
-          await tx('jarvis_topic_sources').where({ topic_id: topic.id, source_id: source.id }).update({
+          await tx('jarvis_topic_sources').where({ topic_id: topic.id, source_id: source.id })
+            .whereRaw('not (?=any(evidence))', [dedicatedFeed]).update({
             facets: [], evidence: match.evidence, score: match.score, validated_at: new Date(), updated_at: new Date(),
           });
         });
@@ -269,7 +270,8 @@ export class TopicWorker implements OnModuleInit, OnModuleDestroy {
     await tx('jarvis_topic_sources').insert({
       topic_id: topic.id, source_id: sourceId, status: 'active', score: evidence.score,
       facets: evidence.facets, evidence: evidence.evidence, origin, validated_at: new Date(), updated_at: new Date(),
-    }).onConflict(['topic_id', 'source_id']).merge(['score', 'facets', 'evidence', 'validated_at', 'updated_at']);
+    }).onConflict(['topic_id', 'source_id']).merge(['score', 'facets', 'evidence', 'validated_at', 'updated_at'])
+      .whereRaw('not (?=any(jarvis_topic_sources.evidence))', [dedicatedFeed]);
     await markRadarDue(tx, topic.id);
   }
 

@@ -17,6 +17,7 @@
     "dev:admin": "pnpm --filter @jarvis/admin dev",
     "build:admin": "pnpm --filter @jarvis/admin build",
     "dev:api": "pnpm --filter @jarvis/api start:dev",
+    "dev:news": "pnpm --filter @jarvis/api start:news",
     "dev:mobile": "pnpm --filter @jarvis/mobile start",
     "typecheck": "pnpm -r run typecheck",
     "build:api": "pnpm --filter @jarvis/api build",

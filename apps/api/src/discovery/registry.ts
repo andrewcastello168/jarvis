@@ -34,7 +34,7 @@ export async function validateSource(config: DiscoveryConfig, transport: FeedTra
   const topics = [...new Set([...spec.topics.map(topic => plainText(topic, 60).toLowerCase()), ...feed.topics].filter(Boolean))].slice(0, 12);
   const normalized = endpointUrl(response.url.href);
   // Persist the validated final endpoint, so the poller does not repeat publisher redirects.
-  return { feed, record: {
+  return { feed, validators: { etag: response.etag, lastModified: response.lastModified }, record: {
     name, description: spec.description === undefined ? feed.description : plainText(spec.description, 500),
     endpoint_url: normalized.href, endpoint_host: normalized.hostname, website_url: website?.href ?? feed.websiteUrl,
     connector: feed.kind, external_id: feed.externalId, topics, language: spec.language?.toLowerCase() ?? feed.language,

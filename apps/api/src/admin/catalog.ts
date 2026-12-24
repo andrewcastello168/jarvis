@@ -4,13 +4,15 @@ import { z } from 'zod';
 import { AccessGuard } from '../auth';
 import { CONFIG, DB, type Config } from '../config';
 import { SecureFeedHttp } from '../discovery/http';
+import { DiscoveryError } from '../discovery/types';
 import { DiscoveryPoller } from '../discovery/poller';
 import { sourceSpec, saveValidatedSource, validateSource } from '../discovery/registry';
 import { type AuthenticatedRequest, validate } from '../http';
 import { InterestValidation } from '../personalization/validation';
+import { recentMs } from '../radar/types';
 import { normalizeTopic, uuid } from '../schemas';
 import { ensureCoverage, createTopic, markRadarDue } from '../topics/catalog';
-import { coverageKey } from '../topics/types';
+import { coverageKey, dedicatedFeed } from '../topics/types';
 import { AdminGuard, change } from './access';
 import { listQuery } from './controller';
 import { mergeTopics } from './merge';
@@ -39,9 +41,14 @@ export class CatalogController {
       (select count(*) from jarvis_watchlists w where w.enabled and w.topic_id=t.id) as subscribers,
       (select count(*) from jarvis_topic_sources m join jarvis_sources s on s.id=m.source_id
        where m.topic_id=t.id and s.status='active' and m.status='active') as sources,
-      (select count(*) from jarvis_articles a where exists (select 1 from jarvis_topic_aliases l
-        where l.topic_id=t.id and l.normalized_alias=any(a.topics))) as articles,
-      (select state from jarvis_topic_jobs j where j.kind='coverage' and j.topic_id=t.id) as discovery`),
+      (select count(*) from jarvis_articles a
+        where coalesce(a.published_at, a.fetched_at) between ? and now()
+          and (a.topics && array(select l.normalized_alias::text from jarvis_topic_aliases l where l.topic_id=t.id)
+            or a.attribution_ids && array(select m.source_id from jarvis_topic_sources m
+              join jarvis_sources s on s.id=m.source_id
+              where m.topic_id=t.id and m.status='active' and s.status='active' and m.origin='operator'
+              and ?=any(m.evidence)))) as articles,
+      (select state from jarvis_topic_jobs j where j.kind='coverage' and j.topic_id=t.id) as discovery`, [new Date(Date.now() - recentMs), dedicatedFeed]),
       )
       .where((q) =>
         q
@@ -186,29 +193,34 @@ export class CatalogController {
 
   @Post('sources')
   async source(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
-    const { topicId, ...spec } = validate(
-      sourceSpec.pick({ name: true, endpoint: true, intervalSeconds: true, connector: true }).extend({ topicId: uuid }),
+    const { topicId, wholeFeed, ...spec } = validate(
+      sourceSpec.pick({ name: true, endpoint: true, intervalSeconds: true, connector: true })
+        .extend({ topicId: uuid, wholeFeed: z.boolean().optional() }),
       body,
     );
     const config = this.config.discovery;
+    const started = new Date();
     const validated = await validateSource(config, new SecureFeedHttp(config.maxBytes), sourceSpec.parse(spec)).catch(
-      () => {
+      (error: unknown) => {
+        if (error instanceof DiscoveryError) throw conflict(error.message);
         throw conflict('Use a reachable public HTTPS RSS, Atom or JSON Feed endpoint.');
       },
     );
     return change(this.db, req, 'source.validated', topicId, async (tx) => {
       if (!(await tx('jarvis_topics').where({ id: topicId }).first())) throw conflict('Unknown topic.');
-      const source =
-        (await saveValidatedSource(tx, validated)) ??
+      const created = await saveValidatedSource(tx, validated);
+      const source = created ??
         (await tx('jarvis_sources').where({ endpoint_url: validated.record.endpoint_url }).first());
       if (!source || source.status !== 'active') throw conflict('This source is paused.');
+      const poll = created ? await this.poller.importNewSource(tx, created, validated, started) : null;
+      const evidence = wholeFeed ? ['operator', dedicatedFeed] : ['operator'];
       await tx('jarvis_topic_sources')
         .insert({
           topic_id: topicId,
           source_id: source.id,
           score: 100,
           facets: [],
-          evidence: ['operator'],
+          evidence,
           validated_at: new Date(),
           origin: 'operator',
         })
@@ -218,11 +230,15 @@ export class CatalogController {
           status: 'active',
           validated_at: new Date(),
           origin: 'operator',
-          evidence: ['operator'],
+          ...(wholeFeed !== undefined && { evidence }),
         });
       await markRadarDue(tx, topicId);
-      return { id: source.id };
-    });
+      const recent = await tx('jarvis_articles')
+        .whereRaw('attribution_ids @> array[?::uuid]', [source.id])
+        .whereRaw('coalesce(published_at, fetched_at) between ? and clock_timestamp()', [new Date(Date.now() - recentMs)])
+        .count('* as total').first();
+      return { id: source.id, imported: poll?.metrics?.inserted ?? null, recent: Number(recent?.total) };
+    }, { wholeFeed });
   }
 
   @Patch('sources/:id/schedule')

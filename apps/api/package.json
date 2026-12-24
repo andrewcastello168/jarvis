@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "start:dev": "nest start --watch",
+    "start:news": "pnpm run build && node dist/main.js --news",
     "start": "node dist/main.js",
     "build": "nest build",
     "typecheck": "tsc --noEmit",
