@@ -246,6 +246,7 @@ export function BackButton({
 
 export function Screen({
   children,
+  header,
   footer,
   full = false,
   followContent = false,
@@ -253,6 +254,7 @@ export function Screen({
   onRefresh,
   refreshing = false,
 }: PropsWithChildren<{
+  header?: ReactNode;
   footer?: ReactNode;
   full?: boolean;
   followContent?: boolean;
@@ -285,6 +287,7 @@ export function Screen({
       style={[styles.screen, { backgroundColor: background ?? colors.background }]}
     >
       <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {header && <View style={[styles.content, { paddingTop: space.sm, paddingBottom: 0 }]}>{header}</View>}
         <ScrollView
           ref={scrollView}
           refreshControl={
@@ -426,11 +429,13 @@ export function Segments<T extends string>({
   current,
   onChange,
   compact,
+  flush,
 }: {
   values: readonly T[];
   current: T;
   onChange: (value: T) => void;
   compact?: boolean;
+  flush?: boolean;
 }) {
   const { colors } = useJarvis();
   const tactile = useTactile();
@@ -441,7 +446,7 @@ export function Segments<T extends string>({
   return (
     <View
       accessibilityRole="tablist"
-      style={[styles.segments, tight && { gap: 0 }, { borderBottomColor: colors.border }]}
+      style={[styles.segments, flush && { marginBottom: 0 }, tight && { gap: 0 }, { borderBottomColor: colors.border }]}
     >
       {values.map((value) => (
         <Pressable
@@ -536,12 +541,14 @@ export function Field({
   label,
   error,
   after,
+  inputRef,
   style,
   ...input
 }: TextInputProps & {
   label: string;
   error?: string;
   after?: ReactNode;
+  inputRef?: React.Ref<ComponentRef<typeof TextInput>>;
 }) {
   const { colors } = useJarvis();
   const [focused, setFocused] = useState(false);
@@ -569,6 +576,7 @@ export function Field({
       >
         <TextInput
           {...input}
+          ref={inputRef}
           accessibilityLabel={input.accessibilityLabel ?? label}
           aria-invalid={!!error}
           placeholderTextColor={colors.faint}

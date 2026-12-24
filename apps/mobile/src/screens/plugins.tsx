@@ -155,7 +155,7 @@ export function Integration() {
         </Copy>
         <View style={{ width: 44 }} />
       </View>
-      <View style={{ marginTop: 42, gap: 18 }}>
+      <View style={{ marginTop: 32, gap: 16 }}>
         <View
           style={{
             width: 62,
@@ -176,11 +176,21 @@ export function Integration() {
           <LoadingView />
         ) : item.mode === 'unavailable' ? (
           <>
-            <Copy weight="bold" tone="danger">
-              Connection unavailable
-            </Copy>
-            <Copy tone="muted">Lapse linking isn’t enabled for this workspace. Your items stay in Lapse.</Copy>
-            <Button label="Try again" kind="outline" onPress={retry} />
+            <View style={{ gap: 8 }}>
+              <Copy weight="bold" style={{ fontSize: 18, lineHeight: 26 }}>
+                {item.unavailableReason === 'disabled' ? 'Lapse is turned off' : 'Setup required'}
+              </Copy>
+              <Copy tone="muted">
+                {item.unavailableReason === 'disabled'
+                  ? 'Ask the workspace owner to enable Lapse in Admin → Integrations.'
+                  : 'Your workspace owner needs to configure Lapse in Admin → Integrations before you can link your account.'}
+              </Copy>
+            </View>
+            <View style={{ borderTopWidth: 1, borderColor: colors.border, paddingTop: 20, gap: 8 }}>
+              <Copy weight="bold">You choose what to share</Copy>
+              <Copy tone="muted">After setup, sign in to Lapse and review access to your reminders and renewals.</Copy>
+            </View>
+            <Button label="Check setup" kind="outline" disabled={!online} onPress={retry} />
             <Button
               label={account?.profile.onboardedAt?"Back to Settings":"Back to onboarding"}
               icon={ArrowLeft}

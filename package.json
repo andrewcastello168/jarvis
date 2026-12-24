@@ -17,6 +17,7 @@
     "dev:admin": "pnpm --filter @jarvis/admin dev",
     "build:admin": "pnpm --filter @jarvis/admin build",
     "dev:api": "pnpm --filter @jarvis/api start:dev",
+    "lapse:check": "pnpm build:api && node apps/api/scripts/check-lapse.cjs",
     "dev:news": "pnpm --filter @jarvis/api start:news",
     "dev:mobile": "pnpm --filter @jarvis/mobile start",
     "typecheck": "pnpm -r run typecheck",

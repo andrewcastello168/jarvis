@@ -24,6 +24,7 @@ const allowed = [apiUrl, ...webOrigins];
 const bareId = 'gemini-3.8-flash';
 const geminiId = 'ag/gemini-3.8-flash-high';
 const lapse = require('./lapse-contract.cjs');
+const readerOnly = process.argv.includes('--reader');
 const personalContext = process.argv.includes('--personal-context');
 const contract = process.argv.includes('--lapse-contract') ? lapse.fixture() : null;
 const adminOnly = process.argv.includes('--admin-only');
@@ -222,7 +223,7 @@ async function run() {
         user_id: owner.userId, topic_id: topic.id, topic: topic.name, normalized_topic: topic.normalized_name,
       })));
     }
-    if (!unconfigured && !contract && !personalContext)
+    if (!readerOnly && !unconfigured && !contract && !personalContext)
       await consoleUi(
         browser,
         () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000)),
@@ -814,7 +815,7 @@ async function mobile(browser, dispatch) {
     [390, 'dark'],
     [430, 'light'],
   ]) {
-    if (personalContext && ![320, 390].includes(width)) continue;
+    if ((readerOnly || personalContext) && ![320, 390].includes(width)) continue;
     if(contract && width!==390) continue;
     if (process.env.JARVIS_UI_WIDTH && width !== Number(process.env.JARVIS_UI_WIDTH)) continue;
     const page = await isolatedPage(browser, {
@@ -978,7 +979,9 @@ async function mobile(browser, dispatch) {
         await snap('no-provider');
         await tab('Settings').click();
         await button('Lapse').click();
-        await visible('Connection unavailable');
+        await visible('Setup required');
+        await button('Check setup').click();
+        await visible('Setup required');
         assert.equal(await button('Connect Lapse').count(), 0);
         await snap('no-lapse');
         assert.deepEqual(errors, []);
@@ -1040,6 +1043,27 @@ async function mobile(browser, dispatch) {
       await visible('Japanese Architecture');
       await snap('following');
       await page.getByText('Explore', { exact: true }).last().click();
+      await button('Topics').waitFor();
+      assert.ok((await button('Topics').boundingBox()).y < (await field('Search or add a topic').boundingBox()).y);
+      await snap('directory');
+      if (readerOnly) {
+        const position = (await tab('Explore').boundingBox()).y;
+        const search = field('Search or add a topic');
+        const start = (await search.boundingBox()).y;
+        await page.mouse.move(width / 2, 520);
+        await page.mouse.wheel(0, 560);
+        await page.waitForFunction((y) =>
+          document.querySelector('input[aria-label="Search or add a topic"]')?.getBoundingClientRect().top < y - 100, start);
+        assert.equal((await tab('Explore').boundingBox()).y, position);
+        await snap('scrolled');
+        await button('Search topics').click();
+        assert.ok(await search.evaluate(node => document.activeElement === node));
+        await tab('Following').click();
+        await tab('Explore').click();
+      }
+      await button('Latest').click();
+      await button('Sources').click();
+      await button('Topics').click();
       await field('Search or add a topic').fill('AI');
       if (width === 390) {
         let rollback = false;
@@ -1059,7 +1083,7 @@ async function mobile(browser, dispatch) {
       await snap('explore');
       await page.getByRole('tab', { name: 'For You' }).click();
       await visible('Small language models on mobile devices');
-      if (width === 390) {
+      if (readerOnly || width === 390) {
         await button('Read Small language models on mobile devices').click();
         await visible('Reader');
         await snap('reader');
@@ -1068,6 +1092,11 @@ async function mobile(browser, dispatch) {
       await button('Save article, Small language models on mobile devices').click();
       await button('Remove from saved, Small language models on mobile devices').waitFor();
       await snap('feed');
+      if (readerOnly) {
+        assert.deepEqual(errors, []);
+        console.log(width, colorScheme, 'Radar and Reader passed');
+        continue;
+      }
       if (width === 390) {
         await tab('Explore').click();
         await field('Search or add a topic').fill('AI');

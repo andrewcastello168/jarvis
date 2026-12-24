@@ -6,6 +6,7 @@ export type CatalogPlugin = {
   description: string;
   version: string;
   mode: 'mock' | 'live' | 'unavailable';
+  unavailableReason?: 'setup' | 'disabled';
   reconnect?: boolean;
   connected: boolean;
   liveAvailable: boolean;

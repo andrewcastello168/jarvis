@@ -215,6 +215,7 @@ export class PluginService {
     const available = this.enabled && plugin.status === 'approved';
     return {
       slug: plugin.slug, name: plugin.name, description: plugin.description, version: plugin.version,
+      ...(!available && { unavailableReason: this.enabled ? 'disabled' : 'setup' }),
       mode: available ? this.adapter.mode : 'unavailable', connected: !!row, reconnect: !!prior, liveAvailable: available && this.live, expiresAt: row?.expires_at ?? null,
     };
   }
