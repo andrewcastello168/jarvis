@@ -9,6 +9,7 @@ import { ApiError } from '../http';
 import { PluginService } from '../plugins/service';
 import { matching, normalized } from '../radar/candidates';
 import { fingerprint } from '../radar/types';
+import { monitorStorage } from './monitor-storage';
 import { briefingInput } from './briefing';
 import { channelMatches } from '../topics/signals';
 import { completedFeed, distinctStories, findInsight, followed, insightView, rankedArticles } from './candidates';
@@ -225,7 +226,7 @@ export class ProactiveEngine {
           }
           content.articles = articles.filter(article => eligible.has(article.id));
         }
-        const monitors = await tx('jarvis_automations').where({user_id:user,enabled:true})
+        const monitors = await monitorStorage(tx) !== 'ready' ? [] : await tx('jarvis_automations').where({user_id:user,enabled:true})
           .whereBetween('next_at',[now,new Date(+now+day)]).orderBy('next_at').limit(3);
         if (monitors.length) content.monitors = monitors.map(m=>({id:m.id,at:m.next_at.toISOString()}));
         if (lapse?.execution) content.pluginExecutionId = lapse.execution;

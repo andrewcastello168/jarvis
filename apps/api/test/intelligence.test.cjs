@@ -100,6 +100,107 @@ test('personal context, session boundaries, selective revocation and privacy', a
   assert.equal((await api(member, '/auth/sessions')).length, 1);
 });
 
+test('list questions in Indonesian and English stay separate from news and social accounts', () => {
+  const { personalLists } = require('../dist/assistant/personal-lists');
+  for (const prompt of [
+    'Apa saja topik yang saya ikuti di Radar?',
+    'apa aja yang gw follow?',
+    'What topics do I follow on Radar?',
+  ]) {
+    assert.deepEqual(personalLists(prompt), { interests: false, following: true });
+  }
+  for (const prompt of ['apa hobiku?', 'Hobi gw apa?', 'What are my interests?']) {
+    assert.deepEqual(personalLists(prompt), { interests: true, following: false });
+  }
+  for (const prompt of [
+    'apa yang saya follow di Instagram?',
+    'What should I follow?',
+    'Latest news on my Radar topics',
+    'cara follow up klien',
+  ]) {
+    assert.equal(personalLists(prompt), null);
+  }
+});
+
+test('direct personal questions use current, consented interests and Radar follows without needing any stories', async () => {
+  const person = await register('Sky');
+  const stranger = await register('Sea');
+  const context = app.get(ContextService);
+  const chat = await api(person, '/conversations', 'POST', {}, 201);
+  const ask = (body) => context.forChat(person.userId, chat.id, { body, sequence: 1 }, 8000);
+  const references = ({ messages }) => JSON.parse(messages[1].content.split('reference data: ')[1]);
+  const question = 'hobi saya apa dan saya follow apa aja';
+  const follows = 'saya ada follow radar apa aja';
+  assert.match(references(await ask(follows))[0].text, /Radar Following \(0\)/);
+  await api(person, '/profile', 'PATCH', { otherInterests: ['Photography', 'Cycling'] });
+  await api(stranger, '/profile', 'PATCH', { otherInterests: ['Kayaking'] });
+  await api(person, '/interests', 'POST', { topic: 'Photography' }, 201);
+  await api(person, '/interests', 'POST', { topic: 'Cooking' }, 201);
+  const inactive = await api(person, '/interests', 'POST', { topic: 'Rugby' }, 201);
+  await api(person, '/interests/' + inactive.id, 'PATCH', { active: false });
+  const note = await api(
+    person,
+    '/memories',
+    'POST',
+    { kind: 'interest', content: 'Hobi saya bermain catur' },
+    201,
+  );
+  await api(person, '/memories', 'POST', { kind: 'fact', content: 'Meeting on Friday' }, 201);
+  await api(stranger, '/memories', 'POST', { kind: 'interest', content: 'Hiking' }, 201);
+  const topics = await db('jarvis_topics').orderBy('name').limit(10);
+  const channels = [];
+  for (const topic of topics.slice(0, 9)) {
+    channels.push(await api(person, '/channels', 'POST', { topicId: topic.id }));
+  }
+  await api(stranger, '/channels', 'POST', { topicId: topics[9].id });
+  await api(person, '/channels/' + channels[8].id, 'DELETE', undefined, 204);
+  const result = await ask(question);
+  assert.deepEqual(result.sources, ['watchlist', 'interest', 'memory']);
+  const items = references(result);
+  assert.deepEqual(
+    JSON.parse(items[0].text.split(') ')[1]),
+    topics.slice(0, 8).map((t) => t.name),
+  );
+  assert.deepEqual(JSON.parse(items[1].text.split(') ')[1]).sort(), ['Cooking', 'Cycling', 'Photography']);
+  assert.deepEqual(JSON.parse(items[2].text.split(') ')[1]), ['Hobi saya bermain catur']);
+  assert.deepEqual((await ask(follows)).sources, ['watchlist']);
+  assert.ok((await context.retrieve(person.userId, 'Plan a cycling trip')).some((row) => row.text === 'Cycling'));
+  const small = await context.retrieve(person.userId, follows, 190);
+  assert.match(small[0].text, /partial, \d of 8/);
+  assert.deepEqual(await context.retrieve(person.userId, follows, 0), []);
+  await api(person, '/memories/' + note.id, 'PATCH', { action: 'archive' });
+  assert.deepEqual((await ask(question)).sources, ['watchlist', 'interest']);
+  await api(person, '/memories/' + note.id, 'PATCH', { action: 'restore' });
+  assert.deepEqual((await ask(question)).sources, ['watchlist', 'interest', 'memory']);
+  await api(person, '/preferences', 'PATCH', { privacy: { personalMemory: false } });
+  assert.deepEqual((await ask(question)).sources, ['watchlist', 'interest']);
+  await api(person, '/preferences', 'PATCH', { privacy: { personalization: false } });
+  assert.deepEqual((await ask(question)).sources, []);
+  assert.equal((await ask(question)).messages.length, 2);
+});
+
+test('briefings still run before migration 19 and monitor availability recovers without restarting', async () => {
+  const { ProactiveEngine } = require('../dist/proactive/engine');
+  const owner = await register('Forest');
+  await db.migrate.down({ name: '202612250019_intelligence.cjs' });
+  try {
+    const state = await api(owner, '/automations');
+    assert.equal(state.available, false);
+    assert.equal(state.reason, 'migration');
+    await api(owner, '/automations', 'POST', { kind: 'lapse', time: '08:03' }, 503);
+    assert.equal(await app.get(Automations).runDue(signal()), 0);
+    await api(owner, '/preferences', 'PATCH', { notifications: { briefing: true } });
+    await api(owner, '/briefings/refresh', 'POST', undefined, 202);
+    assert.equal(await app.get(ProactiveEngine).runOne('briefings', signal(), new Date(), owner.userId), 'ready');
+    const latest = await api(owner, '/briefings/latest');
+    assert.equal(latest.state, 'ready');
+    assert.deepEqual(latest.briefing.monitors, []);
+  } finally {
+    await db.migrate.latest();
+  }
+  assert.equal((await api(owner, '/automations')).available, true);
+});
+
 test('monitor recurrence respects DST gaps and repeated local times', () => {
   assert.equal(
     nextMonitor('02:17', null, 'America/New_York', new Date('2026-03-08T06:00Z')).toISOString(),

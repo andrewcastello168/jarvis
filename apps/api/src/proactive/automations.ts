@@ -21,6 +21,7 @@ import { ApiError, type AuthenticatedRequest, validate } from '../http';
 import type { PluginActivity } from '../plugins/service';
 import { PluginService } from '../plugins/service';
 import { subscriptionArticles } from '../topics/signals';
+import { monitorStorage } from './monitor-storage';
 import { clock } from './config';
 import { addEvent } from './events';
 import { daysAfter, localInstant, localTime } from './time';
@@ -84,9 +85,19 @@ export class Automations {
     private readonly plugins: PluginService,
   ) {}
 
+  private async requireStorage() {
+    if (await monitorStorage(this.db) !== 'ready') {
+      throw new ApiError(503, 'MONITORS_UNAVAILABLE', 'Automations need a server update. Contact the workspace owner.');
+    }
+  }
+
   async list(user: string) {
+    const storage = await monitorStorage(this.db);
+    if (storage !== 'ready') {
+      return { available: false, reason: storage, items: [], runs: [], watches: [], enabled: false, canRead: false };
+    }
     const items = await monitorList(this.db, user);
-    const runs = await this.db('jarvis_automation_runs')
+    const runs = !items.length ? [] : await this.db('jarvis_automation_runs')
       .whereIn(
         'automation_id',
         items.map((t) => t.id),
@@ -117,10 +128,11 @@ export class Automations {
         }
       }
     }
-    return { items, runs, watches, canRead, upcoming, heartbeat: job?.heartbeat_at, enabled: job?.enabled };
+    return { available: true, items, runs, watches, canRead, upcoming, heartbeat: job?.heartbeat_at, enabled: job?.enabled };
   }
 
   async add(user: string, input: z.infer<typeof create>, now = new Date()) {
+    await this.requireStorage();
     return this.db.transaction(async (tx) => {
       await tx('jarvis_users').where({ id: user }).forUpdate().first();
       const profile = await settings(tx, user, true);
@@ -153,6 +165,7 @@ export class Automations {
   }
 
   async change(user: string, id: string, enabled?: boolean) {
+    await this.requireStorage();
     return this.db.transaction(async (tx) => {
       const current = await settings(tx, user, true);
       if (!current) throw missing();
@@ -267,6 +280,7 @@ export class Automations {
   }
 
   async runDue(signal: AbortSignal, now = new Date()) {
+    if (signal.aborted || await monitorStorage(this.db) !== 'ready') return 0;
     let completed = 0;
     for (let n = 0; n < this.config.proactive.batch && !signal.aborted; n++) {
       const work = await this.claim(now);

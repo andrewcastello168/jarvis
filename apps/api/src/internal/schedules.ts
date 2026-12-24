@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import { z } from 'zod';
 import type { Config } from '../config';
+import { monitorStorage } from '../proactive/monitor-storage';
 import { refreshManagement } from '../admin/runtime';
 import { eligibleTopicJobs } from '../topics/jobs';
 import { audit, conflict, denied } from '../admin/security';
@@ -41,7 +42,9 @@ export async function backlog(db: Knex, operation: Operation, pushMode: string) 
       };
     case 'proactive':
       return {
-        due: await count(db('jarvis_automations').where({enabled:true}).where('next_at','<=',now)) + await count(
+        due: (await monitorStorage(db) === 'ready'
+          ? await count(db('jarvis_automations').where({ enabled: true }).where('next_at', '<=', now))
+          : 0) + await count(
           db('jarvis_proactive_state').where((q) =>
             q.where('next_briefing_at', '<=', now).orWhere('next_alert_at', '<=', now),
           ),
@@ -180,7 +183,9 @@ export async function scheduled<T>(
 export async function cleanup(db: Knex) {
   await db('jarvis_plugin_oauth').where('expires_at', '<=', new Date()).delete();
   const result = await db.raw('select jarvis_cleanup(false, 1000) as report');
-  await db('jarvis_automation_runs').where('updated_at','<',new Date(Date.now()-90*86400000)).delete();
+  if (await monitorStorage(db) === 'ready') {
+    await db('jarvis_automation_runs').where('updated_at', '<', new Date(Date.now() - 90 * 86400000)).delete();
+  }
   await db('jarvis_job_runs')
     .where('started_at', '<', new Date(Date.now() - 30 * 86400000))
     .delete();

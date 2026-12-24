@@ -1,5 +1,7 @@
 const knex = require('knex');
 const config = require('../knexfile.cjs');
+// The workspace pins Node 24. This helper with type-only imports also works before the first Nest build.
+const { monitorStorage } = require('../src/proactive/monitor-storage.ts');
 
 async function checkDatabase() {
   const db = knex(config);
@@ -13,6 +15,13 @@ async function checkDatabase() {
     `);
     console.log(`PostgreSQL ${info.version} | ${info.database} | role ${info.username} | schema ${info.schema}`);
     if (config.connection.ssl) console.log(`Client TLS verified | PostgreSQL backend TLS ${info.postgres_tls === true ? 'on' : 'off'}`);
+    const monitors = await monitorStorage(db);
+    const readiness = {
+      ready: 'both tables accessible to this role',
+      migration: 'missing tables. Check migration 19 in the selected schema',
+      permissions: 'missing table permissions. Review the grants after migration 19',
+    };
+    console.log('Automations | ' + readiness[monitors]);
   } finally {
     await db.destroy();
   }
