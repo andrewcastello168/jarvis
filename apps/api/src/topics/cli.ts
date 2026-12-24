@@ -1,10 +1,10 @@
 import knex from 'knex';
 import { z } from 'zod';
-import { BrainService } from '../ai/service';
-import { loadRootEnv, readConfig } from '../config';
-import { TopicCatalog, createTopic } from './catalog';
-import { coverageKey, publicPhrase } from './types';
-import { TopicWorker, reexpandTopic } from './worker';
+import { BrainService } from '../ai/service.js';
+import { loadRootEnv, readConfig } from '../config.js';
+import { TopicCatalog, createTopic } from './catalog.js';
+import { coverageKey, publicPhrase } from './types.js';
+import { TopicWorker, reexpandTopic } from './worker.js';
 
 async function main() {
   const [, , operation, arg, value] = process.argv;
@@ -12,7 +12,7 @@ async function main() {
   if (!actions.includes(operation) || (operation !== 'run' && !arg)) throw new Error('Invalid command.');
   loadRootEnv();
   const config = readConfig();
-  const db = knex(require('../../knexfile.cjs'));
+  const db = knex((await import('../../knexfile.cjs')).default);
   const stop = new AbortController();
   const interrupt = () => stop.abort();
   process.once('SIGINT', interrupt);

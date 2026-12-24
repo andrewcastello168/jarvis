@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
-import { articleQuery, matching, shortlist } from '../radar/candidates';
-import type { Signal, Watchlist } from '../radar/types';
-import { curatedFeed, dedicatedFeed, type Topic } from './types';
+import { articleQuery, matching, shortlist } from '../radar/candidates.js';
+import type { Signal, Watchlist } from '../radar/types.js';
+import { curatedFeed, dedicatedFeed, type Topic } from './types.js';
 
 export async function subscriptionSignals(db: Knex, rows: Pick<Watchlist, 'topic_id' | 'source_id' | 'topic' | 'priority'>[]): Promise<Signal[]> {
   const ids = [...new Set(rows.flatMap(row => row.topic_id ?? []))];

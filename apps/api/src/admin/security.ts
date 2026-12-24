@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { Knex } from 'knex';
-import { ApiError } from '../http';
-import { verifyPassword } from '../password';
+import { ApiError } from '../http.js';
+import { verifyPassword } from '../password.js';
 
 export const denied = () => new ApiError(403, 'FORBIDDEN', 'This action requires additional permissions.');
 export const conflict = (message: string) => new ApiError(409, 'CONFLICT', message);

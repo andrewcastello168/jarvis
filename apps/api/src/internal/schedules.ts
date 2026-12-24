@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import type { Config } from '../config';
-import { monitorStorage } from '../proactive/monitor-storage';
-import { refreshManagement } from '../admin/runtime';
-import { eligibleTopicJobs } from '../topics/jobs';
-import { audit, conflict, denied } from '../admin/security';
+import type { Config } from '../config.js';
+import { monitorStorage } from '../proactive/monitor-storage.cjs';
+import { refreshManagement } from '../admin/runtime.js';
+import { eligibleTopicJobs } from '../topics/jobs.js';
+import { audit, conflict, denied } from '../admin/security.js';
 
 export const operations = z.enum(['topics', 'discovery', 'radar', 'proactive', 'notifications', 'cleanup']);
 export type Operation = z.infer<typeof operations>;

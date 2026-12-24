@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { BrainService } from '../ai/service';
-import { AiFailure } from '../ai/contracts';
-import type { AuthenticatedRequest } from '../http';
+import { BrainService } from '../ai/service.js';
+import { AiFailure } from '../ai/contracts.js';
+import type { AuthenticatedRequest } from '../http.js';
 import { Controller, Post, HttpCode, Req, Get, Inject, Param, Query, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { DB } from '../config';
-import { ApiError, validate } from '../http';
-import { publicSource } from './registry';
-import type { ArticleRow, Source } from './types';
-import { publicLink } from './urls';
+import { AccessGuard } from '../auth.js';
+import { DB } from '../config.js';
+import { ApiError, validate } from '../http.js';
+import { publicSource } from './registry.js';
+import type { ArticleRow, Source } from './types.js';
+import { publicLink } from './urls.js';
 
 const id = z.uuid();
 const page = {

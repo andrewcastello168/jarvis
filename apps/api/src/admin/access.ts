@@ -16,12 +16,12 @@ import {
 import type { Response } from 'express';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { AccessGuard, AuthRateLimit } from '../auth';
-import { CONFIG, DB, type Config } from '../config';
-import { ApiError, type AuthenticatedRequest, validate } from '../http';
-import { verifyPassword, hashPassword } from '../password';
-import { audit, denied, seal } from './security';
-import { credential, vendors } from './runtime';
+import { AccessGuard, AuthRateLimit } from '../auth.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { ApiError, type AuthenticatedRequest, validate } from '../http.js';
+import { verifyPassword, hashPassword } from '../password.js';
+import { audit, denied, seal } from './security.js';
+import { credential, vendors } from './runtime.js';
 
 export async function actor(db: Knex, id: string, lock = false) {
   const row = await db('jarvis_users')

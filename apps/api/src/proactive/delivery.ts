@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import { completedFeed, insightView } from './candidates';
-import { openToken, revokeFields } from './devices';
-import { DisabledDelivery, ExpoDelivery, MockDelivery, type DeliveryError, type NotificationDeliveryProvider, type Receipt } from './providers';
-import { localTime, quietUntil } from './time';
-import { activeFamily, day, eventEnabled, hour, settings, type Device, type Event } from './types';
+import { CONFIG, DB, type Config } from '../config.js';
+import { completedFeed, insightView } from './candidates.js';
+import { openToken, revokeFields } from './devices.js';
+import { DisabledDelivery, ExpoDelivery, MockDelivery, type DeliveryError, type NotificationDeliveryProvider, type Receipt } from './providers.js';
+import { localTime, quietUntil } from './time.js';
+import { activeFamily, day, eventEnabled, hour, settings, type Device, type Event } from './types.js';
 
 export const DELIVERY_PROVIDER_OVERRIDE = Symbol('DELIVERY_PROVIDER_OVERRIDE');
 type Attempt = {

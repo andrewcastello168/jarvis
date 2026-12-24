@@ -1,12 +1,12 @@
 import type { Knex } from 'knex';
-import type { ArticleRow } from '../discovery/types';
-import { matching, words } from '../radar/candidates';
-import type { Watchlist } from '../radar/types';
-import { monitorStorage } from './monitor-storage';
-import { subscriptionSignals } from '../topics/signals';
-import { calendarDate } from '../schemas';
-import { daysAfter } from './time';
-import { day, type PersonalEvidence, type Evidence } from './types';
+import type { ArticleRow } from '../discovery/types.js';
+import { matching, words } from '../radar/candidates.js';
+import type { Watchlist } from '../radar/types.js';
+import { monitorStorage } from './monitor-storage.cjs';
+import { subscriptionSignals } from '../topics/signals.js';
+import { calendarDate } from '../schemas.js';
+import { daysAfter } from './time.js';
+import { day, type PersonalEvidence, type Evidence } from './types.js';
 
 export type Ranked = ArticleRow & { score: number; recommendation_type: string };
 export function completedFeed(db: Knex, owner: string, now: Date) {

@@ -1,14 +1,14 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { CONFIG, type Config } from '../config';
-import { validate, withinRequest, type AuthenticatedRequest } from '../http';
-import { uuid } from '../schemas';
-import { TopicCatalog } from './catalog';
-import { TopicCollection } from './collection';
-import { coverageKey } from './types';
-import { TopicWorker } from './worker';
+import { AccessGuard } from '../auth.js';
+import { CONFIG, type Config } from '../config.js';
+import { validate, withinRequest, type AuthenticatedRequest } from '../http.js';
+import { uuid } from '../schemas.js';
+import { TopicCatalog } from './catalog.js';
+import { TopicCollection } from './collection.js';
+import { coverageKey } from './types.js';
+import { TopicWorker } from './worker.js';
 
 @Controller('topics')
 @UseGuards(AccessGuard)

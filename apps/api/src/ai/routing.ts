@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { AiFailure } from './contracts';
-import type { Route, Target } from '../admin/runtime';
+import type { AiFailure } from './contracts.js';
+import type { Route, Target } from '../admin/runtime.js';
 
 export const conditions = [
   'PROVIDER_AUTH',

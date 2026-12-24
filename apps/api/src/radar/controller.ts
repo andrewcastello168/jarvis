@@ -1,19 +1,19 @@
 import type { Response } from 'express';
-import { TopicCollection } from '../topics/collection';
+import { TopicCollection } from '../topics/collection.js';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { CONFIG, DB, type Config } from '../config';
-import { presentArticles } from '../discovery/controller';
-import type { ArticleRow } from '../discovery/types';
-import { ApiError, type AuthenticatedRequest, validate, withinRequest } from '../http';
-import { calendarDate, uuid, watchTopic } from '../schemas';
-import { normalized } from './candidates';
-import { exactTopic, requireFollowSlot } from '../topics/catalog';
-import { channelMatches, subscriptionArticles } from '../topics/signals';
-import { RadarRanking } from './ranking';
-import { utcDay, type Feedback, type Method, type RadarState, type RecommendationType, type Watchlist } from './types';
+import { AccessGuard } from '../auth.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { presentArticles } from '../discovery/controller.js';
+import type { ArticleRow } from '../discovery/types.js';
+import { ApiError, type AuthenticatedRequest, validate, withinRequest } from '../http.js';
+import { calendarDate, uuid, watchTopic } from '../schemas.js';
+import { normalized } from './candidates.js';
+import { exactTopic, requireFollowSlot } from '../topics/catalog.js';
+import { channelMatches, subscriptionArticles } from '../topics/signals.js';
+import { RadarRanking } from './ranking.js';
+import { utcDay, type Feedback, type Method, type RadarState, type RecommendationType, type Watchlist } from './types.js';
 
 const page = z.strictObject({
   limit: z.coerce.number().int().min(1).max(30).default(12),

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
-import { ApiError } from '../http';
-import { daysAfter, localTime } from '../proactive/time';
-import { mockCategories, mockMaster, type Arguments, type Call, type Connection, type PluginAdapter, type Result } from './contracts';
+import { ApiError } from '../http.js';
+import { daysAfter, localTime } from '../proactive/time.js';
+import { mockCategories, mockMaster, type Arguments, type Call, type Connection, type PluginAdapter, type Result } from './contracts.js';
 
 type Schedule = {
   name: string; category: number; expiryType: 'ONCE' | 'NEVER' | 'RECURRING'; expiryDate: string | null;

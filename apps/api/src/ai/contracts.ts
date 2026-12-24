@@ -1,6 +1,6 @@
-import type { Model } from './config';
-import type { CatalogHints } from './inferhub';
-import type { Bid } from './bids';
+import type { Model } from './config.js';
+import type { CatalogHints } from './inferhub.js';
+import type { Bid } from './bids.js';
 
 export type Message = { role: 'user' | 'assistant' | 'system'; content: string };
 export type StructuredOutput = { name: string; schema: Record<string, unknown>; validate: (value: unknown) => boolean };

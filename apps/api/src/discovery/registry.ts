@@ -1,10 +1,10 @@
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { plainText, parseFeed } from './connectors';
-import type { DiscoveryConfig } from './config';
-import { abortable } from './http';
-import { DiscoveryError, type FeedTransport, type Source } from './types';
-import { endpointUrl, publicLink } from './urls';
+import { plainText, parseFeed } from './connectors.js';
+import type { DiscoveryConfig } from './config.js';
+import { abortable } from './http.js';
+import { DiscoveryError, type FeedTransport, type Source } from './types.js';
+import { endpointUrl, publicLink } from './urls.js';
 
 export const intervalSeconds = z.number().int().min(60).max(86400);
 export const sourceSpec = z.strictObject({

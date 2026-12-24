@@ -1,14 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import type { Message } from '../ai/contracts';
-import { settings } from '../proactive/types';
-import { completedFeed } from '../proactive/candidates';
-import { normalized, words } from '../radar/candidates';
-import type { Signal } from '../radar/types';
-import { eligibleMemory, suppressedEvidence } from './extraction-policy';
-import { loadPersonalLists, personalLists } from './personal-lists';
-import { cutoff, privacyFor, type MessageRow } from './types';
+import { CONFIG, DB, type Config } from '../config.js';
+import type { Message } from '../ai/contracts.js';
+import { settings } from '../proactive/types.js';
+import { completedFeed } from '../proactive/candidates.js';
+import { normalized, words } from '../radar/candidates.js';
+import type { Signal } from '../radar/types.js';
+import { eligibleMemory, suppressedEvidence } from './extraction-policy.js';
+import { loadPersonalLists, personalLists } from './personal-lists.js';
+import { cutoff, privacyFor, type MessageRow } from './types.js';
 
 export const chatInstructions: Message = {
   role: 'system',

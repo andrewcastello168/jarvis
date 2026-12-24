@@ -1,7 +1,7 @@
 const { existsSync } = require('node:fs');
 const { resolve } = require('node:path');
 const knex = require('knex');
-const { monitorStorage } = require('../src/proactive/monitor-storage.js');
+const { monitorStorage } = require('../src/proactive/monitor-storage.cjs');
 
 const migration = '202612250019_intelligence.cjs';
 

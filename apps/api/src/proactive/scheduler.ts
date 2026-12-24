@@ -1,12 +1,12 @@
-import { Automations } from './automations';
-import { cleanup, scheduled } from '../internal/schedules';
+import { Automations } from './automations.js';
+import { cleanup, scheduled } from '../internal/schedules.js';
 import { Inject, Injectable, Logger, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import { PluginService } from '../plugins/service';
-import { PushDelivery } from './delivery';
-import { ProactiveEngine } from './engine';
-import { day, type Scope } from './types';
+import { CONFIG, DB, type Config } from '../config.js';
+import { PluginService } from '../plugins/service.js';
+import { PushDelivery } from './delivery.js';
+import { ProactiveEngine } from './engine.js';
+import { day, type Scope } from './types.js';
 
 @Injectable()
 export class ProactiveScheduler implements OnModuleInit, OnModuleDestroy {

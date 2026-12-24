@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { validate } from '../http';
+import { validate } from '../http.js';
 
 const date = z.iso.date().optional();
 const filters = z

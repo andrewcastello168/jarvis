@@ -4,8 +4,8 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { request } from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
 import ipaddr from 'ipaddr.js';
-import { DiscoveryError, type FeedResponse, type FeedTransport, type FetchOptions } from './types';
-import { endpointUrl, isPublicAddress } from './urls';
+import { DiscoveryError, type FeedResponse, type FeedTransport, type FetchOptions } from './types.js';
+import { endpointUrl, isPublicAddress } from './urls.js';
 
 type ResolvedAddress = { address: string; family: number };
 type RawResponse = { status: number; headers: IncomingHttpHeaders; body: Buffer | null };
@@ -321,3 +321,6 @@ export async function providerRequest(input: string, init: RequestInit) {
     client.end(init.body);
   });
 }
+
+// Keep the transport boundary replaceable in isolated integration tests.
+export const outbound = { issuerRequest, providerRequest };

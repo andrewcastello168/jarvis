@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import type { issuerRequest } from '../discovery/http';
-import { ApiError } from '../http';
-import { itemView, type Call } from './contracts';
+import type { issuerRequest } from '../discovery/http.js';
+import { ApiError } from '../http.js';
+import { itemView, type Call } from './contracts.js';
 
 export const label = z
   .string()

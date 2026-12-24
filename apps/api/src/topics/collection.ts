@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import { DiscoveryPoller } from '../discovery/poller';
-import { RadarRanking } from '../radar/ranking';
-import type { Watchlist } from '../radar/types';
-import { hasSubscriptionArticles } from './signals';
+import { CONFIG, DB, type Config } from '../config.js';
+import { DiscoveryPoller } from '../discovery/poller.js';
+import { RadarRanking } from '../radar/ranking.js';
+import type { Watchlist } from '../radar/types.js';
+import { hasSubscriptionArticles } from './signals.js';
 
 @Injectable()
 export class TopicCollection {

@@ -1,8 +1,8 @@
 import type { Knex } from 'knex';
-import { scheduled } from '../internal/schedules';
+import { scheduled } from '../internal/schedules.js';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { DB, CONFIG, type Config } from '../config';
-import { RadarRanking } from './ranking';
+import { DB, CONFIG, type Config } from '../config.js';
+import { RadarRanking } from './ranking.js';
 
 @Injectable()
 export class RadarScheduler implements OnModuleInit, OnModuleDestroy {

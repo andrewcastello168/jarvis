@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
-import type { Config } from '../config';
-import { consentSql, localCoverageSql, topicDemand } from './catalog';
-import { endpointUrl } from '../discovery/urls';
-import type { WebSearchProvider } from './search';
-import type { Job } from './types';
+import type { Config } from '../config.js';
+import { consentSql, localCoverageSql, topicDemand } from './catalog.js';
+import { endpointUrl } from '../discovery/urls.js';
+import type { WebSearchProvider } from './search.js';
+import type { Job } from './types.js';
 
 export type Lease = Job & { token: string; actor: string; localOnly?: boolean };
 export class Deferred extends Error {}

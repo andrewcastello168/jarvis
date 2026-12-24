@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
-import type { Config } from '../config';
-import { activeFamily, type Briefing, type Device, type Event, type Kind, type Evidence, day } from './types';
+import type { Config } from '../config.js';
+import { activeFamily, type Briefing, type Device, type Event, type Kind, type Evidence, day } from './types.js';
 
 type NewEvent = {
   user: string; kind: Kind; eventKey: string; title: string; body: string; localDay: string;

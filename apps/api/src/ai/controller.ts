@@ -2,16 +2,16 @@ import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common
 import { once } from 'node:events';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { ApiError, type AuthenticatedRequest, validate } from '../http';
-import { AiFailure } from './contracts';
-import { ConversationService } from '../assistant/conversations';
-import { MemoryWorker } from '../assistant/memory-worker';
-import { RadarRanking } from '../radar/ranking';
-import { ProactiveEngine } from '../proactive/engine';
-import { localPluginTurn, PluginRouting } from '../plugins/routing';
-import { TopicWorker } from '../topics/worker';
-import { BrainService } from './service';
+import { AccessGuard } from '../auth.js';
+import { ApiError, type AuthenticatedRequest, validate } from '../http.js';
+import { AiFailure } from './contracts.js';
+import { ConversationService } from '../assistant/conversations.js';
+import { MemoryWorker } from '../assistant/memory-worker.js';
+import { RadarRanking } from '../radar/ranking.js';
+import { ProactiveEngine } from '../proactive/engine.js';
+import { localPluginTurn, PluginRouting } from '../plugins/routing.js';
+import { TopicWorker } from '../topics/worker.js';
+import { BrainService } from './service.js';
 
 const identifiers = { requestId: z.uuid(), conversationId: z.uuid() };
 const chatBody = z.union([

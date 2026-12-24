@@ -1,9 +1,9 @@
 import knex from 'knex';
 import { z } from 'zod';
-import { BrainService } from '../ai/service';
-import { ContextService } from '../assistant/context';
-import { loadRootEnv, readConfig } from '../config';
-import { RadarRanking } from './ranking';
+import { BrainService } from '../ai/service.js';
+import { ContextService } from '../assistant/context.js';
+import { loadRootEnv, readConfig } from '../config.js';
+import { RadarRanking } from './ranking.js';
 
 async function main() {
   const [, , action, id, ...extra] = process.argv;
@@ -14,7 +14,7 @@ async function main() {
   }
   loadRootEnv();
   const config = readConfig();
-  const db = knex(require('../../knexfile.cjs'));
+  const db = knex((await import('../../knexfile.cjs')).default);
   const stop = new AbortController();
   const interrupt = () => stop.abort();
   process.once('SIGINT', interrupt);

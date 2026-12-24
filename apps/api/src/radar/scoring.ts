@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { Message, StructuredOutput } from '../ai/contracts';
-import type { Candidate } from './types';
+import type { Message, StructuredOutput } from '../ai/contracts.js';
+import type { Candidate } from './types.js';
 
 export const radarResult = z.strictObject({
   items: z.array(z.strictObject({

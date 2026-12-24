@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import { ApiError } from '../http';
-import { normalized, words } from '../radar/candidates';
-import { hasSubscriptionArticles } from './signals';
-import { cooldownMs, coverageKey, publicPhrase, resolutionKey, type Job, type Subscription, type Topic } from './types';
+import { CONFIG, DB, type Config } from '../config.js';
+import { ApiError } from '../http.js';
+import { normalized, words } from '../radar/candidates.js';
+import { hasSubscriptionArticles } from './signals.js';
+import { cooldownMs, coverageKey, publicPhrase, resolutionKey, type Job, type Subscription, type Topic } from './types.js';
 
 const missing = () => new ApiError(404, 'NOT_FOUND', 'This watchlist item is unavailable.');
 const duplicate = () => new ApiError(409, 'ALREADY_FOLLOWING', 'You already follow that public topic.');

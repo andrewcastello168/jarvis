@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
-import type { DiscoveryConfig } from './config';
-import { parseFeed } from './connectors';
-import { abortable, safeEtag, safeModified } from './http';
-import type { ValidatedSource } from './registry';
-import { storeArticles } from './store';
-import { DiscoveryError, type FeedResponse, type FeedTransport, type ParsedFeed, type PollLog, type Source } from './types';
+import type { DiscoveryConfig } from './config.js';
+import { parseFeed } from './connectors.js';
+import { abortable, safeEtag, safeModified } from './http.js';
+import type { ValidatedSource } from './registry.js';
+import { storeArticles } from './store.js';
+import { DiscoveryError, type FeedResponse, type FeedTransport, type ParsedFeed, type PollLog, type Source } from './types.js';
 
 type Claim = { source: Source; token: string; started: Date; hourly: boolean };
 const hourMs = 60 * 60 * 1000;

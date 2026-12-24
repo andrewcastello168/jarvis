@@ -1,20 +1,20 @@
-import { exactTopic, requireFollowSlot } from './topics/catalog';
-import { TopicCollection } from './topics/collection';
+import { exactTopic, requireFollowSlot } from './topics/catalog.js';
+import { TopicCollection } from './topics/collection.js';
 import type { Response } from 'express';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { suggestBackgrounds } from './personalization/backgrounds';
-import { briefingTime } from './proactive/types';
+import { suggestBackgrounds } from './personalization/backgrounds.js';
+import { briefingTime } from './proactive/types.js';
 import { z } from 'zod';
-import { AccessGuard } from './auth';
-import { CONFIG, DB, type Config } from './config';
-import { ApiError, withinRequest, type AuthenticatedRequest, validate } from './http';
-import { calendarDate, goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, timezone, uuid } from './schemas';
+import { AccessGuard } from './auth.js';
+import { CONFIG, DB, type Config } from './config.js';
+import { ApiError, withinRequest, type AuthenticatedRequest, validate } from './http.js';
+import { calendarDate, goalCreate, goalPatch, interestCreate, interestPatch, normalizeTopic, onboarding, preferencesPatch, profilePatch, timezone, uuid } from './schemas.js';
 
 type ProfilePatch = z.output<typeof profilePatch>;
 type InterestPatch = z.output<typeof interestPatch>;
 type GoalPatch = z.output<typeof goalPatch>;
-import { notificationDefaults } from './proactive/config';
+import { notificationDefaults } from './proactive/config.js';
 
 type PreferencesPatch = z.output<typeof preferencesPatch>;
 

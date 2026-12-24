@@ -1,5 +1,5 @@
-import { loadRootEnv } from '../config';
-import { InferHubProvider } from './providers';
+import { loadRootEnv } from '../config.js';
+import { InferHubProvider } from './providers.js';
 
 loadRootEnv();
 const provider = new InferHubProvider(process.env.JARVIS_INFERHUB_API_KEY?.trim() || undefined);

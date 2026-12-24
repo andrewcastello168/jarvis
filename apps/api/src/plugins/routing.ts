@@ -1,15 +1,15 @@
 import { Injectable, Inject } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { BrainService } from '../ai/service';
-import { AiFailure, type StructuredOutput } from '../ai/contracts';
-import { privacyFor, type MessageRow } from '../assistant/types';
-import { DB } from '../config';
-import { ApiError } from '../http';
-import { daysAfter, localTime } from '../proactive/time';
-import { action, type Call } from './contracts';
-import { nextMonth } from './lapse';
-import { PluginService, type PluginActivity } from './service';
+import { BrainService } from '../ai/service.js';
+import { AiFailure, type StructuredOutput } from '../ai/contracts.js';
+import { privacyFor, type MessageRow } from '../assistant/types.js';
+import { DB } from '../config.js';
+import { ApiError } from '../http.js';
+import { daysAfter, localTime } from '../proactive/time.js';
+import { action, type Call } from './contracts.js';
+import { nextMonth } from './lapse.js';
+import { PluginService, type PluginActivity } from './service.js';
 
 const reminder =
   /^(?:please\s+|tolong\s+)?(?:remind me|ingatkan(?: saya| aku| gw| gue)?|(?:create|add|buat|tambah)(?: a)?(?: lapse)? (?:reminder|event|pengingat|acara))\b/i;

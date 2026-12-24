@@ -1,13 +1,13 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { DB } from '../config';
-import { type AuthenticatedRequest, validate } from '../http';
-import { calendarDate } from '../schemas';
-import { ConversationService } from './conversations';
-import { MemoryService } from './memories';
-import { conflict, id, kinds, like, lockOwner, pageSize, search, title, unavailable, type ProjectRow } from './types';
+import { AccessGuard } from '../auth.js';
+import { DB } from '../config.js';
+import { type AuthenticatedRequest, validate } from '../http.js';
+import { calendarDate } from '../schemas.js';
+import { ConversationService } from './conversations.js';
+import { MemoryService } from './memories.js';
+import { conflict, id, kinds, like, lockOwner, pageSize, search, title, unavailable, type ProjectRow } from './types.js';
 
 const offset = z.coerce.number().int().min(0).max(5000).optional();
 const chatsQuery = z.strictObject({ q: search.optional(), archived: z.enum(['true', 'false']).optional(), channel: z.enum(['text', 'voice']).optional(), offset });

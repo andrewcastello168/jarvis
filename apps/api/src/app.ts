@@ -2,11 +2,11 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
 import type { Knex } from 'knex';
-import { refreshManagement } from './admin/runtime';
-import { AppModule } from './app.module';
-import type { Config } from './config';
-import type { AiProvider } from './ai/contracts';
-import { ErrorResponseFilter } from './http';
+import { refreshManagement } from './admin/runtime.js';
+import { AppModule } from './app.module.js';
+import type { Config } from './config.js';
+import type { AiProvider } from './ai/contracts.js';
+import { ErrorResponseFilter } from './http.js';
 
 export async function createApp(db: Knex, config: Config, quiet = false, provider: AiProvider | null = null) {
   const app = await NestFactory.create(AppModule.register(db, config, provider), { logger: quiet ? false : ['log', 'warn', 'error'], abortOnError: false });

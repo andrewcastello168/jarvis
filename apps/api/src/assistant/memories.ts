@@ -1,9 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
-import { DB } from '../config';
-import { decision, eligibleMemory, memoryIdentity, normalizeMemory, type Decision } from './extraction-policy';
-import { conflict, cutoff, like, lockOwner, pageSize, privacyFor, unavailable, type Kind, type MemoryRow, type MessageRow } from './types';
+import { DB } from '../config.js';
+import { decision, eligibleMemory, memoryIdentity, normalizeMemory, type Decision } from './extraction-policy.js';
+import { conflict, cutoff, like, lockOwner, pageSize, privacyFor, unavailable, type Kind, type MemoryRow, type MessageRow } from './types.js';
 
 const near = (left: string, right: string) => {
   const aStatement = eligibleMemory(left);

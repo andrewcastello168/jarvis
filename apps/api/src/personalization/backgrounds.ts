@@ -1,5 +1,5 @@
 import type { Knex } from 'knex';
-import { normalizeTopic } from '../schemas';
+import { normalizeTopic } from '../schemas.js';
 
 // A user may type a known abbreviation and continue without tapping a suggestion.
 // Only exact aliases should alter recommendation context, never fuzzy matches.

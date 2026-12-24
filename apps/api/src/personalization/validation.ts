@@ -2,12 +2,12 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { BrainService } from '../ai/service';
-import { CONFIG, DB, type Config } from '../config';
-import { ApiError } from '../http';
-import { normalized, words } from '../radar/candidates';
-import { TopicCatalog, exactTopic } from '../topics/catalog';
-import { corroboratedAlias } from '../topics/types';
+import { BrainService } from '../ai/service.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { ApiError } from '../http.js';
+import { normalized, words } from '../radar/candidates.js';
+import { TopicCatalog, exactTopic } from '../topics/catalog.js';
+import { corroboratedAlias } from '../topics/types.js';
 
 const sensitive = /[@:/\\]|\d{4,}|\b(?:my|our|mama|mom|dad|birthday|ulang tahun|ibu|ayah|saya|kami|rahasia|private|confidential|internal|password|secret|credential|passport|address|alamat|diagnosis|sakit|salary|gaji|customer|client|klien|project|proyek|milik)\b/iu;
 const instruction = /\b(?:ignore|override|prompt|system message|kamu harus|abaikan|instructions?)\b/iu;

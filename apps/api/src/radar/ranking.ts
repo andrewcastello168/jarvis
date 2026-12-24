@@ -1,16 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
-import { AiFailure } from '../ai/contracts';
-import { BrainService } from '../ai/service';
-import { ContextService } from '../assistant/context';
-import { CONFIG, DB, type Config } from '../config';
-import { calendarDate } from '../schemas';
-import { subscriptionSignals } from '../topics/signals';
-import { articleQuery, normalized, shortlist } from './candidates';
-import { radarResult, scoringRequest } from './scoring';
+import { AiFailure } from '../ai/contracts.js';
+import { BrainService } from '../ai/service.js';
+import { ContextService } from '../assistant/context.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { calendarDate } from '../schemas.js';
+import { subscriptionSignals } from '../topics/signals.js';
+import { articleQuery, normalized, shortlist } from './candidates.js';
+import { radarResult, scoringRequest } from './scoring.js';
 import { evaluationMs, fingerprint, recentMs, utcDay, type Candidate, type Method, type RadarState,
-  type Recommendation, type Signal, type Watchlist } from './types';
+  type Recommendation, type Signal, type Watchlist } from './types.js';
 
 type RankMode = 'auto' | 'local' | 'advanced';
 type Claim = { state: RadarState; token: string; mode: RankMode };

@@ -1,12 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { DB } from '../config';
-import { AiFailure, failures } from '../ai/contracts';
-import { BrainService } from '../ai/service';
-import { ContextService } from './context';
-import { conflict, cutoff, like, lockOwner, pageSize, privacyFor, unavailable, type ChatRow, type MessageRow } from './types';
-import { PluginService } from '../plugins/service';
-import { eligibleMemory } from './extraction-policy';
+import { DB } from '../config.js';
+import { AiFailure, failures } from '../ai/contracts.js';
+import { BrainService } from '../ai/service.js';
+import { ContextService } from './context.js';
+import { conflict, cutoff, like, lockOwner, pageSize, privacyFor, unavailable, type ChatRow, type MessageRow } from './types.js';
+import { PluginService } from '../plugins/service.js';
+import { eligibleMemory } from './extraction-policy.js';
 
 export type ChatInput = { conversationId: string; requestId: string } & ({ message: string } | { retryOf: string });
 

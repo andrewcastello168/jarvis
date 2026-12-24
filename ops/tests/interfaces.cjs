@@ -75,7 +75,7 @@ async function run() {
   assert.equal(local.connection.host, '127.0.0.1');
   assert.equal(local.connection.database, 'jarvis_dev');
   const http = api('./dist/discovery/http');
-  const savedRequest = http.providerRequest;
+  const savedRequest = http.outbound.providerRequest;
   const savedFeed = http.SecureFeedHttp.prototype.fetch;
   let retry = true;
   http.SecureFeedHttp.prototype.fetch = async (endpoint) => {
@@ -90,8 +90,8 @@ async function run() {
         <link>https://journal.example/${url.hostname}</link></item></channel></rss>`,
     };
   };
-  const savedIssuer = http.issuerRequest;
-  if(contract) http.issuerRequest = contract.issuer;
+  const savedIssuer = http.outbound.issuerRequest;
+  if(contract) http.outbound.issuerRequest = contract.issuer;
   const savedFetch = global.fetch;
   global.fetch = async (url, init) => {
     if (String(url).startsWith('https://api.inferhub.dev/')) {
@@ -142,7 +142,7 @@ async function run() {
     return savedFetch(url, init);
   };
   // Test the complete browser → Nest → ledger path without sending a key outside the test.
-  http.providerRequest = async (url, init) => {
+  http.outbound.providerRequest = async (url, init) => {
     assert.ok(url.startsWith('https://integration.example/v1/'));
     if (url.endsWith('/models'))
       return Response.json({
@@ -231,8 +231,8 @@ async function run() {
       );
   } finally {
     global.fetch = savedFetch;
-    http.issuerRequest = savedIssuer;
-    http.providerRequest = savedRequest;
+    http.outbound.issuerRequest = savedIssuer;
+    http.outbound.providerRequest = savedRequest;
     http.SecureFeedHttp.prototype.fetch = savedFeed;
     await browser?.close();
     for (const server of servers) server.close();

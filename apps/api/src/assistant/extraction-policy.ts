@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import type { Kind, MemoryRow } from './types';
+import type { Kind, MemoryRow } from './types.js';
 
 const subjects = [
   'gardening', 'watercolor', 'photography', 'drawing', 'pottery', 'knitting', 'origami', 'cooking', 'baking',

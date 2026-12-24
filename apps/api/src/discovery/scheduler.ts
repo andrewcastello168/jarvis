@@ -1,9 +1,9 @@
-import { scheduled } from '../internal/schedules';
+import { scheduled } from '../internal/schedules.js';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import { SecureFeedHttp } from './http';
-import { DiscoveryPoller } from './poller';
+import { CONFIG, DB, type Config } from '../config.js';
+import { SecureFeedHttp } from './http.js';
+import { DiscoveryPoller } from './poller.js';
 
 @Injectable()
 export class DiscoveryScheduler implements OnModuleInit, OnModuleDestroy {
