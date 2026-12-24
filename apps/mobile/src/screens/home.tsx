@@ -1,179 +1,281 @@
 import { useRouter } from 'expo-router';
-import { ArrowRight, ArrowUpRight, AudioLines, Bell, CalendarClock, ListFilter, Orbit, Puzzle, Radio, Settings2, Sparkles, Target } from '../icons';
-import { useCallback } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { formatDay } from '../data';
-import { Orb } from '../orb';
+import { useCallback, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ArrowRight, AudioLines, Bell, BookOpen, CalendarClock, Clock3, Orbit, Radar, Target } from '../icons';
 import { useJarvis } from '../state';
-import { font, space } from '../theme';
-import { Copy, Display, IconButton, Label, LoadingView, Row, Rule, Screen, SectionHeading, useTactile } from '../ui';
+import { Button, Copy, Display, IconButton, Label, Row, Rule, Screen } from '../ui';
 import { Brand } from './entry';
-import { InsightNote, type Notification, useLatestBriefing, useUnread } from './proactive';
+import { useLatestBriefing, useUnread } from './proactive';
 import { usePluginCatalog } from './plugins';
-import { ArticleRow, DataError, type Page } from './discovery';
 import { useAiResource } from './ai';
+import type { Page } from './discovery';
 import type { FeedArticle } from './radar-personal';
-import { readiness, useChannels } from './channels';
-
-function BriefingFeature({ title, onPress }: { title: string; onPress: () => void }) {
-  const tactile = useTactile();
-  const { width } = useWindowDimensions();
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel="Open daily briefing"
-      onPress={() => { tactile(); onPress(); }}
-      style={({ pressed }) => [styles.briefing, { opacity: pressed ? 0.88 : 1 }]}>
-      <View pointerEvents="none" style={[styles.briefingArt, width < 360 && { right: -12 }]}>
-        <View style={styles.orbitGuide} />
-        <View style={[styles.orbitGuide, { width: 226, height: 226 }]} />
-        <Orb size={width < 360 ? 135 : 180} />
-      </View>
-      <View style={styles.heroTop}>
-        <Sparkles size={13} strokeWidth={1.7} color="#A4ADFF" />
-        <Text style={styles.heroLabel}>DAILY BRIEFING</Text>
-      </View>
-      <View style={styles.heroContent}>
-        <Text style={[styles.heroTitle, width < 360 && { fontSize: 34, lineHeight: 35 }]}>{title}</Text>
-        <View style={styles.heroLink}>
-          <Text style={styles.heroLinkText}>Open briefing</Text>
-          <ArrowRight size={15} strokeWidth={1.8} color="#A4ADFF" />
-        </View>
-      </View>
-    </Pressable>
-  );
-}
+import { useMonitors, localWhen } from './automations';
 
 export function Home() {
+  const { colors, client, prefs, account } = useJarvis();
   const router = useRouter();
-  const { colors, prefs, client, account } = useJarvis();
-  const personalization = account?.preferences.privacy.personalization === true;
-  const radarAlerts = account?.preferences.notifications.radarAlerts === true;
-  const personalInsights = account?.preferences.notifications.personalInsights === true;
-  const latest = useLatestBriefing();
+  const { width, fontScale } = useWindowDimensions();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+  const zone = prefs.profile.timezone;
+  const hour = Number(now.toLocaleString('en', { timeZone: zone, hour: 'numeric', hourCycle: 'h23' }));
+  const name = prefs.profile.name.trim().split(/\s+/)[0];
+  const personalized = !!account?.preferences.privacy.personalization;
+  const tasks = useMonitors();
   const unread = useUnread();
-  const count = unread.data?.count ?? 0;
+  const latest = useLatestBriefing();
+  const catalog = usePluginCatalog();
+  const feed = useAiResource(
+    useCallback(
+      () =>
+        personalized
+          ? client.request<Page<FeedArticle>>('/radar/feed?limit=1')
+          : Promise.resolve({ items: [], hasMore: false }),
+      [client, personalized],
+    ),
+  );
   const briefing = latest.data?.briefing;
-  const previous = latest.data?.previous;
-  const insight = personalInsights && personalization ? briefing?.insight ?? latest.data?.insight : null;
-  const headline = latest.error ? 'Briefing unavailable.' :
-    latest.data?.state === 'ready' ? briefing?.articles.length || briefing?.pluginActivity || insight ? 'Your briefing is ready.' : 'A quiet briefing.' :
-      latest.data?.state === 'generating' || latest.data?.state === 'queued' ? 'Briefing in progress.' :
-        latest.data?.state === 'failed' ? 'Briefing interrupted.' : 'Today’s briefing.';
-  const feed = useAiResource(useCallback(() => personalization
-    ? client.request<Page<FeedArticle>>('/radar/feed?limit=3') : Promise.resolve({ items: [], hasMore: false }), [client, personalization]));
-  const alerts = useAiResource(useCallback(() => personalization && radarAlerts
-    ? client.request<Page<Notification>>('/notifications?kind=radar&unread=true&limit=2')
-    : Promise.resolve({ items: [], hasMore: false }), [client, personalization, radarAlerts]));
-  const channels = useChannels();
-  const activeGoal = personalization ? [...(account?.goals ?? [])].filter(goal => goal.status === 'active')
-    .sort((a, b) => b.priority - a.priority)[0] : undefined;
-  const showBriefing = account?.preferences.notifications.briefing || briefing || latest.error;
-  const radarRoute = { pathname: '/radar' as const, params: { view: 'Explore' } };
-  const tactile = useTactile();
-  const { width } = useWindowDimensions();
-  const now = new Date();
-  const hour = Number(new Intl.DateTimeFormat('en', {
-    hour: 'numeric', hourCycle: 'h23', timeZone: prefs.profile.timezone,
-  }).format(now));
-  const greeting = hour < 12 ? 'Good morning,' : hour < 18 ? 'Good afternoon,' : 'Good evening,';
-  const greetingSize = width < 360 ? 51 : 60;
-  const connected = usePluginCatalog().data?.filter(item => item.connected) ?? [];
-  const links = [
-    { title: 'Assistant', icon: Orbit, path: '/assistant' },
-    { title: 'Voice Mode', icon: AudioLines, path: '/voice' },
-  ] as const;
+  const lapse = catalog.data?.find((p) => p.slug === 'lapse');
+  const soon =
+    personalized && lapse?.connected && !latest.error && !catalog.error
+      ? (briefing?.pluginActivity?.result?.items ?? [])
+      : [];
+  const checked = personalized && !tasks.error && tasks.data?.canRead ? tasks.data.upcoming : undefined;
+  const goal = personalized
+    ? account?.goals
+        .filter((g) => g.status === 'active')
+        .sort(
+          (a, b) => (a.targetDate ?? '9999').localeCompare(b.targetDate ?? '9999') || b.priority - a.priority,
+        )[0]
+    : null;
+  const next = personalized && tasks.data?.items.find((m) => m.enabled);
+  const top = personalized && feed.data?.items[0];
+  const unreadCount = unread.data?.count;
+  const state = latest.data?.state;
+  const headline = latest.error
+    ? 'Briefing unavailable'
+    : state === 'ready'
+      ? soon.length
+        ? 'Your day ahead'
+        : briefing?.articles.length || briefing?.insight || briefing?.monitors?.length
+          ? 'Ready to read'
+          : 'A quiet day'
+      : state === 'disabled'
+        ? 'Set up your briefing'
+        : state === 'failed'
+          ? 'Review your briefing'
+          : state === 'waiting'
+            ? 'Today’s briefing'
+            : !state
+              ? 'Checking your briefing…'
+              : 'Preparing your briefing';
+  const subtitle = latest.error
+    ? null
+    : state === 'waiting'
+      ? latest.data?.schedulerEnabled && latest.data.nextAt
+        ? 'Scheduled · ' + localWhen(latest.data.nextAt, zone)
+        : 'Generate a summary on demand'
+      : state === 'ready' && briefing?.generatedAt
+        ? localWhen(briefing.generatedAt, zone)
+        : null;
 
-  return <Screen>
-    <View style={styles.topbar}>
-      <Brand />
-      <View style={styles.topActions}>
-        <View>
-          <IconButton icon={Bell} label={count ? `Notifications, ${count} unread` : 'Notifications'} onPress={() => router.push('/notifications')} />
-          {!!count && <View pointerEvents="none" style={[styles.badge, { backgroundColor: colors.accent }]}>
-            <Text style={[styles.badgeText, { color: colors.onAccent }]}>{count > 99 ? '99+' : count}</Text>
-          </View>}
+  function refresh() {
+    latest.refresh();
+    catalog.retry();
+    tasks.retry();
+    feed.retry();
+    unread.retry();
+  }
+  return (
+    <Screen onRefresh={refresh}>
+      <View style={styles.bar}>
+        <View style={{ flex: 1 }}>
+          <Brand />
         </View>
-        <IconButton icon={Settings2} label="Settings" onPress={() => router.push('/settings')} />
+        <IconButton
+          plain
+          icon={Bell}
+          label={unreadCount ? 'Notifications, ' + unreadCount + ' unread' : 'Notifications'}
+          onPress={() => router.push('/notifications')}
+        />
+        {!!unreadCount && <View style={[styles.dot, { backgroundColor: colors.accent }]} />}
       </View>
-    </View>
-    <View style={styles.intro}>
-      <Label>{formatDay(now, prefs.profile.language, prefs.profile.timezone).toLocaleUpperCase()}</Label>
-      <View style={styles.greeting}>
-        <Display size={greetingSize}>{greeting}</Display>
-        <Display size={greetingSize} italic accent>{prefs.profile.name}.</Display>
+      <View style={styles.intro}>
+        <Label>
+          {now.toLocaleDateString('en', { timeZone: zone, weekday: 'long', month: 'short', day: 'numeric' })} ·{' '}
+          {now.toLocaleTimeString('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit' })}
+        </Label>
+        <Display size={width < 360 || fontScale > 1.2 ? 34 : 40}>
+          {hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}
+          {name ? ', ' + name : ''}.
+        </Display>
       </View>
-    </View>
-    {showBriefing && <BriefingFeature title={headline} onPress={() => router.push('/briefing')} />}
-    {previous && <Row icon={CalendarClock} title="Read the last daily briefing" subtitle={previous.localDate}
-      onPress={() => router.push({ pathname: '/briefing-detail/[id]', params: { id: previous.id } })} />}
-    <View style={styles.shortcuts}>
-      {links.map(({ title, icon: Icon, path }) => (
-        <Pressable key={path} accessibilityRole="button" accessibilityLabel={title} onPress={() => { tactile(); router.push(path); }}
-          style={({ pressed }) => [styles.shortcut, {
-            backgroundColor: pressed ? colors.raised : colors.surface, borderColor: colors.border,
-          }]}>
-          <Icon size={19} strokeWidth={1.7} color={colors.accent} />
-          <Copy weight="bold" style={{ flex: 1, fontSize: 13, lineHeight: 17 }}>{title}</Copy>
-          <ArrowUpRight size={14} strokeWidth={1.6} color={colors.faint} />
+      <View style={[styles.assistant, { backgroundColor: colors.accentWash }]}>
+        <Pressable accessibilityRole="button" onPress={() => router.push('/assistant')} style={styles.ask}>
+          <Orbit size={24} color={colors.accent} />
+          <Copy weight="semibold" tone="accent" style={{ fontSize: 16, flex: 1 }}>
+            Ask JARVIS
+          </Copy>
         </Pressable>
-      ))}
-    </View>
-    {personalization && radarAlerts && !!alerts.data?.items.length && <View style={styles.section}>
-      <SectionHeading title="Important alerts" action="Inbox" onPress={() => router.push('/notifications')} />
-      {alerts.data.items.map(item => <Row key={item.id} icon={Bell} title={item.title} subtitle={item.body}
-        onPress={() => router.push({ pathname: '/notifications/[id]', params: { id: item.id } })} />)}
-    </View>}
-    {personalization && radarAlerts && alerts.error && <View style={styles.section}>
-      <DataError message={alerts.error} retry={alerts.retry} />
-    </View>}
-    <View style={styles.section}>
-      <SectionHeading title="Radar highlights" action="Radar" onPress={() => router.push('/radar')} />
-      <Rule />
-      {!personalization ? <Copy tone="muted">Personalized highlights are off. You can still browse your channels and the public collection.</Copy> :
-        feed.error ? <DataError message={feed.error} retry={feed.retry} /> :
-          !feed.data ? <LoadingView /> : feed.data.items.length ? feed.data.items.map(article => <View key={article.id}>
-            <ArticleRow article={article} />
-            <Copy tone="muted" style={styles.relevance}>{article.relevance.explanation}</Copy>
-          </View>) : <Copy tone="muted" style={styles.relevance}>Highlights appear when collected articles match the channels you follow.</Copy>}
-    </View>
-    {channels.error && <View style={styles.section}><DataError message={channels.error} retry={channels.retry} /></View>}
-    {channels.data?.length === 0 && <View style={styles.section}>
-      <Row icon={ListFilter} title="Follow a channel" subtitle="Choose the topics you want updates about." onPress={() => router.push(radarRoute)} />
-    </View>}
-    {!!channels.data?.length && <View style={styles.section}>
-      <SectionHeading title="Your channels" action="Following" onPress={() => router.push({ pathname: '/radar', params: { view: 'Following' } })} />
-      {channels.data.slice(0, 3).map(channel => <Row key={channel.id} icon={Radio} title={channel.name} subtitle={readiness[channel.readiness]}
-        onPress={() => router.push({ pathname: '/channel/[id]', params: { id: channel.id } })} />)}
-    </View>}
-    {insight ? <View style={styles.section}><InsightNote insight={insight} /></View> : activeGoal ? <View style={styles.section}>
-      <SectionHeading title="An active goal" action="Goals" onPress={() => router.push('/goals')} />
-      <Row icon={Target} title={activeGoal.title} onPress={() => router.push('/goals')} />
-    </View> : null}
-    {connected.length > 0 && <View style={styles.section}>
-      <SectionHeading title="Connected apps" action="Plugins" onPress={() => router.push('/plugins')} />
-      {connected.map(item => <Row key={item.slug} icon={Puzzle} title={item.name} subtitle={item.mode==='mock'?'Test connection':'Connected'}
-        onPress={() => router.push({ pathname: '/integration/[id]', params: { id: item.slug } })} />)}
-    </View>}
-  </Screen>;
+        <IconButton icon={AudioLines} plain label="Open Voice Mode" onPress={() => router.push('/voice')} />
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open daily briefing"
+        onPress={() => router.push('/briefing')}
+        style={({ pressed }) => [styles.brief, { backgroundColor: pressed ? colors.raised : colors.surface }]}
+      >
+        <View style={styles.bar}>
+          <BookOpen size={17} color={colors.accent} />
+          <View style={{ flex: 1 }}>
+            <Label accent>Daily briefing</Label>
+          </View>
+          <ArrowRight color={colors.accent} size={18} />
+        </View>
+        <Copy weight="bold" style={{ fontSize: 21, lineHeight: 29 }}>
+          {headline}
+        </Copy>
+        {!!subtitle && <Copy tone="muted">{subtitle}</Copy>}
+        {soon.slice(0, 2).map((item) => (
+          <View key={item.id} style={{ gap: 6 }}>
+            <Rule />
+            <Copy weight="semibold">{item.name}</Copy>
+            <Copy tone="muted">
+              {[
+                item.event ? 'Event' : 'Expires',
+                item.effectiveExpiryDate
+                  ? new Date(item.effectiveExpiryDate + 'T12:00:00Z').toLocaleDateString('en', {
+                      day: 'numeric',
+                      month: 'short',
+                      weekday: 'short',
+                      timeZone: 'UTC',
+                    })
+                  : 'This week',
+                item.event?.startTime,
+                item.event?.timezone,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Copy>
+          </View>
+        ))}
+      </Pressable>
+      <View style={styles.section}>
+        <Label>On your horizon</Label>
+        {checked?.items
+          .filter((item) => !soon.some((s) => s.id === item.id))
+          .map((item) => (
+            <Row
+              key={item.id}
+              icon={Clock3}
+              title={item.name}
+              subtitle={[
+                item.event ? 'Event' : 'Expires',
+                item.effectiveExpiryDate,
+                item.event?.startTime,
+                item.event?.timezone,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              onPress={() => router.push({ pathname: '/lapse-editor', params: { itemId: item.id } })}
+            />
+          ))}
+        {goal && (
+          <Row
+            icon={Target}
+            title={goal.title}
+            subtitle={goal.targetDate ? 'Goal · ' + goal.targetDate : 'Active goal'}
+            onPress={() => router.push('/goals')}
+          />
+        )}
+        {!!unreadCount && (
+          <Row
+            icon={Bell}
+            title={unreadCount === 1 ? 'One unread update' : unreadCount + ' unread updates'}
+            onPress={() => router.push('/notifications')}
+          />
+        )}
+        {next && (
+          <Row
+            icon={CalendarClock}
+            title={next.topic || 'Lapse reminders'}
+            subtitle={'Next check · ' + localWhen(next.nextAt, zone)}
+            onPress={() => router.push('/automations')}
+          />
+        )}
+        {latest.data?.insight && personalized && !goal && (
+          <Row
+            icon={Target}
+            title={latest.data.insight.title}
+            subtitle={latest.data.insight.body}
+            onPress={() => router.push('/notifications')}
+          />
+        )}
+        {lapse && (
+          <Row
+            icon={Clock3}
+            title={
+              lapse.connected
+                ? 'Lapse'
+                : lapse.reconnect
+                  ? 'Reconnect Lapse'
+                  : lapse.liveAvailable
+                    ? 'Connect Lapse'
+                    : 'Lapse unavailable'
+            }
+            subtitle={
+              lapse.connected
+                ? 'Review reminders and expirations'
+                : lapse.liveAvailable
+                  ? 'Bring reminders into your day'
+                  : 'Account linking is not configured'
+            }
+            onPress={() => router.push('/integration/lapse')}
+          />
+        )}
+        {!goal && !next && !unreadCount && (
+          <Row
+            icon={CalendarClock}
+            title="Set up a recurring check"
+            subtitle="Monitor a topic you follow"
+            onPress={() => router.push('/automations')}
+          />
+        )}
+      </View>
+      {top && (
+        <View style={styles.section}>
+          <Rule />
+          <Label>From your Radar</Label>
+          <Row
+            icon={Radar}
+            title={top.title}
+            subtitle={top.relevance?.explanation || top.source?.name}
+            onPress={() => router.push({ pathname: '/article/[id]', params: { id: top.id } })}
+          />
+        </View>
+      )}
+      {(latest.error || catalog.error || tasks.error || feed.error || unread.error) && (
+        <Button kind="quiet" label="Some updates couldn’t load. Retry" onPress={refresh} />
+      )}
+    </Screen>
+  );
 }
-
 const styles = StyleSheet.create({
-  topbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  topActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  intro: { marginTop: 25, marginBottom: 22, gap: 10 },
-  greeting: { gap: 0, alignItems: 'flex-start' },
-  badge: { position: 'absolute', right: -3, top: -3, minWidth: 17, borderRadius: 12, paddingHorizontal: 4, minHeight: 17, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { fontSize: 10, fontFamily: font.bold },
-  briefing: { backgroundColor: '#192338', overflow: 'hidden', borderColor: '#344363', borderWidth: 1, borderRadius: 23, minHeight: 205, justifyContent: 'space-between', padding: 20, gap: 30 },
-  briefingArt: { position: 'absolute', right: -3, top: 9, bottom: 0, justifyContent: 'center', alignItems: 'center' },
-  orbitGuide: { position: 'absolute', width: 186, height: 186, borderRadius: 125, borderWidth: StyleSheet.hairlineWidth, borderColor: '#506597', opacity: 0.65 },
-  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  heroLabel: { color: '#A4ADFF', fontFamily: font.bold, fontSize: 10, letterSpacing: 1.65 },
-  heroContent: { alignSelf: 'flex-start', gap: 12, maxWidth: '76%' },
-  heroTitle: { color: '#EEF2F8', fontFamily: font.display, fontSize: 28, lineHeight: 36, includeFontPadding: false },
-  heroLink: { alignItems: 'center', flexDirection: 'row', gap: 7 },
-  heroLinkText: { color: '#A4ADFF', fontFamily: font.bold, fontSize: 12 },
-  shortcuts: { flexDirection: 'row', gap: 9, marginTop: 12 },
-  shortcut: { flex: 1, minHeight: 52, borderWidth: 1, borderRadius: 13, paddingHorizontal: 11, paddingVertical: 8, gap: 8, flexDirection: 'row', alignItems: 'center' },
-  section: { marginTop: 24 },
-  relevance: { marginTop: 6, fontSize: 12 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  intro: { gap: 6, marginTop: 18, marginBottom: 20 },
+  dot: { position: 'absolute', right: 9, top: 8, width: 8, height: 8, borderRadius: 4 },
+  assistant: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 28,
+    marginBottom: 18,
+  },
+  ask: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, minHeight: 56 },
+  brief: { padding: 19, borderRadius: 20, gap: 9 },
+  section: { marginTop: 22, gap: 7 },
 });

@@ -41,6 +41,9 @@ function Navigation() {
         <Stack.Screen name="login" />
         <Stack.Screen name="register" />
       </Stack.Protected>
+      <Stack.Protected guard={!!account}>
+        <Stack.Screen name="integration/[id]" />
+      </Stack.Protected>
       <Stack.Protected guard={!!account && !account.profile.onboardedAt}>
         <Stack.Screen name="onboarding" />
       </Stack.Protected>
@@ -49,12 +52,15 @@ function Navigation() {
         <Stack.Screen name="article/[id]" />
         <Stack.Screen name="channel/[id]" />
         <Stack.Screen name="plugins" />
+        <Stack.Screen name="briefing" />
         <Stack.Screen name="briefing-history" />
         <Stack.Screen name="briefing-detail/[id]" />
         <Stack.Screen name="notifications/index" />
         <Stack.Screen name="notifications/[id]" />
         <Stack.Screen name="history" />
-        <Stack.Screen name="integration/[id]" />
+        <Stack.Screen name="automations" />
+        <Stack.Screen name="sessions" />
+        <Stack.Screen name="lapse-editor" />
         <Stack.Screen name="plugin-action/[id]" />
         <Stack.Screen name="preference/[id]" />
         <Stack.Screen name="ai-usage" />

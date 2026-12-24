@@ -8,7 +8,7 @@ import { VoiceSettings } from './voice-settings';
 import { NotificationSettings } from './notification-settings';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  AudioLines,
+  Target, CalendarClock, Shield, Orbit, AudioLines,
   Bell,
   ChevronLeft,
   ChevronRight,
@@ -139,6 +139,14 @@ export function Settings() {
             onPress={() => open('briefing')}
           />
         </Group>
+        <Group title="Personalization">
+          <ListLink title="Interests" icon={Sparkles} onPress={()=>router.push('/interests')} />
+          <ListLink title="Followed topics" icon={Radar} onPress={()=>router.push({pathname:'/radar',params:{view:'Following'}})} />
+          <ListLink title="Goals" icon={Target} onPress={()=>router.push('/goals')} />
+          <ListLink title="Projects" icon={Orbit} onPress={()=>router.push({pathname:'/personal',params:{section:'Projects'}})} />
+          <ListLink title="Memory" icon={BookOpen} onPress={()=>open('memory')} />
+          <ListLink title="Voice preferences" icon={AudioLines} last onPress={()=>open('voice')} />
+        </Group>
         <Group title="Connected apps">
           <ListLink
             last
@@ -148,7 +156,9 @@ export function Settings() {
             onPress={() => router.push('/integration/lapse')}
           />
         </Group>
-        <Group title="General">
+        <Group title="Activity & security">
+          <ListLink title="Automations" icon={CalendarClock} onPress={()=>router.push('/automations')} />
+          <ListLink title="Devices and sessions" icon={Shield} onPress={()=>router.push('/sessions')} />
           <ListLink title="Privacy & data" icon={LockKeyhole} onPress={() => open('privacy')} />
           <ListLink last title="About JARVIS" icon={Info} onPress={() => open('about')} />
         </Group>

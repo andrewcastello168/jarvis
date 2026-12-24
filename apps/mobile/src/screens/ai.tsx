@@ -8,7 +8,7 @@ import { useAction, useJarvis } from '../state';
 import { space } from '../theme';
 import { BackButton, Button, Copy, Display, Field, Label, LoadingView, Notice, PageHeading, Row, Screen, Tag } from '../ui';
 
-export function useAiResource<T>(load: () => Promise<T>) {
+export function useAiResource<T>(load: () => Promise<T>, clearOnBlur = false) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -18,8 +18,8 @@ export function useAiResource<T>(load: () => Promise<T>) {
     void load().then(value => { if (active) setData(value); }).catch(error => {
       if (active) setError(errorMessage(error));
     });
-    return () => { active = false; };
-  }, [load, attempt]));
+    return () => { active = false; if (clearOnBlur) setData(undefined); };
+  }, [load, attempt, clearOnBlur]));
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   return { data, error, retry };
 }

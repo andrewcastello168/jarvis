@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { BookOpen, Orbit, Radar, Settings2, type LucideIcon } from '../../src/icons';
+import { House, Orbit, Radar, Settings2, type LucideIcon } from '../../src/icons';
 import { StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useJarvis } from '../../src/state';
@@ -7,9 +7,9 @@ import { font } from '../../src/theme';
 import { useTactile } from '../../src/ui';
 
 const tabs: { name: string; title: string; icon: LucideIcon }[] = [
-  { name: 'radar', title: 'Radar', icon: Radar },
-  { name: 'briefing', title: 'Briefing', icon: BookOpen },
+  { name: 'home', title: 'Home', icon: House },
   { name: 'assistant', title: 'Assistant', icon: Orbit },
+  { name: 'radar', title: 'Radar', icon: Radar },
   { name: 'settings', title: 'Settings', icon: Settings2 },
 ];
 
@@ -42,7 +42,6 @@ export default function TabLayout() {
         tabBarAccessibilityLabel: title,
         tabBarIcon: ({ color, focused }) => <Icon color={color} size={21} strokeWidth={focused ? 2 : 1.6} />,
       }} />)}
-      <Tabs.Screen name="home" options={{ href: null }} />
       <Tabs.Screen name="personal" options={{ href: null }} />
     </Tabs>
   );

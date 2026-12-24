@@ -224,6 +224,7 @@ export function BackButton({
 }: {
   fallback?:
     | '/home'
+    | '/onboarding'
     | '/welcome'
     | '/radar'
     | '/plugins'

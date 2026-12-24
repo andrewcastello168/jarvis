@@ -150,7 +150,7 @@ export class SessionClient {
 
   signIn(mode: 'login' | 'register', data: { email: string; password: string; displayName?: string }) {
     return this.serialize(async () => {
-      const tokens = await send<Tokens>(`/auth/${mode}`, { method: 'POST', body: data });
+      const tokens = await send<Tokens>(`/auth/${mode}`, { method: 'POST', body: {...data,deviceLabel: web?'Web browser':Platform.OS==='ios'?'iOS':'Android'} });
       await this.store(tokens);
     });
   }

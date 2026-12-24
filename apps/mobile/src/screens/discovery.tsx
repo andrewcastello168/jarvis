@@ -1,6 +1,6 @@
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { ArrowUpRight, CircleAlert, Radio } from '../icons';
 import { useAction, useJarvis } from '../state';
@@ -10,7 +10,7 @@ import {
   Button,
   Copy,
   Display,
-  ExternalButton,
+  ExternalButton, Field,
   Label,
   LoadingView,
   Notice,
@@ -161,20 +161,34 @@ export function ArticleCover({ article }: { article: Article }) {
 }
 
 export function LatestArticles({ compact = false }: { compact?: boolean }) {
+  const [text,setText]=useState('');
+  const [query,setQuery]=useState('');
+  useEffect(()=>{
+    const timer=setTimeout(()=>setQuery(text.trim()),300);
+    return ()=>clearTimeout(timer);
+  },[text]);
+  return <>
+    {!compact && <Field label="Search articles" placeholder="Title, topic or keyword" value={text} onChangeText={setText} maxLength={100} />}
+    <ArticleResults key={query} query={query} compact={compact}/>
+  </>;
+}
+
+function ArticleResults({compact,query}:{compact:boolean;query:string}) {
   const { client, colors } = useJarvis();
   const router = useRouter();
   const [offset, setOffset] = useState(0);
   const size = compact ? 2 : perPage;
   const result = useAiResource(
     useCallback(
-      () => client.request<Page<Article>>(`/discovery/articles?limit=${size}&offset=${offset}`),
-      [client, offset, size],
+      () => client.request<Page<Article>>(`/discovery/articles?limit=${size}&offset=${offset}` + (query?'&q='+encodeURIComponent(query):'')),
+      [client, offset, size,query],
     ),
   );
   const items = result.data?.items;
   const featured = !compact && offset === 0 ? items?.[0] : undefined;
   if (result.error) return <DataError message={result.error} retry={result.retry} />;
   if (!items) return <LoadingView />;
+  if (query && !items.length && !offset) return <Copy tone="muted">No articles match this search.</Copy>;
   if (!items.length && !offset)
     return compact ? (
       <Copy tone="muted" style={{ marginTop: space.sm }}>

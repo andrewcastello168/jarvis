@@ -11,12 +11,12 @@ import { useAiResource } from './ai';
 import { DataError, type Article, type Page } from './discovery';
 import { listenForPushChanges, listenForPushTap } from '../push-platform';
 
-type Target = { kind: 'goals' } | { kind: 'article' | 'briefing'; id: string };
+type Target = {kind:'lapse'} | { kind: 'goals' } | { kind: 'article' | 'briefing'; id: string };
 type Insight = { title: string; body: string; action: string; target: Target };
 type BriefingStatus = 'queued' | 'generating' | 'ready' | 'failed';
 type BriefingItem = { id: string; kind: 'daily' | 'manual'; localDate: string; timezone: string;
   scheduledTime?:string; status: BriefingStatus; method: 'mock' | 'ai' | 'local' | null; generatedAt: string | null };
-type BriefingData = BriefingItem & { articles: Article[]; insight: Insight | null; lapseStatus?: 'empty' | 'unavailable'; pluginActivity?: PluginActivity | null };
+type BriefingData = BriefingItem & { monitors?:{id:string;at:string;topic:string|null;kind:string}[]; articles: Article[]; insight: Insight | null; lapseStatus?: 'empty' | 'unavailable'; pluginActivity?: PluginActivity | null };
 type Latest = {
   state: BriefingStatus | 'disabled' | 'waiting'; briefing: BriefingData | null; insight?: Insight | null; nextAt: string | null;
   schedulerEnabled: boolean; previous?: BriefingItem | null;
@@ -30,7 +30,7 @@ const briefStatus = { queued: 'Queued', generating: 'Generating', ready: 'Ready'
 function useTarget() {
   const router = useRouter();
   return useCallback((target: Target, replace = false) => {
-    const route = target.kind === 'goals' ? '/goals' as const :
+    const route = target.kind==='lapse' ? '/integration/lapse' as const : target.kind === 'goals' ? '/goals' as const :
       target.kind === 'article' ? { pathname: '/article/[id]' as const, params: { id: target.id } } :
         { pathname: '/briefing-detail/[id]' as const, params: { id: target.id } };
     if (replace) router.replace(route);
@@ -57,7 +57,7 @@ export function PushBridge() {
 export function useLatestBriefing() {
   const { client, online } = useJarvis();
   const [checks, setChecks] = useState(0);
-  const result = useAiResource(useCallback(() => client.request<Latest>('/briefings/latest'), [client]));
+  const result = useAiResource(useCallback(() => client.request<Latest>('/briefings/latest'), [client]), true);
   const { retry } = result;
   const waiting = progress(result.data?.state);
   const scheduled = result.data?.schedulerEnabled;
@@ -92,7 +92,8 @@ export function InsightNote({ insight }: { insight: Insight }) {
 function BriefingBody({ data }: { data: BriefingData }) {
   const go = useTarget();
   const { colors, prefs } = useJarvis();
-  const hasUpdates = data.articles.length > 0 || !!data.insight || !!data.pluginActivity;
+  const router = useRouter();
+  const hasUpdates = !!data.monitors?.length || data.articles.length > 0 || !!data.insight || !!data.pluginActivity;
   if (data.status !== 'ready') {
     return <StateView icon={CalendarClock} title={briefStatus[data.status]}
       description={data.status === 'failed' ? 'JARVIS couldn’t finish this briefing.' : 'Your briefing is being prepared.'} />;
@@ -106,10 +107,15 @@ function BriefingBody({ data }: { data: BriefingData }) {
   return <View style={[styles.stack,{marginTop:18}]}>
     <Display size={38}>{greeting}{name ? ', ' + name : ''}.</Display>
     {data.lapseStatus === 'unavailable' && <Copy tone="muted">Lapse couldn’t be checked for this briefing. Check the connection in Settings → Lapse.</Copy>}
-    {data.lapseStatus === 'empty' && <Copy tone="muted">Lapse returned no expirations for the seven days starting on this date.</Copy>}
+    {data.lapseStatus === 'empty' && <Copy tone="muted">Lapse returned no upcoming items for the seven days starting on this date.</Copy>}
     {hasUpdates ? <>
       {data.method==='local' && <Copy tone="muted">Factual digest from your sources</Copy>}
       {data.pluginActivity && <><Rule /><PluginCard entry={data.pluginActivity} brief /></>}
+      {data.insight && <InsightNote insight={data.insight} />}
+      {!!data.monitors?.length && <><Rule/><Label>Scheduled checks</Label>
+        {data.monitors.map(m=><Row key={m.id} icon={CalendarClock} title={m.topic || 'Lapse reminders'}
+          subtitle={new Date(m.at).toLocaleString(undefined,{timeZone:data.timezone,dateStyle:'medium',timeStyle:'short'})}
+          onPress={()=>router.push('/automations')}/>)}</>}
       {data.articles.length > 0 && <View style={styles.stack}>
         <Rule />
         <View style={styles.meta}><Radar color={colors.accent} size={22} /><Copy weight="bold" style={{ fontSize: 17 }}>Your Radar</Copy></View>
@@ -118,7 +124,6 @@ function BriefingBody({ data }: { data: BriefingData }) {
           {article.url && <ExternalButton label={`Read at ${article.source?.name ?? 'original source'}`} url={article.url} />}
         </View>)}
       </View>}
-      {data.insight && <InsightNote insight={data.insight} />}
       {data.method === 'ai' && <Tag>AI-selected excerpts</Tag>}
     </> : <StateView icon={CircleDot} title="A quiet briefing." description="There are no qualifying updates in this briefing." />}
   </View>;
@@ -134,7 +139,7 @@ export function Briefing() {
     hour: '2-digit', hourCycle: 'h23', minute: '2-digit', timeZone: prefs.profile.timezone,
   }).format(new Date(data.nextAt)) : '';
   return <Screen>
-    <PageHeading title="Briefing" description={data?.briefing ? dateLabel(data.briefing.localDate) : undefined}
+    <PageHeading title="Briefing" back={<BackButton fallback="/home"/>} description={data?.briefing ? dateLabel(data.briefing.localDate) : undefined}
       action={<Button label="History" kind="quiet" onPress={() => router.push('/briefing-history')} />} />
     <View style={styles.stack}>
       {!online && <Notice text="You’re offline. Connect to check for updates." />}
