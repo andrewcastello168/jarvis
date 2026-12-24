@@ -7,6 +7,7 @@ import { useAction, useJarvis } from '../state';
 import type { OccupationStatus } from '../account';
 import { syncPush } from '../push-platform';
 import { interestSelection, openBatch, sameTopic, toggleTopic, type Catalog, type InterestOption, type TopicBatch } from '../topic-batches';
+import { usePluginCatalog } from './plugins';
 import { ChannelPicker, TopicChips } from './channels';
 import { BackgroundFields, InterestField, splitInterests, DeliveryFields, deviceTimezone, Toggle, validTime } from './profile-fields';
 import { font, space } from '../theme';
@@ -40,7 +41,7 @@ export function Welcome() {
           <Display size={width < 365 ? 42 : 49}>Stay informed.</Display>
           <Display size={width < 365 ? 42 : 49} italic accent>Stay ahead.</Display>
         </View>
-        <Copy tone="muted" style={styles.welcomeBody}>Follow the topics you care about and start each day with a personal briefing.</Copy>
+        <Copy tone="muted" style={styles.welcomeBody}>Plan your day, remember what matters and get help with your next step.</Copy>
       </View>
       <View style={styles.welcomeActions}>
         <Button label="Get started" icon={ArrowRight} onPress={() => router.push('/register')} />
@@ -120,6 +121,8 @@ function BatchTransition({ children }: PropsWithChildren) {
 }
 
 export function Onboarding() {
+  const router = useRouter();
+  const lapse = usePluginCatalog().data?.find(p=>p.slug==='lapse' && p.liveAvailable);
   const { colors, account, client, online, completeOnboarding, logout } = useJarvis();
   const action = useAction();
   const [step, setStep] = useState(0);
@@ -179,7 +182,7 @@ export function Onboarding() {
     <View style={styles.controls}>
       {step > 0 && <IconButton icon={ArrowLeft} label="Previous step" disabled={blocked}
         onPress={() => { Keyboard.dismiss(); setStep(step - 1); }} />}
-      <Button label={action.busy && !loading ? 'Please wait…' : step === 2 ? 'Open Radar' : 'Continue'}
+      <Button label={action.busy && !loading ? 'Please wait…' : step === 2 ? 'Open Home' : 'Continue'}
         style={{ flex: 1 }} disabled={blocked || !online || step === 0 && (!detail.trim() || background.otherInterests.length > 12 || background.otherInterests.some(item => item.length > 80)) ||
           step === 1 && !selected.length || step === 2 && briefing && !validTime(time)} onPress={advance} />
     </View>
@@ -192,7 +195,7 @@ export function Onboarding() {
     </View>
     <View style={styles.form}>
       <Display size={40}>{steps[step].title}</Display>
-      <Copy tone="muted" style={{marginBottom:step===1?0:28}}>{['Help JARVIS suggest stories that fit your interests.', 'Choose what you’d like to see in Radar.', 'Get a morning summary of the topics you follow.'][step]}</Copy>
+      <Copy tone="muted" style={{marginBottom:step===1?0:28}}>{['Give your assistant a little context.', 'Choose what you’d like to see in Radar.', 'Start your day with your priorities and updates.'][step]}</Copy>
       {step === 0 && <>
         <BackgroundFields status={status} setStatus={setStatus} detail={detail} setDetail={setDetail} />
         <InterestField value={signals} change={setSignals} />
@@ -233,6 +236,7 @@ export function Onboarding() {
           {briefing && <DeliveryFields time={time} setTime={setTime} zone={zone} change={setZone} />}
           <Copy tone="accent" weight="bold">{!briefing ? 'Daily delivery is off' : validTime(time) ? `Every day at ${time} · ${zone.timezone.replaceAll('_', ' ')}` : 'Choose a delivery time'}</Copy>
         </View>
+        {lapse && <Button label={lapse.connected?'Manage Lapse':'Connect Lapse (optional)'} kind="outline" onPress={()=>router.push('/integration/lapse')} />}
         <Toggle label="Push notifications" value={push} onChange={setPush} />
         <Copy tone="muted">{Platform.OS === 'web' ? 'Push requires a supported phone. Your inbox works here.' :
           'Your inbox stays available even with push turned off.'}</Copy>

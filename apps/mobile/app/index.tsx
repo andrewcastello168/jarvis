@@ -6,6 +6,6 @@ import { LoadingView, Screen } from '../src/ui';
 export default function Entry() {
   const { ready, account } = useJarvis();
   if (!ready) return <Screen full><LoadingView /></Screen>;
-  if (account) return <Redirect href={!account.profile.onboardedAt ? '/onboarding' : '/radar'} />;
+  if (account) return <Redirect href={!account.profile.onboardedAt ? '/onboarding' : '/home'} />;
   return <Welcome />;
 }

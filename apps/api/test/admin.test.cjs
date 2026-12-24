@@ -1582,3 +1582,73 @@ test('General Assistant distinguishes empty answers, length limits and interrupt
   }
   await request(actor, path, 'PUT', { route: previous ?? 'inherit' });
 });
+
+test('dev:news opts into the local workers without enabling mock services or changing deployment settings', () => {
+  const { readNewsConfig } = require('../dist/config');
+  const env = {
+    JARVIS_JWT_SECRET: secret(), JARVIS_AI_MODE: 'mock', JARVIS_PUSH_MODE: 'mock',
+    JARVIS_LAPSE_MODE: 'mock', JARVIS_WEB_SEARCH_MODE: 'mock', JARVIS_DISCOVERY_SCHEDULER: 'false',
+  };
+  const local = readNewsConfig(env);
+  for (const name of ['discovery', 'topics', 'radar', 'proactive']) assert.equal(local[name].enabled, true);
+  assert.equal(local.topics.mode, 'disabled');
+  assert.equal(local.plugins.mode, 'disabled');
+  assert.equal(local.proactive.pushMode, 'disabled');
+  assert.equal(local.ai.mode, 'disabled');
+  assert.equal(readConfig(env).discovery.enabled, false);
+  assert.throws(() => readNewsConfig({ ...env, VERCEL: '1' }), /Cron/);
+  assert.throws(() => readNewsConfig({ ...env, NODE_ENV: 'production' }), /Cron/);
+});
+
+test('a dedicated feed reaches its subscriber and briefing on validation without a poll or ranking tick', async (t) => {
+  const { SecureFeedHttp } = require('../dist/discovery/http');
+  const { ProactiveEngine } = require('../dist/proactive/engine');
+  const actor = await login('owner');
+  const auth = app.get(require('../dist/auth').AuthService);
+  const viewer = await auth.register({ email: 'feeds@example.test', displayName: 'Reader', password });
+  const other = await auth.register({ email: 'otherfeeds@example.test', displayName: 'Other', password });
+  const follow = async (user, name) => {
+    const { id: topicId } = await db('jarvis_topics').where({ name }).first('id');
+    await request(user, '/channels/onboarding/complete', 'POST', {
+      occupationStatus: 'working', occupation: 'Engineer', timezone: 'Etc/UTC', timezoneAuto: false,
+      briefing: true, briefingTime: '07:00', push: false, sourceDiscoveryConsent: false, selections: [{ topicId }],
+    });
+    return topicId;
+  };
+  const topicId = await follow(viewer, 'Cloud Computing');
+  const otherId = await follow(other, 'Technology');
+  const endpoint = 'https://publisher.example/latest';
+  const url = 'https://publisher.example/release';
+  const transport = t.mock.method(SecureFeedHttp.prototype, 'fetch', async () => ({
+    url: new URL(endpoint), status: 200, etag: '"version1"',
+    body: '<rss version="2.0"><channel><title>Announcements</title><item><title>New database regions</title>' +
+      '<link>' + url + '</link></item></channel></rss>',
+  }));
+  const body = { topicId, endpoint, wholeFeed: true };
+  await request(viewer, '/admin/sources', 'POST', body, 403);
+  assert.equal(transport.mock.callCount(), 0);
+  const added = await request(actor, '/admin/sources', 'POST', body, 201);
+  assert.equal(added.imported, 1);
+  assert.equal(added.recent, 1);
+  assert.equal(transport.mock.callCount(), 1);
+  const source = await db('jarvis_sources').where({ id: added.id }).first();
+  assert.ok(+source.next_poll_at > +source.last_successful_poll_at);
+  assert.equal(source.http_etag, '"version1"');
+  assert.equal((await request(actor, '/admin/sources', 'POST', body, 201)).imported, null);
+  await request(actor, '/admin/sources', 'POST', { topicId: otherId, endpoint }, 201);
+  const logs = await db('jarvis_polling_logs').where({ source_id: added.id });
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].outcome, 'success');
+  assert.equal(logs[0].new_articles, 1);
+  const feed = async (user) => (await request(user, '/radar/feed')).items.map((item) => item.title);
+  assert.ok((await feed(viewer)).includes('New database regions'));
+  assert.ok(!(await feed(other)).includes('New database regions'));
+  const topic = (await request(actor, '/admin/topics')).find((row) => row.id === topicId);
+  assert.ok(Number(topic.articles) > 0);
+  const queued = await request(viewer, '/briefings/refresh', 'POST', undefined, 202);
+  assert.equal(await app.get(ProactiveEngine).runOne('briefings', AbortSignal.timeout(5000), new Date(), viewer.userId), 'ready');
+  const detail = await request(viewer, '/briefings/' + queued.id);
+  assert.ok(detail.articles.some((story) => story.url === url));
+  await request(actor, '/admin/sources', 'POST', { ...body, wholeFeed: false }, 201);
+  assert.ok(!(await feed(viewer)).includes('New database regions'));
+});

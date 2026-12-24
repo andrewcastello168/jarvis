@@ -23,12 +23,15 @@ const webOrigins = ['http://127.0.0.1:8091', 'http://127.0.0.1:8092'];
 const allowed = [apiUrl, ...webOrigins];
 const bareId = 'gemini-3.8-flash';
 const geminiId = 'ag/gemini-3.8-flash-high';
+const lapse = require('./lapse-contract.cjs');
+const contract = process.argv.includes('--lapse-contract') ? lapse.fixture() : null;
 const adminOnly = process.argv.includes('--admin-only');
 const unconfigured = process.argv.includes('--unconfigured');
 const config = readConfig({
   JARVIS_AI_REQUESTS_PER_MINUTE: '20',
-  JARVIS_AI_MODE: adminOnly || unconfigured ? 'disabled' : 'mock',
+  JARVIS_AI_MODE: adminOnly || unconfigured || contract ? 'disabled' : 'mock',
   JARVIS_LAPSE_MODE: adminOnly || unconfigured ? 'disabled' : 'mock',
+  ...(contract && lapse.settings),
   JARVIS_PLUGIN_KEY: secret(),
   JARVIS_JWT_SECRET: secret(),
   JARVIS_CREDENTIAL_KEY: secret(),
@@ -71,6 +74,22 @@ async function run() {
   assert.equal(local.connection.database, 'jarvis_dev');
   const http = api('./dist/discovery/http');
   const savedRequest = http.providerRequest;
+  const savedFeed = http.SecureFeedHttp.prototype.fetch;
+  let retry = true;
+  http.SecureFeedHttp.prototype.fetch = async (endpoint) => {
+    const url = new URL(endpoint);
+    if (url.hostname === 'github.blog' && retry) {
+      retry = false;
+      throw new (api('./dist/discovery/types').DiscoveryError)('CONNECT_FAILED');
+    }
+    return {
+      url, status: 200,
+      body: `<rss version="2.0"><channel><title>Publication</title><item><title>Release</title>
+        <link>https://journal.example/${url.hostname}</link></item></channel></rss>`,
+    };
+  };
+  const savedIssuer = http.issuerRequest;
+  if(contract) http.issuerRequest = contract.issuer;
   const savedFetch = global.fetch;
   global.fetch = async (url, init) => {
     if (String(url).startsWith('https://api.inferhub.dev/')) {
@@ -194,7 +213,15 @@ async function run() {
         app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000), owner.userId),
       );
     }
-    if (!unconfigured)
+    if (adminOnly) {
+      const topics = await db('jarvis_topics').whereIn('name', [
+        'Artificial Intelligence', 'Cloud Computing', 'Software Engineering', 'Technology',
+      ]);
+      await db('jarvis_watchlists').insert(topics.map((topic) => ({
+        user_id: owner.userId, topic_id: topic.id, topic: topic.name, normalized_topic: topic.normalized_name,
+      })));
+    }
+    if (!unconfigured && !contract)
       await consoleUi(
         browser,
         () => app.get(JobRunner).dispatch('proactive', AbortSignal.timeout(10000)),
@@ -202,7 +229,9 @@ async function run() {
       );
   } finally {
     global.fetch = savedFetch;
+    http.issuerRequest = savedIssuer;
     http.providerRequest = savedRequest;
+    http.SecureFeedHttp.prototype.fetch = savedFeed;
     await browser?.close();
     for (const server of servers) server.close();
     await app?.close();
@@ -703,6 +732,26 @@ async function consoleUi(browser, tick, upgrade) {
         await snapshot(p, 'admin-merge');
         await click('Confirm merge');
         await p.getByText('Topics merged').waitFor();
+        if (adminOnly) {
+          await click('Set up feeds');
+          await p.getByRole('heading', { name: 'Set up feeds' }).waitFor();
+          assert.equal(await p.locator('.feed-option input:checked').count(), 4);
+          for (const width of [1360, 390, 320]) {
+            await p.setViewportSize({ width, height: 844 });
+            await snapshot(p, 'admin-feeds-' + width);
+            assert.ok(await p.locator('.drawer-content').evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+          }
+          await click('Connect selected');
+          await p.getByText('3 of 4 connected this run.', { exact: false }).waitFor();
+          assert.equal(await p.locator('.feed-option input:checked').count(), 1);
+          await click('Retry selected');
+          await p.getByText('1 of 1 connected this run.', { exact: false }).waitFor();
+          assert.equal(await p.getByText('Connected · 1 recent article', { exact: true }).count(), 4);
+          await p.setViewportSize({ width: 1360, height: 960 });
+          await snapshot(p, 'admin-feeds-result');
+          await click('Done');
+          await p.locator('tr').filter({ hasText: 'Cloud Computing' }).getByText('ready').waitFor();
+        }
         await click('Sources');
         await p.getByText('Information sources').waitFor();
       }
@@ -764,6 +813,7 @@ async function mobile(browser, dispatch) {
     [390, 'dark'],
     [430, 'light'],
   ]) {
+    if(contract && width!==390) continue;
     if (process.env.JARVIS_UI_WIDTH && width !== Number(process.env.JARVIS_UI_WIDTH)) continue;
     const page = await isolatedPage(browser, {
       viewport: { width, height: 844 },
@@ -846,10 +896,19 @@ async function mobile(browser, dispatch) {
       await visible('Choose your topics');
       assert.ok(await button('Continue').isDisabled());
       await button('Select Software Engineering').click();
+      if (contract) {
+        await button('Continue').click();
+        await button('Open Home').click();
+        const tab = name=>page.getByRole('tab',{name,exact:true}).last();
+        await contract.journey({page,button,field,toggle,visible,snap,tab,apiUrl,web:webOrigins[0]});
+        assert.deepEqual(errors,[]);
+        console.log(width,colorScheme,'Lapse isolated transport passed');
+        continue;
+      }
       if (unconfigured) {
         await button('Continue').click();
         await visible('Daily briefing');
-        await button('Open Radar').click();
+        await button('Open Home').click();
         const tab = (name) => page.getByRole('tab', { name, exact: true }).last();
         await tab('Assistant').click();
         await button('Check provider again').waitFor();
@@ -903,12 +962,16 @@ async function mobile(browser, dispatch) {
       await field('Search time zones').fill('new york');
       await button('America/New_York').click();
       await snap('briefing');
-      await button('Open Radar').click();
+      await button('Open Home').click();
+      await button('Open daily briefing').waitFor();
+      assert.ok(page.url().endsWith('/home'));
+      await snap('home');
+      await page.getByRole('tab',{name:'Radar',exact:true}).last().click();
       await visible('Finding your first stories');
       await snap('radar');
       assert.ok(page.url().endsWith('/radar'));
       const tab = (name) => page.getByRole('tab', { name, exact: true }).last();
-      for (const name of ['Radar', 'Briefing', 'Assistant', 'Settings']) await tab(name).waitFor();
+      for (const name of ['Home','Assistant','Radar','Settings']) await tab(name).waitFor();
       await page.getByText('Following', { exact: true }).last().click();
       await visible('Software Engineering');
       await visible('Japanese Architecture');
@@ -977,7 +1040,8 @@ async function mobile(browser, dispatch) {
         });
         assert.equal(grant.status(), 200);
       }
-      await tab('Briefing').click();
+      await tab('Home').click();
+      await button('Open daily briefing').click();
       await button('History').waitFor();
       await snap('briefing-home');
       await Promise.all([
@@ -985,11 +1049,13 @@ async function mobile(browser, dispatch) {
         button('Get briefing now').click(),
       ]);
       await dispatch();
-      await tab('Radar').click();
-      await tab('Briefing').click();
+      await button('Go back').click();
+      await button('Open daily briefing').click();
       await visible('Upcoming expirations');
       await visible('Your Radar');
       await snap('ready');
+      await button('Go back').click();
+      await snap('home-ready');
       await tab('Assistant').click();
       await snap('assistant');
       if (width === 390) {
@@ -1002,6 +1068,23 @@ async function mobile(browser, dispatch) {
       await visible('Manage your account');
       await snap('settings-home');
       if (width === 390) {
+        await button('Devices and sessions').click();
+        await page.getByText(/This device · Expires/).last().waitFor();
+        await snap('sessions');
+        await button('Go back').click();
+        await button('Automations').click();
+        await button('New monitor').click();
+        await button('Software Engineering').click();
+        await field('Check time (HH:mm)').fill('09:17');
+        await button('Create monitor').click();
+        await button('Pause').click();
+        await button('Resume').click();
+        await button('Pause').waitFor();
+        await snap('monitors');
+        await button('Delete').click();
+        await button('Delete monitor').click();
+        await button('New monitor').waitFor();
+        await button('Go back').click();
         await button('Manage your account').click();
         await button('Edit profile').click();
         await field('Preferred name').fill('Updated Editor');
@@ -1043,7 +1126,8 @@ async function mobile(browser, dispatch) {
         await button('Disconnect').click();
         await visible('Expiration dates');
         await page.goto(webOrigins[0]);
-        await tab('Briefing').click();
+        await tab('Home').click();
+      await button('Open daily briefing').click();
         await visible('Your Radar');
         assert.equal(await page.getByText('Upcoming expirations', { exact: true }).count(), 0);
         await snap('after-disconnect');
@@ -1082,6 +1166,7 @@ async function mobile(browser, dispatch) {
       assert.deepEqual(errors, []);
       console.log(width, colorScheme, 'passed');
     } catch (error) {
+      console.log(page.url(),errors);
       await snapshot(page, 'mobile-failure');
       throw error;
     } finally {

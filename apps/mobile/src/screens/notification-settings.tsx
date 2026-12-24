@@ -62,6 +62,7 @@ export function NotificationSettings({ schedule = false }: {schedule?: boolean})
       retry();
     })}/>
     <Toggle label="Daily briefing" value={prefs.briefing} onChange={briefing=>save({briefing})}/>
+    <Toggle label="Lapse reminder alerts" value={prefs.reminders} onChange={reminders=>save({reminders})}/>
     <Toggle label="New stories" value={prefs.radarAlerts} onChange={radarAlerts=>save({radarAlerts})}/>
     <Button kind="quiet" label={details?'Fewer options':'Quiet hours and delivery'} expanded={details} onPress={()=>setDetails(!details)}/>
     {details && <>
@@ -72,7 +73,7 @@ export function NotificationSettings({ schedule = false }: {schedule?: boolean})
     <SectionHeading title="Alerts" />
 
     <Option label="Personal insights" selected={prefs.personalInsights} onPress={() => save({ personalInsights: !prefs.personalInsights })} />
-    <Copy tone="muted">Daily limit for Radar alerts and insights</Copy>
+    <Copy tone="muted">Daily limit for alerts, monitors and insights</Copy>
     <View style={styles.choices}>
       {[0, 1, 2, 3, 4].map(count => <Option key={count} label={`${count} ${count === 1 ? 'alert' : 'alerts'}`}
         selected={prefs.maxDailyAlerts === count} onPress={() => save({ maxDailyAlerts: count })} />)}

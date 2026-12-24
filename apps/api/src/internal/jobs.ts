@@ -73,7 +73,7 @@ export class JobRunner {
         return this.radar.runBatch(signal);
       case 'proactive': {
         const briefings = await this.proactive.run('briefings', signal);
-        return { briefings, alerts: await this.proactive.run('alerts', signal) };
+        return { briefings, alerts: await this.proactive.run('alerts', signal), monitors: await this.proactive.monitors(signal) };
       }
       case 'notifications': {
         const receipts = await this.push.receipts(signal);

@@ -180,7 +180,7 @@ export class ProactiveEngine {
       .map(row => row.article)).slice(0, 4);
     const input = briefingInput(selected, new Set(matches.filter(row => row.priority).map(row => row.article.id)));
     const insight = current.personalized && current.prefs.personalInsights ? await findInsight(this.db, user, date, selected) : undefined;
-    const lapse = current.personalized && briefing.kind === 'daily'
+    const lapse = current.personalized && (briefing.kind === 'daily' || this.plugins?.live)
       ? await this.plugins?.briefing(user, briefing.request_id, date, daysAfter(date, 6), signal, now) : undefined;
     const inputHash = fingerprint([policy, date, selected.map(item => [item.id, item.excerpt, item.score]), insight]);
     let articles = input.local;
@@ -225,6 +225,9 @@ export class ProactiveEngine {
           }
           content.articles = articles.filter(article => eligible.has(article.id));
         }
+        const monitors = await tx('jarvis_automations').where({user_id:user,enabled:true})
+          .whereBetween('next_at',[now,new Date(+now+day)]).orderBy('next_at').limit(3);
+        if (monitors.length) content.monitors = monitors.map(m=>({id:m.id,at:m.next_at.toISOString()}));
         if (lapse?.execution) content.pluginExecutionId = lapse.execution;
         if (lapse?.status) content.lapseStatus = lapse.status;
         if (insight && latest.prefs.personalInsights && await insightView(tx, user, insight)) content.insight = insight;
@@ -276,6 +279,9 @@ export class ProactiveEngine {
           .whereRaw('(array[article_id] || related_articles) && ?::uuid[]', [stories.map(story => story.id)])
           .select('article_id', 'related_articles');
         const already = new Set(previous.flatMap(item => [item.article_id, ...item.related_articles]));
+        const tracked = await tx('jarvis_notifications').where({user_id:user,kind:'insight'})
+          .whereRaw("evidence->>'kind'='monitor'").select('evidence');
+        for (const note of tracked) if (note.evidence.articleId) already.add(note.evidence.articleId);
         const eligible = (await followed(tx, user, stories.filter(story => !already.has(story.id)), current.channels))
           .filter(item => item.priority >= 3 || !current.channels && item.article.score >= Math.max(95, this.config.proactive.threshold));
         const next = eligible[0];

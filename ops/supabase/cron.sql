@@ -70,6 +70,8 @@ select cron.schedule('jarvis-v1-proactive', '* * * * *', $job$
     select 1 from jarvis.jarvis_job_schedules where name='proactive' and (request_id is not null
       or heartbeat_at is null or heartbeat_at <= now() - interval '2 minutes')
     union all
+    select 1 from jarvis.jarvis_automations where enabled and next_at <= now()
+    union all
     select 1 from jarvis.jarvis_proactive_state where next_briefing_at <= now() or next_alert_at <= now()
   )
 $job$);

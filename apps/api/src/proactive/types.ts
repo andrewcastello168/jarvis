@@ -6,11 +6,12 @@ export const hour = 3_600_000;
 export const day = 24 * hour;
 export type Kind = 'briefing' | 'radar' | 'insight';
 export type Scope = 'briefings' | 'alerts';
-export type Evidence =
+export type Evidence = {kind:'monitor'; id:string; source:'topic'|'lapse'; articleId?:string} | PersonalEvidence;
+export type PersonalEvidence =
   | { kind: 'goal'; id: string; target: string }
   | { kind: 'project'; id: string; articleId: string }
   | { kind: 'watchlist'; id: string; articleId: string };
-export type BriefingContent = { scheduledTime?: string; articles: { id: string; excerpt: string }[]; insight?: Evidence; lapseStatus?: 'empty' | 'unavailable'; pluginExecutionId?: string };
+export type BriefingContent = { monitors?: {id:string; at:string}[]; scheduledTime?: string; articles: { id: string; excerpt: string }[]; insight?: Evidence; lapseStatus?: 'empty' | 'unavailable'; pluginExecutionId?: string };
 export type Briefing = {
   id: string; user_id: string; kind: 'daily' | 'manual'; local_date: Date | string; timezone: string;
   status: 'queued' | 'generating' | 'ready' | 'failed'; content: BriefingContent;
@@ -52,9 +53,10 @@ export async function settings(db: Knex, userId: string, lock = false) {
     channels: row.channel_model === true, personalized: row.privacy?.personalization !== false };
 }
 
-export function eventEnabled(kind: Kind, value: NonNullable<Awaited<ReturnType<typeof settings>>>) {
+export function eventEnabled(kind: Kind, value: NonNullable<Awaited<ReturnType<typeof settings>>>, evidence?:Evidence|null) {
   if (kind === 'briefing') return value.prefs.briefing;
   if (!value.personalized) return false;
+  if (evidence?.kind==='monitor') return evidence.source==='topic' ? value.prefs.radarAlerts : value.prefs.reminders;
   return kind === 'radar' ? value.prefs.radarAlerts : value.prefs.personalInsights;
 }
 

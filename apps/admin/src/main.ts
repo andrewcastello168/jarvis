@@ -384,6 +384,94 @@ function health(result: TestResult) {
     ? badge(result.testOk ? 'validated' : 'failed') + ' ' + when(result.testedAt)
     : badge('unconfirmed');
 }
+// Public publisher feeds only. Nothing is fetched until an administrator approves
+// the association. All registrations use the existing validated source endpoint.
+const publisherFeeds = [
+  ['Artificial Intelligence', 'TechCrunch · AI', 'https://techcrunch.com/category/artificial-intelligence/feed/'],
+  ['Cloud Computing', 'AWS · What’s New', 'https://aws.amazon.com/about-aws/whats-new/recent/feed/'],
+  ['Software Engineering', 'GitHub · Engineering', 'https://github.blog/engineering/feed/'],
+  ['Technology', 'BBC · Technology', 'https://feeds.bbci.co.uk/news/technology/rss.xml'],
+  ['Artificial Intelligence', 'OpenAI · News', 'https://openai.com/news/rss.xml'],
+  ['Cloud Computing', 'AWS · News Blog', 'https://aws.amazon.com/blogs/aws/feed/'],
+  ['Software Engineering', 'InfoQ', 'https://www.infoq.com/feed/'],
+  ['Technology', 'Ars Technica', 'https://feeds.arstechnica.com/arstechnica/index'],
+] as const;
+
+function setupFeeds(choices: Topic[]) {
+  const selected = new Set<string>();
+  const feeds = publisherFeeds.flatMap(([channel, name, endpoint]) => {
+    const topic = choices.find((t) => !t.paused && t.name === channel);
+    if (!topic) return [];
+    const checked = Number(topic.subscribers) > 0 && !Number(topic.sources) && !selected.has(topic.id);
+    if (checked) selected.add(topic.id);
+    return [{ topic, name, endpoint, checked }];
+  }).sort((a, b) => Number(b.checked) - Number(a.checked));
+  if (!feeds.length) return notify('No matching active topics. Use Sources → Add source for a custom feed.');
+  const start = version;
+  drawer(
+    'Set up feeds',
+    '<p class="muted" role="status" id="feed-status">Each feed links all its articles to one topic. ' +
+      (selected.size ? 'We preselected feeds for followed topics with no source.' : 'Choose the publishers to connect.') +
+      '</p>' +
+      feeds.map(({ topic, name, endpoint, checked }, index) =>
+        `<label class="feed-option"><input name="feed${index}" type="checkbox" ${checked ? 'checked' : ''}>
+          <span><strong>${esc(topic.name)}</strong><span>${esc(name)}</span>
+          <small>${esc(endpoint)}</small><output aria-live="polite"></output></span></label>`,
+      ).join(''),
+    async (data) => {
+      const form = editor.querySelector('form')!;
+      const rows = Array.from(form.querySelectorAll<HTMLInputElement>('input'));
+      const pending = rows.filter((input) => data.has(input.name));
+      if (!pending.length) throw Error('Choose at least one feed.');
+      const status = form.querySelector<HTMLElement>('#feed-status')!;
+      const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
+      let saved = 0;
+      status.scrollIntoView({ block: 'nearest' });
+      rows.forEach((input) => { input.disabled = true; });
+      for (const [index, input] of pending.entries()) {
+        if (!form.isConnected || !editor.open || start !== version) return;
+        const { name, topic, endpoint } = feeds[rows.indexOf(input)];
+        const output = input.parentElement!.querySelector('output')!;
+        output.className = '';
+        output.textContent = 'Checking publisher…';
+        status.textContent = `Checking ${index + 1} of ${pending.length} · ${name}`;
+        submit.textContent = `Importing ${index + 1} of ${pending.length}…`;
+        try {
+          const { recent } = await api<{ recent: number }>('/admin/sources', 'POST', {
+            topicId: topic.id, name, endpoint, wholeFeed: true,
+          });
+          output.textContent = recent ? `Connected · ${fmt(recent)} recent ${recent === 1 ? 'article' : 'articles'}`
+            : 'Connected · No articles in the last 7 days. Try another feed for more coverage.';
+          output.className = 'connected';
+          input.checked = false;
+          saved++;
+        } catch (error) {
+          output.textContent = fail(error);
+          output.className = 'failed';
+        }
+      }
+      if (!form.isConnected || !editor.open || start !== version) return;
+      rows.forEach((input) => { input.disabled = !!input.parentElement!.querySelector('.connected'); });
+      form.querySelector<HTMLButtonElement>('.drawer-footer [data-action=close]')!.textContent = 'Done';
+      submit.textContent = saved < pending.length ? 'Retry selected' : 'Connect selected';
+      submit.hidden = !rows.some((input) => input.checked);
+      status.textContent = `${saved} of ${pending.length} connected this run. ` +
+        (saved < pending.length ? 'Review the errors or select another publisher.' : 'Open Radar and pull to refresh.');
+      status.scrollIntoView({ block: 'nearest' });
+    },
+    'Connect selected',
+  );
+  const form = editor.querySelector('form')!;
+  form.onchange = () => {
+    const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
+    submit.hidden = !form.querySelector('input:checked');
+    submit.textContent = 'Connect selected';
+  };
+  editor.addEventListener('close', () => {
+    if (start === version && page === 'topics') void refresh();
+  }, { once: true });
+}
+
 function catalog() {
   const feed = sub === 'sources';
   return (
@@ -391,8 +479,8 @@ function catalog() {
       'Topics & Sources',
       'Manage reusable channels, aliases and source discovery.',
       feed
-        ? btn('Add source', 'source', '', 'primary')
-        : actions(btn('Merge topics', 'merge'), btn('Add topic', 'topic', '', 'primary')),
+        ? actions(btn('Add source', 'source'), btn('Set up feeds', 'setup-feeds', '', 'primary'))
+        : actions(btn('Merge topics', 'merge'), btn('Add topic', 'topic'), btn('Set up feeds', 'setup-feeds', '', 'primary')),
     ) +
     '<div class="stack">' +
     tabs([
@@ -438,9 +526,11 @@ function catalog() {
         )
       : card(
           'Canonical topics',
+          (topics.some((t) => !t.paused && !Number(t.sources) && Number(t.subscribers)) ?
+            notice('Some followed topics have no sources. Set up feeds or add a public feed under Sources.') : '') +
           tools('Search topics or aliases', ['active', 'preparing', 'paused']) +
             table(
-              ['Topic', 'Status', 'Sources', 'Articles tagged', 'Subscribers', 'Actions'],
+              ['Topic', 'Status', 'Sources', 'Recent articles', 'Subscribers', 'Actions'],
               topics
                 .slice(0, 50)
                 .map((t) => [
@@ -452,7 +542,7 @@ function catalog() {
                         ? 'ready'
                         : Number(t.sources) > 0
                           ? 'source ready'
-                          : t.discovery || 'preparing',
+                          : Number(t.subscribers) > 0 ? 'needs source' : t.discovery || 'preparing',
                   ),
                   fmt(t.sources),
                   fmt(t.articles),
@@ -473,7 +563,7 @@ function jobs(data: { schedules: Job[]; runs: Run[]; configured: boolean }) {
     notice(
       (data.configured
         ? 'Worker credentials or timers configured. Verify Cron execution in deployment.'
-        : 'Automatic dispatch has not been configured.') +
+        : 'Automatic dispatch is not configured. For local use, start the API with pnpm dev:news.') +
         ' Briefing and notification queues require a one-minute cadence. Source retries follow the shared poller’s backoff.',
     ) +
     (schedules.some((j) => j.enabled && !j.success_at)
@@ -705,6 +795,7 @@ type Integration = TestResult & {
   configured: boolean;
   simulated: boolean;
 };
+const suggestedCallback = origin.startsWith('https://') ? origin + '/plugins/lapse/callback' : '';
 function integration(data: Integration) {
   integrationState = data;
   return (
@@ -712,17 +803,19 @@ function integration(data: Integration) {
     card(
       'Lapse',
       '<div class="status-list">' +
-        row('Expiration tracking', badge('read only')) +
-        row('Available to users', badge(data.enabled ? 'enabled' : 'disabled')) +
+        row('Reminders and expirations', badge('User consent')) +
+        row('Available to users', badge(data.enabled && data.configured ? 'enabled' : 'disabled')) +
         row(
           'OAuth settings',
           badge(data.simulated ? 'local simulation' : data.configured ? 'configured' : 'not configured'),
         ) +
         row('API and authorization issuer', esc(data.origin || 'Not set')) +
         row('Client ID', esc(data.client || 'Not set')) +
-        row('Callback URL', esc(data.redirect || origin + '/plugins/lapse/callback')) +
+        row('Callback URL', esc(data.redirect || suggestedCallback || 'Public HTTPS required')) +
         row('Last issuer check', health(data)) +
         '</div><div class="line"></div>' +
+        (!data.editable && owner() ? notice('Set JARVIS_PLUGIN_KEY and JARVIS_CREDENTIAL_KEY on the API to configure Lapse. Keep existing keys unchanged.') : '') +
+        (!data.redirect && !suggestedCallback ? notice('Register the public HTTPS address of the JARVIS API with /plugins/lapse/callback in Lapse. A local web address cannot receive this callback.') : '') +
         actions(
           btn('Configure Lapse', 'lapse-config', '', 'secondary', !owner() || !data.editable) +
             btn(
@@ -1095,10 +1188,10 @@ async function action(name: string, value: string) {
           field(
             'redirect',
             'Registered callback URL',
-            integrationState.redirect || origin + '/plugins/lapse/callback',
+            integrationState.redirect || suggestedCallback,
             'url',
           ) +
-          notice('Authorization Code with S256 PKCE. JARVIS requests items:read only.'),
+          notice('Authorization Code with S256 PKCE. Read access is required. Users can opt into create, update and delete permissions if registered in Lapse.'),
         async (data) => save('integrations/lapse/config', 'PUT', Object.fromEntries(data)),
       );
       break;
@@ -1117,6 +1210,7 @@ async function action(name: string, value: string) {
         );
       }
       break;
+    case 'setup-feeds':
     case 'merge':
     case 'source': {
       const choices: Topic[] = [];
@@ -1126,6 +1220,7 @@ async function action(name: string, value: string) {
         if (batch.length <= 50) break;
       }
       if (!choices.length) return notify('Create a topic first.');
+      if (name === 'setup-feeds') return setupFeeds(choices);
       if (name === 'merge') {
         if (choices.length < 2) return notify('Two topics are required.');
         const list = choices.map((t) => [t.id, t.name]);
@@ -1178,12 +1273,13 @@ async function action(name: string, value: string) {
             choices.map((t) => [t.id, t.name]),
             choices[0].id,
           ) +
-          notice('JARVIS checks the public endpoint and parses the feed before saving it.'),
+          tick('wholeFeed', 'Every article in this feed belongs to the selected topic', false) +
+          notice('Leave unchecked for mixed feeds. JARVIS validates and imports a new source immediately.'),
         async (data) =>
           save(
             'sources',
             'POST',
-            { ...Object.fromEntries(data), intervalSeconds: Number(data.get('intervalSeconds')) },
+            { ...Object.fromEntries(data), wholeFeed: data.has('wholeFeed'), intervalSeconds: Number(data.get('intervalSeconds')) },
             'Source validated and linked',
           ),
         'Validate and save',

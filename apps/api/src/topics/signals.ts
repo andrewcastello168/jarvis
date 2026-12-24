@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
 import { articleQuery, matching, shortlist } from '../radar/candidates';
 import type { Signal, Watchlist } from '../radar/types';
-import type { Topic } from './types';
+import { dedicatedFeed, type Topic } from './types';
 
 export async function subscriptionSignals(db: Knex, rows: Pick<Watchlist, 'topic_id' | 'source_id' | 'topic' | 'priority'>[]): Promise<Signal[]> {
   const ids = [...new Set(rows.flatMap(row => row.topic_id ?? []))];
@@ -10,14 +10,17 @@ export async function subscriptionSignals(db: Knex, rows: Pick<Watchlist, 'topic
     .orderBy('normalized_alias').select('topic_id', 'label') : [];
   const maps = ids.length ? await db('jarvis_topic_sources as m').join('jarvis_sources as s', 's.id', 'm.source_id')
     .whereIn('m.topic_id', ids).where({ 'm.status': 'active', 's.status': 'active' })
-    .orderBy('m.source_id').select('m.topic_id', 'm.source_id') : [];
+    .orderBy('m.source_id').select('m.topic_id', 'm.source_id', 'm.origin', 'm.evidence') : [];
   return rows.flatMap((row): Signal[] => {
     if (row.source_id) return [{ kind: 'source', text: '', sourceId: row.source_id, priority: row.priority }];
     const topic = topics.find(item => item.id === row.topic_id);
     if (!topic) return [{ kind: 'watchlist', text: row.topic!, priority: row.priority }];
-    const sources = maps.filter(map => map.topic_id === topic.id).map(map => map.source_id as string);
+    const linked = maps.filter(map => map.topic_id === topic.id);
+    const sources = linked.map(map => map.source_id as string);
+    const dedicated = linked.filter(map => map.origin === 'operator' && map.evidence.includes(dedicatedFeed));
     const direct = [...new Set([row.topic!, topic.name, ...aliases.filter(alias => alias.topic_id === topic.id).map(alias => alias.label as string)])];
     return [
+      ...dedicated.map(map => ({ kind: 'watchlist' as const, text: '', sourceId: map.source_id as string, priority: row.priority })),
       ...direct.map(text => ({ kind: 'watchlist' as const, text, priority: row.priority, mappedSourceIds: sources })),
       ...topic.keywords.slice(0, 8).map(text => ({ kind: 'related_topic' as const, text, priority: Math.min(row.priority, 3) })),
     ];

@@ -90,6 +90,7 @@ after(async () => {
   try {
     if (app) await app.close();
     if (db && await db.schema.hasTable('jarvis_plugins')) {
+      await db.migrate.down({ name: '202612250019_intelligence.cjs' });
       await db.migrate.down({ name: '202612230017_consumer.cjs' });
       await db.migrate.down({ name: '202612220016_v2.cjs' });
       assert.deepEqual((await db.migrate.down({ name: migration }))[1], [migration]);

@@ -105,7 +105,9 @@ export function Assistant() {
           <OrbitMark size={21} /><Label accent>{metadata.data?.mode === 'mock' ? 'JARVIS · LOCAL SIMULATION' : 'JARVIS'}</Label>
         </View>
         {!!item.response && (!item.activity || item.activity.state === 'denied') && <MarkdownResponse text={item.response} />}
-        {!!item.activity && <PluginCard entry={item.activity} />}
+        {!!item.activity && <PluginCard entry={item.activity} prompt={item.prompt} />}
+        {!item.activity && item.response && /\b(lapse|remind me|ingatkan)\b/i.test(item.prompt) &&
+          <Button label="Open Lapse settings" kind="quiet" onPress={()=>router.push('/integration/lapse')}/>}
         {item.status === 'generating' && !item.response && <View accessibilityLiveRegion="polite" style={styles.thinking}>
           {!reducedMotion && <ActivityIndicator size="small" color={colors.accent} />}
           <Copy tone="muted">Thinking…</Copy>

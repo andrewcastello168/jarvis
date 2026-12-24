@@ -1278,3 +1278,37 @@ h2 {
     width: 15%;
   }
 }
+
+.drawer-footer [hidden] {
+  display: none;
+}
+.feed-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.feed-option input {
+  flex-shrink: 0;
+  margin: 3px 0 0;
+}
+.feed-option > span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.feed-option small {
+  color: var(--muted);
+}
+.feed-option output:empty {
+  display: none;
+}
+.feed-option .connected {
+  color: var(--good);
+}
+.feed-option .failed {
+  color: var(--bad);
+}

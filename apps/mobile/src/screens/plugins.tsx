@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { CalendarDays, Clock3, Shield, Check, ArrowLeft } from '../icons';
 import { AppState, Linking, View } from 'react-native';
+import { pluginScopeTitle } from "../plugin";
 import type { CatalogPlugin, PluginDetails, PluginScope } from '../plugin';
 import { useAction, useJarvis } from '../state';
 import { BackButton, Button, Copy, Display, LoadingView, Notice, Row, Screen, Group, ListLink, Sheet } from '../ui';
@@ -43,8 +44,9 @@ export function Plugins() {
 export function Integration() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { client, online, colors } = useJarvis();
+  const { client, online, colors,account } = useJarvis();
   const [stage, setStage] = useState<'home' | 'permissions' | 'link' | 'waiting' | 'disconnect'>('home');
+  const [requested,setRequested]=useState<PluginScope[]>([]);
   const flow = useAction();
   const {
     data: item,
@@ -74,7 +76,7 @@ export function Integration() {
     flow.run(async () => {
       const result = await client.request<{ authorizationUrl: string }>('/plugins/lapse/connect', {
         method: 'POST',
-        body: { mode: 'live' },
+        body: { mode: 'live', scopes:requested },
       });
       if (!result.authorizationUrl?.startsWith('https://')) throw Error('Lapse authorization unavailable.');
       await Linking.openURL(result.authorizationUrl);
@@ -114,7 +116,7 @@ export function Integration() {
         body: {
           requestId: randomUUID(),
           tool: 'lapse.items.list',
-          args: {},
+          args: item?.mode==='live'?{includeEvents:true}:{},
         },
       });
       if (activity.code === 'PLUGIN_CONNECTION') retry();
@@ -147,7 +149,7 @@ export function Integration() {
       }
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <BackButton fallback="/settings" />
+        <BackButton fallback={account?.profile.onboardedAt?"/settings":"/onboarding"} />
         <Copy weight="bold" style={{ fontSize: 18 }}>
           Connected apps
         </Copy>
@@ -180,10 +182,10 @@ export function Integration() {
             <Copy tone="muted">Lapse linking isn’t enabled for this workspace. Your items stay in Lapse.</Copy>
             <Button label="Try again" kind="outline" onPress={retry} />
             <Button
-              label="Back to Settings"
+              label={account?.profile.onboardedAt?"Back to Settings":"Back to onboarding"}
               icon={ArrowLeft}
               kind="quiet"
-              onPress={() => router.replace('/settings')}
+              onPress={() => router.replace(account?.profile.onboardedAt?'/settings':'/onboarding')}
             />
           </>
         ) : connected ? (
@@ -194,15 +196,17 @@ export function Integration() {
             </View>
             <Copy tone="muted">
               {granted('items:read')
-                ? 'Ask JARVIS about upcoming renewals and expiration dates.'
+                ? 'Check reminders, events and expiry dates.'
                 : 'Read access is paused.'}
             </Copy>
             {stage === 'permissions' ? (
               <>
                 <Group title="Account access">
-                  {permission('items:read', 'Read expiration dates and renewal status')}
+                  {permission('items:read', 'Read reminders and expiration dates')}
+                  {item.permissions.filter(p=>p.available && p.scope!=='briefing:read' && p.scope!=='items:read').map(p=>
+                    <View key={p.scope}>{permission(p.scope,pluginScopeTitle[p.scope])}</View>)}
                 </Group>
-                <Copy tone="muted">Lapse grants these together. JARVIS can’t change or renew your items.</Copy>
+                <Copy tone="muted">To request additional permissions, disconnect and authorize again. Disconnect to revoke the Lapse grant.</Copy>
                 <Button label="Done" onPress={() => setStage('home')} />
               </>
             ) : (
@@ -211,13 +215,16 @@ export function Integration() {
                   {granted('items:read') && permission('briefing:read', 'Include in daily briefing')}
                   <ListLink last icon={Shield} title="Manage permissions" onPress={() => setStage('permissions')} />
                 </Group>
-                {granted('items:read') && (
-                  <Button disabled={busy} label="View expirations" kind="outline" onPress={viewItems} />
+                {account?.profile.onboardedAt && granted('items:read') && (
+                  <Button disabled={busy} label={item.mode==='live'?'View items':'View expirations'} kind="outline" onPress={viewItems} />
                 )}
-                {granted('items:read') && (
-                  <Button label="Ask Assistant" kind="quiet" onPress={() => router.push('/assistant')} />
+                {account?.profile.onboardedAt && granted('items:read') && (
+                  <Button label="Ask Assistant"  kind="quiet" onPress={() => router.push('/assistant')} />
                 )}
-                <Button label="Disconnect Lapse" kind="danger" onPress={() => setStage('disconnect')} />
+                {account?.profile.onboardedAt && item.mode==='live' && granted('items:create') && <Button label="New reminder or expiration" onPress={()=>router.push('/lapse-editor')}/>}
+                {account?.profile.onboardedAt && item.pending.map(p=><Button key={p.id} label="Review pending change" kind="outline"
+                  onPress={()=>router.push({pathname:'/plugin-action/[id]',params:{id:p.id}})}/>)}
+                <Button label="Disconnect Lapse"  kind="danger" onPress={() => setStage('disconnect')} />
               </>
             )}
           </>
@@ -225,7 +232,7 @@ export function Integration() {
           <>
             <Copy weight={stage === 'link' ? 'bold' : 'regular'} style={{ fontSize: 17, lineHeight: 25 }}>
               {stage === 'link'
-                ? 'Allow JARVIS to read your Lapse account?'
+                ? 'Choose what JARVIS can do in Lapse.'
                 : waiting
                   ? 'Finish signing in and approving access in Lapse.'
                   : 'Keep track of upcoming expirations and renewals in your daily briefing.'}
@@ -233,7 +240,10 @@ export function Integration() {
             {item.reconnect && <Notice text="Your previous authorization needs to be renewed." />}
             <View style={{ marginTop: 24 }}>
               <Row icon={CalendarDays} title="Expiration dates" subtitle="See which items need your attention." />
-              <Row icon={Shield} title="Read-only access" subtitle="Only you can change items in Lapse." />
+              <Row icon={Shield} title="Read access" subtitle="Writes are optional. Each change needs your confirmation." />
+              {stage==='link' && (['items:create','items:update','items:delete'] as PluginScope[]).map(scope=>
+                <Toggle key={scope} label={scope==='items:update'?'Edit, reschedule and renew':pluginScopeTitle[scope]} value={requested.includes(scope)}
+                onChange={on=>setRequested(old=>on?[...old,scope]:old.filter(s=>s!==scope))}/>)}
             </View>
             {item.reconnect && <Button kind="quiet" label="Remove old connection" onPress={disconnect} />}
             {item.mode === 'mock' && <Notice text="Isolated test environment. Account linking is off." />}

@@ -16,6 +16,12 @@ The Expo client opens Radar after onboarding and on subsequent sign-ins. Briefin
 6. For development run `pnpm dev:api` and `pnpm dev:admin` in separate terminals. Open `http://127.0.0.1:8092`. For production build the separate `apps/admin` site with `pnpm build:admin` at workspace root and publish only `apps/admin/dist`. Set `JARVIS_ADMIN_API_ORIGIN` to the exact HTTPS API origin at build time, or omit it behind a same-origin reverse proxy. Include the console origin in `JARVIS_WEB_ORIGINS`. Keep HTTPS clients and API on the same site for refresh cookies. Protect the console with HTTPS and anti-framing headers. The web client holds the access token in memory and rotates the existing HTTP-only refresh cookie. Mobile web and admin share a session when they use the same API in one browser profile.
 7. Manage subsequent accounts in Users. Role changes and suspension revoke existing sessions. New users register through JARVIS when registration is enabled. Keep at least one operator able to authenticate before closing registration.
 
+## Start news and briefings
+
+With a migrated workspace, use `pnpm dev:news` as the local API process and run `pnpm dev:admin` separately. **Topics & Sources → Set up feeds** suggests dedicated feeds for followed topics with zero active sources. No publisher request is made until you confirm the selection. A whole-feed link accepts every eligible story for its selected topic. Leave this option off for general-purpose feeds. [Local activation and checks](DISCOVERY_ENGINE.md#get-news-into-radar-from-admin)
+
+The optional `wholeFeed` boolean on `POST /admin/sources` applies only to the submitted source and topic. Omitting it leaves existing whole-feed choices unchanged. A successful response includes the source `id`, newly imported article count `imported` (null for existing sources), and `recent`, the number of articles attributed to this source in Radar’s time window. User preferences, ranking, filtering and feedback can further restrict the visible stories.
+
 ## Console navigation
 
 After sign-in, `/` opens AI Engine Overview. Model Routing, Model Library, Providers, Playground, Request Logs and Usage & Costs have their own paths. The Workspace group includes the service overview at `/overview`, Users at `/users` and the other management pages. Click the account name to open System Settings or sign out of this session. On phones use the top-left navigation button and the account at the top right.
@@ -69,7 +75,7 @@ Each scheduled or console run goes through the same operation lease, with item-l
 
 The local calendar date and IANA zone determine eligibility. The earlier matching instant wins on a repeated hour. A missing minute moves to the first valid minute after the gap. The unique daily record prevents duplicate automatic generation. Users choose any of the 1,440 minutes and can turn push off independently.
 
-Use native development builds to verify speech and device push. [Lapse](LAPSE_INTEGRATION.md) includes a read-only OAuth client and a separate development adapter. Keep it disabled in production pending upstream verification. Meetings are outside the expiration API. Production rejects mock AI, web search, push and Lapse settings.
+Use native development builds to verify speech and device push. [Lapse](LAPSE_INTEGRATION.md) supports OAuth read access and optional individually confirmed changes. Verify the deployed issuer and granted scopes before enabling writes. Production rejects mock AI, web search, push and Lapse settings.
 
 ## Reproducible local verification
 

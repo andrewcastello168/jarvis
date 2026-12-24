@@ -3,6 +3,7 @@ import type { Knex } from 'knex';
 import type { DiscoveryConfig } from './config';
 import { parseFeed } from './connectors';
 import { abortable, safeEtag, safeModified } from './http';
+import type { ValidatedSource } from './registry';
 import { storeArticles } from './store';
 import { DiscoveryError, type FeedResponse, type FeedTransport, type ParsedFeed, type PollLog, type Source } from './types';
 
@@ -115,41 +116,58 @@ export class DiscoveryPoller {
     }
   }
 
+  // The source was just inserted in this transaction. No worker can see it yet.
+  // Commit validation, its first articles and the poll history together.
+  async importNewSource(tx: Knex.Transaction, source: Source, validated: ValidatedSource, started: Date) {
+    const token = randomUUID();
+    await tx<PollLog>('jarvis_polling_logs').insert({
+      source_id: source.id, attempt_id: token, outcome: 'running', started_at: started,
+    });
+    const claim = { source, token, started, hourly: false };
+    return this.record(tx, claim, await databaseTime(tx), undefined, { status: 200, ...validated.validators }, validated.feed);
+  }
+
   private async finish(claim: Claim, error?: DiscoveryError, response?: FeedResponse, feed?: ParsedFeed): Promise<PollResult> {
     return this.db.transaction(async tx => {
-      const { source, token, started } = claim;
+      const { source, token } = claim;
       const owned = await tx<Source>('jarvis_sources').where({
         id: source.id, status: 'active', lease_owner: this.owner, lease_token: token,
       }).forUpdate().first();
       const now = await databaseTime(tx);
       if (!owned?.lease_expires_at || +owned.lease_expires_at <= +now) return { sourceId: source.id, outcome: 'stale' };
-      const stored = error || !feed ? { inserted: 0, duplicates: 0, conflicts: 0 } : await storeArticles(tx, owned, feed.items, now);
-      const completed = await databaseTime(tx);
-      if (+completed >= +owned.lease_expires_at) throw new DiscoveryError('LEASE_EXPIRED');
-      const cancelled = error?.code === 'CANCELLED';
-      const outcome = error ? cancelled ? 'cancelled' : 'failed' : response?.status === 304 ? 'not_modified' : 'success';
-      const fetched = feed?.fetchedItems ?? 0;
-      const skipped = error ? fetched : fetched - (feed?.items.length ?? 0) + stored.conflicts;
-      const issue = error ?? (stored.conflicts ? new DiscoveryError('CONFLICTING_IDENTITY') : undefined);
-      await tx<PollLog>('jarvis_polling_logs').where({ attempt_id: token, outcome: 'running' }).update({
-        outcome, http_status: error?.httpStatus ?? response?.status ?? null,
-        fetched_items: fetched, new_articles: stored.inserted, duplicates: stored.duplicates, skipped_items: skipped,
-        duration_ms: Math.max(0, +completed - +started), completed_at: completed,
-        error_code: issue?.code ?? null, error_message: issue?.message ?? null,
-      });
-      // An hourly Cron pass can start a few seconds later than its next scheduled invocation.
-      const interval = nextDelay(owned, error);
-      const next = claim.hourly && !error && interval === hourMs
-        ? (Math.floor(+completed / hourMs) + 1) * hourMs : +completed + interval;
-      await tx<Source>('jarvis_sources').where({ id: source.id, lease_token: token }).update({
-        ...released, updated_at: completed, next_poll_at: new Date(next),
-        consecutive_failures: error ? owned.consecutive_failures + (cancelled ? 0 : 1) : 0,
-        host_retry_until: error?.retryAfterMs ? new Date(+completed + error.retryAfterMs) : null,
-        ...(!error && { last_successful_poll_at: completed }),
-        ...(!error && response?.status === 200 && { http_etag: safeEtag(response.etag), http_last_modified: safeModified(response.lastModified) }),
-      });
-      return { sourceId: source.id, outcome, metrics: { fetched, inserted: stored.inserted, duplicates: stored.duplicates, skipped }, error: issue?.code };
+      return this.record(tx, { ...claim, source: owned }, now, error, response, feed);
     });
+  }
+
+  private async record(tx: Knex.Transaction, claim: Claim, now: Date, error?: DiscoveryError,
+    response?: Pick<FeedResponse, 'status' | 'etag' | 'lastModified'>, feed?: ParsedFeed): Promise<PollResult> {
+    const { source: owned, token, started } = claim;
+    const stored = error || !feed ? { inserted: 0, duplicates: 0, conflicts: 0 } : await storeArticles(tx, owned, feed.items, now);
+    const completed = await databaseTime(tx);
+    if (owned.lease_expires_at && +completed >= +owned.lease_expires_at) throw new DiscoveryError('LEASE_EXPIRED');
+    const cancelled = error?.code === 'CANCELLED';
+    const outcome = error ? cancelled ? 'cancelled' : 'failed' : response?.status === 304 ? 'not_modified' : 'success';
+    const fetched = feed?.fetchedItems ?? 0;
+    const skipped = error ? fetched : fetched - (feed?.items.length ?? 0) + stored.conflicts;
+    const issue = error ?? (stored.conflicts ? new DiscoveryError('CONFLICTING_IDENTITY') : undefined);
+    await tx<PollLog>('jarvis_polling_logs').where({ attempt_id: token, outcome: 'running' }).update({
+      outcome, http_status: error?.httpStatus ?? response?.status ?? null,
+      fetched_items: fetched, new_articles: stored.inserted, duplicates: stored.duplicates, skipped_items: skipped,
+      duration_ms: Math.max(0, +completed - +started), completed_at: completed,
+      error_code: issue?.code ?? null, error_message: issue?.message ?? null,
+    });
+    // An hourly Cron pass can start a few seconds later than its next scheduled invocation.
+    const interval = nextDelay(owned, error);
+    const next = claim.hourly && !error && interval === hourMs
+      ? (Math.floor(+completed / hourMs) + 1) * hourMs : +completed + interval;
+    await tx<Source>('jarvis_sources').where({ id: owned.id, lease_token: owned.lease_token }).update({
+      ...released, last_poll_at: started, updated_at: completed, next_poll_at: new Date(next),
+      consecutive_failures: error ? owned.consecutive_failures + (cancelled ? 0 : 1) : 0,
+      host_retry_until: error?.retryAfterMs ? new Date(+completed + error.retryAfterMs) : null,
+      ...(!error && { last_successful_poll_at: completed }),
+      ...(!error && response?.status === 200 && { http_etag: safeEtag(response.etag), http_last_modified: safeModified(response.lastModified) }),
+    });
+    return { sourceId: owned.id, outcome, metrics: { fetched, inserted: stored.inserted, duplicates: stored.duplicates, skipped }, error: issue?.code };
   }
 
   private async retainLogs() {

@@ -30,6 +30,7 @@ import { TopicCatalog } from './topics/catalog';
 import { TopicCollection } from './topics/collection';
 import { TopicController } from './topics/controller';
 import { TOPIC_TRANSPORT, TopicWorker } from './topics/worker';
+import { AutomationController, Automations } from './proactive/automations';
 import { ProactiveController } from './proactive/controller';
 import { ProactiveEngine } from './proactive/engine';
 import { DeviceService } from './proactive/devices';
@@ -51,10 +52,10 @@ export class AppModule {
   static register(db: Knex, config: Config, provider: AiProvider | null): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AdminController, AccountController, CatalogController, ProviderController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ChannelsController, ProactiveController, PluginController, LapseCallback, InternalJobs],
+      controllers: [AutomationController, HealthController, AdminController, AccountController, CatalogController, ProviderController, AuthController, PersonalController, BrainController, AssistantController, DiscoveryController, RadarController, TopicController, ChannelsController, ProactiveController, PluginController, LapseCallback, InternalJobs],
       providers: [JobRunner, AuthService, AuthRateLimit, AccessGuard, AdminGuard, PersonalService, BrainService, ConversationService, ContextService, MemoryService, MemoryWorker, DiscoveryScheduler, RadarRanking, RadarScheduler, TopicCatalog, TopicCollection, TopicWorker, InterestRecommendations, ChannelSubscriptions, InterestValidation,
         PluginService, PluginRouting, { provide: PLUGIN_ADAPTER_OVERRIDE, useValue: null },
-        ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },
+        Automations, ProactiveEngine, DeviceService, PushDelivery, ProactiveScheduler, { provide: DELIVERY_PROVIDER_OVERRIDE, useValue: null },
         { provide: DiscoveryPoller, inject: [DB, CONFIG],
           useFactory: (database: Knex, runtime: Config) => new DiscoveryPoller(database, runtime.discovery, new SecureFeedHttp(runtime.discovery.maxBytes)) },
         { provide: TOPIC_TRANSPORT, useValue: null },

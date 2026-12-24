@@ -1,4 +1,4 @@
-import { Body, CanActivate, Controller, ExecutionContext, Get, HttpCode, Inject, Injectable, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Delete, Param, CanActivate, Controller, ExecutionContext, Get, HttpCode, Inject, Injectable, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
@@ -136,6 +136,20 @@ export class AuthService {
     await this.db.transaction(async trx => {
       await this.lockUser(trx, candidate.user_id);
       await this.revoke(trx, candidate.user_id, candidate.family_id);
+    });
+  }
+
+  async sessions(userId:string, familyId:string) {
+    const sessions = await this.db('jarvis_sessions').where({user_id:userId}).whereNull('rotated_at').whereNull('revoked_at')
+      .where('expires_at','>',new Date()).orderBy('created_at','desc').select('device_label','family_id','expires_at');
+    return sessions.map(item=>({id:item.family_id,label:item.device_label,current:item.family_id===familyId,expiresAt:item.expires_at}));
+  }
+
+  async endSession(userId:string,current:string,id:string) {
+    if (id===current) throw new ApiError(409,'CURRENT_SESSION','Use Sign out on this device.');
+    await this.db.transaction(async tx=>{
+      await this.lockUser(tx,userId);
+      await this.revoke(tx,userId,id);
     });
   }
 
@@ -282,6 +296,19 @@ export class AuthController {
     const token = this.refreshCredential(request, origin, body);
     if (token) await this.auth.logout(token);
     if (origin) response.clearCookie(cookieName, this.cookieOptions(origin));
+  }
+
+  @Get('sessions')
+  @UseGuards(AccessGuard)
+  sessions(@Req() {identity}:AuthenticatedRequest) {
+    return this.auth.sessions(identity.userId,identity.familyId);
+  }
+
+  @Delete('sessions/:family')
+  @UseGuards(AccessGuard)
+  @HttpCode(204)
+  endSession(@Req() {identity}:AuthenticatedRequest,@Param('family') family:string) {
+    return this.auth.endSession(identity.userId,identity.familyId,validate(uuid,family));
   }
 
   @Post('logout-all')

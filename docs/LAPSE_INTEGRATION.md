@@ -1,6 +1,6 @@
 # Lapse delegated access
 
-JARVIS uses the existing [delegated integration](https://github.com/andrewcastello168/Lapse/blob/dead7dcd293f9a50fe59a0d3ce4fc05323723df6/docs/JARVIS_INTEGRATION.md) reviewed on Lapse main at `dead7dc`. No Lapse source changes are needed for the read-only flow. Source review and isolated transport tests do not establish whether a particular Lapse deployment has enabled it.
+JARVIS uses the existing [delegated integration](https://github.com/andrewcastello168/Lapse/blob/dead7dcd293f9a50fe59a0d3ce4fc05323723df6/docs/JARVIS_INTEGRATION.md) reviewed on Lapse main at `dead7dc`. This revision includes the integration CRUD endpoints required for V3. Source review and isolated transport tests do not establish whether a particular Lapse deployment has enabled it.
 
 ## Operator setup
 
@@ -19,13 +19,23 @@ node --env-file=.env scripts/integration-admin.mjs register
 
 ## Account authorization
 
-In Mobile open **Settings → Lapse → Connect Lapse**. Review read access, choose **Allow access**, authenticate and approve at the Lapse issuer. Use **Return to JARVIS** on the callback page or return manually and tap **Check connection**. The screen reloads authenticated connection state. The deep link carries no token and cannot confer access.
+In Mobile open **Settings → Lapse → Connect Lapse**. Read access is selected by default. Optionally authorize create, update/renew or delete if the registered client supports these. Review the requested permissions, choose **Allow access**, authenticate and approve at the Lapse issuer. Use **Return to JARVIS** on the callback page or return manually and tap **Check connection**. The screen reloads authenticated connection state. The deep link carries no token and cannot confer access.
 
-Use **View expirations** or ask Assistant “Show my Lapse items” or “Which subscriptions renew this month?” Category names resolve against the current delegated catalog. Unmatched or ambiguous categories are never expanded to all items. Choose **Include in daily briefing** separately. **Manage permissions** pauses reads. **Disconnect Lapse** attempts remote revocation and clears local access. If remote revocation cannot be confirmed, revoke the grant in Lapse as well.
+Use **View items** or ask Assistant “Show my Lapse items” or “Which subscriptions renew this month?” Category names resolve against the current delegated catalog. Unmatched or ambiguous categories are never expanded to all items. Choose **Include in daily briefing** separately. **Manage permissions** pauses reads. **Disconnect Lapse** attempts remote revocation and clears local access. If remote revocation cannot be confirmed, revoke the grant in Lapse as well.
 
 ## API boundary
 
 - The mobile app starts a link with authenticated `POST /plugins/lapse/connect` and `{"mode":"live"}`. The API creates five-minute single-use state bound to the account and seals the PKCE verifier. The browser visits `/oauth/authorize` with S256, `items:read` and audience `urn:lapse:integrations:v1`.
 - The callback consumes state, checks issuer and exchanges the code using client-secret Basic authentication and the verifier. The server validates the opaque grant through `GET /integrations/v1/identity`. Refresh requires rotation and the same pairwise subject. A lost rotation response requires reauthorization.
-- Reads use `GET /integrations/v1/items`, `/items/:id` and `/categories` under the same prefix. Item lists select `kind=EXPIRATION`, the profile timezone and optional inclusive date window. Paging is bounded at eight upstream pages per request. The mobile overview returns the first 12 items. Briefing limits the selection to three upcoming items. Notes, events and write scopes are excluded. Signed application logs contain no provider secrets or Lapse item bodies.
+- Reads use `GET /integrations/v1/items`, `/items/:id` and `/categories` under the same prefix. Item lists use the grant’s default visibility for events and expirations, the profile timezone and optional inclusive date window. Paging is bounded at eight upstream pages per request. The mobile overview returns the first 12 items. Briefing limits the selection to three upcoming items. Legacy grants expose expirations only. Notes, meeting links and custom notification messages stay out of the projected results. Signed application logs contain no provider secrets or Lapse item bodies.
 - Read permission and briefing consent are checked per user. Disabled or unconfigured linking, expired authorization and unavailable upstream reads have separate states. Local test fixtures are available to isolated tests only. Production refuses mock mode.
+
+## Optional delegated changes in V3
+
+For a new isolated write-capable client, the allowed Lapse registration scopes may include items:read items:create items:update items:delete. Register the minimum needed with LAPSE_INTEGRATION_CLIENT_SCOPES. Changing an existing client registration can revoke existing authorizations. Coordinate changes with its operator. Existing grants keep their old permissions. To upgrade, disconnect and give fresh consent. Do not send client secrets to the mobile app.
+
+The authenticated connection request may add a scopes array containing any of items:create, items:update and items:delete. JARVIS always requests items:read. It seals the requested scopes with the PKCE verifier, rejects mismatched grants, checks the pairwise subject on rotation and never upgrades permissions through a local switch. Renewals use the upstream update grant and a separate local permission.
+
+The actions endpoint accepts a fresh requestId UUID, a tool and strict args. lapse.categories reads the current EVENT or EXPIRATION catalog. lapse.events.create creates a one-time reminder using itemName, mcId and an event with startDate, allDay, timezone and startTime for timed events. lapse.items.create supports custom expirations. lapse.items.update supports renaming and rescheduling simple one-time events. lapse.items.renew needs the outstanding date and a later date. lapse.items.delete removes the selected item. All changes to an existing item require the current itemId, version and expectedName.
+
+Every write is staged first. Review the target and confirm within five minutes or cancel. JARVIS rechecks the live grant, uses an execution UUID as the idempotency key and validates the current quoted ETag before edits. A successful write must return a matching receipt and authenticated readback. Deletion requires HTTP 204 and subsequent absence. After an ambiguous outcome, inspect the actual record in Lapse before making a new request. No automatic replay occurs.

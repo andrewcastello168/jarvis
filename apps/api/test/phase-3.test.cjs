@@ -63,6 +63,7 @@ after(async () => {
   try {
     if (app) await app.close();
     if (db) {
+      await db.migrate.down({ name: '202612250019_intelligence.cjs' });
       await db.migrate.down({ name: '202612230017_consumer.cjs' });
       await db.migrate.down({ name: '202612220016_v2.cjs' });
       await db.migrate.down({ name: '202611290008_phase_6a_plugins.cjs' });

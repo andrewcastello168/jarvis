@@ -5,7 +5,7 @@ import type { Watchlist } from '../radar/types';
 import { subscriptionSignals } from '../topics/signals';
 import { calendarDate } from '../schemas';
 import { daysAfter } from './time';
-import { day, type Evidence } from './types';
+import { day, type PersonalEvidence, type Evidence } from './types';
 
 export type Ranked = ArticleRow & { score: number; recommendation_type: string };
 export function completedFeed(db: Knex, owner: string, now: Date) {
@@ -52,7 +52,7 @@ export function distinctStories(ranked: Ranked[]) {
   });
 }
 
-export async function findInsight(db: Knex, owner: string, localDay: string, stories: Ranked[]): Promise<Evidence | undefined> {
+export async function findInsight(db: Knex, owner: string, localDay: string, stories: Ranked[]): Promise<PersonalEvidence | undefined> {
   const goal = await db('jarvis_goals').where({ user_id: owner, status: 'active' }).whereBetween('target_date', [localDay, daysAfter(localDay, 3)])
     .orderBy('target_date').orderBy('priority', 'desc').orderBy('id').first('id', 'target_date');
   if (goal) return { kind: 'goal', id: goal.id, target: calendarDate(goal.target_date)! };
@@ -75,6 +75,19 @@ export async function findInsight(db: Knex, owner: string, localDay: string, sto
 }
 
 export async function insightView(db: Knex, owner: string, evidence: Evidence) {
+  if (evidence.kind === 'monitor') {
+    const monitor = await db('jarvis_automations').where({id:evidence.id,user_id:owner,enabled:true,kind:evidence.source}).first();
+    if (!monitor) return null;
+    if (evidence.source==='lapse') {
+      const granted = await db('jarvis_plugin_connections as c').join('jarvis_plugin_permissions as p','p.connection_id','c.id')
+        .join('jarvis_plugins as l','l.id','c.plugin_id').where({'c.user_id':owner,'p.user_id':owner,'c.mode':'live','c.state':'active',
+          'l.slug':'lapse','l.status':'approved','p.scope':'items:read'}).whereNull('p.revoked_at').where('c.expires_at','>',new Date()).first('c.id');
+      return granted ? {title:'Upcoming in Lapse',body:'Check reminders and expirations for today and tomorrow.',action:'Review Lapse',target:{kind:'lapse' as const}} : null;
+    }
+    const watch = await db('jarvis_watchlists').where({id:monitor.watch_id,user_id:owner,enabled:true}).first();
+    const article = evidence.articleId && await db('jarvis_articles').where({id:evidence.articleId}).first('title','id');
+    return watch && article ? {title:watch.topic,body:article.title,action:'Read article',target:{kind:'article' as const,id:article.id as string}} : null;
+  }
   if (evidence.kind === 'goal') {
     const row = await db('jarvis_goals').where({ id: evidence.id, user_id: owner, status: 'active', target_date: evidence.target }).first('title');
     const date = new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })

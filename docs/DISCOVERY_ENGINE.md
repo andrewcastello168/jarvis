@@ -4,9 +4,28 @@ The current mobile channel flow is documented in [V1 Personalization](PERSONALIZ
 
 Phase 4A adds a public source catalog, article collector, and polling health. A source is polled once for all accounts. The collector never reads profiles, memories, or other account data. Discovery makes zero AI requests and writes zero usage charges.
 
-## Local operation
+## Get news into Radar from Admin
 
-Run the JARVIS Compose database and migrate before using Discovery. No feeds are installed by default. Registration fetches and parses the feed through the restricted HTTP client. It stores the validated destination and makes the source due. A source stays “Awaiting first update” until a successful polling cycle. Fields such as name, topics, polling interval, language, publisher website, and permitted full-content storage are operator configuration.
+Use the existing migrated JARVIS database and API credentials. For local operation, stop the old API, then run these in separate terminals from the repository root.
+
+```sh
+pnpm dev:news
+pnpm dev:admin
+```
+
+`dev:news` starts the API and the existing discovery, topic, ranking and proactive workers in one process. It replaces `dev:api` for this session. It uses the same database, secrets, user preferences and switches in **Background Jobs**. It disables any legacy mock modes for this process. It neither edits the environment files nor installs feeds. It can process existing queues on the configured database, including notifications, normal retention and any authorized paid AI or search operations. A local process must stay running. For production use the [signed Cron setup](PRODUCTION_V1.md).
+
+1. Open **Admin → Topics & Sources → Set up feeds**. Review each publisher, URL and channel. One feed is preselected for each supported subscribed topic with no active source. Select only feeds you are allowed to collect.
+2. Choose **Connect selected**. Each request is validated and committed independently. The result shows articles within Radar’s seven-day window. If a publisher fails, retry only failed feeds or choose another publisher. A connected feed with no recent items can still leave a topic empty.
+3. For other publishers use **Sources → Add source** with the final public HTTPS address. Mark a whole feed only for a single-subject channel. Mixed feeds still require article relevance. To change that choice, submit the same endpoint and topic with the desired checkbox setting. Active sources are reused across accounts and topics. A paused source must be explicitly resumed.
+4. Refresh **Radar → For You** with personalization on. Subscribed channels can read eligible articles on an empty first visit. Scheduled ranking refreshes existing rankings. Check **Background Jobs → Automatic checks** for successful work. **Sync** queues a poll and respects worker leases and host cooldowns.
+5. With daily briefings enabled, use **Get briefing now** after articles are available. Briefings use recent eligible stories from the last three days, apply account limits and may use a factual digest. Push delivery needs a registered device and a configured provider. [Lapse authorization](LAPSE_INTEGRATION.md) is separate from RSS.
+
+Admin registration commits the initial poll and deduplicated items from the validation response together. Repeat registration reuses the existing poll schedule and history. A following count measures demand. A pending discovery job can wait for a worker, consent or an external search provider. Manually approved RSS feeds require no external search key.
+
+## Local CLI operation
+
+Run the JARVIS Compose database and migrate before using Discovery. No feeds are installed by default. CLI registration fetches and parses the feed through the restricted HTTP client. It stores the validated destination and makes the source due. A source stays “Awaiting first update” until a successful polling cycle. Fields such as name, topics, polling interval, language, publisher website, and permitted full-content storage are operator configuration.
 
 From the repository root, run these with local PostgreSQL. Use an absolute registration path because the script executes from the API workspace.
 

@@ -7,6 +7,7 @@ import { presentArticles, type PublicArticleFields } from '../discovery/controll
 import { ApiError, validate, type AuthenticatedRequest } from '../http';
 import { calendarDate, uuid } from '../schemas';
 import { PluginService } from '../plugins/service';
+import { monitorList } from './automations';
 import { completedFeed, insightView } from './candidates';
 import { notificationDefaults } from './config';
 import { PushDelivery } from './delivery';
@@ -47,6 +48,9 @@ export class ProactiveController {
         const article = records.get(ref.id);
         return article ? [{ ...article, excerpt: ref.excerpt }] : [];
       }),
+      monitors: personalized && row.content.monitors?.length ? (await monitorList(this.db,row.user_id)
+        .where('m.enabled',true).whereIn('m.id',row.content.monitors.map(m=>m.id)))
+        .map(item=>({id:item.id,topic:item.topic,kind:item.kind,at:row.content.monitors!.find(m=>m.id===item.id)!.at})) : [],
       lapseStatus: personalized ? row.content.lapseStatus : undefined,
       pluginActivity: personalized && row.content.pluginExecutionId ? await this.plugins.briefingView(row.user_id, row.content.pluginExecutionId) : null,
       insight: personalized && row.content.insight ? await insightView(this.db, row.user_id, row.content.insight) : null,

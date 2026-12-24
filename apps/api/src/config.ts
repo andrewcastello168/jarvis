@@ -66,6 +66,24 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 
+// Opt-in local process. Database schedules, consent and provider settings still apply.
+export function readNewsConfig(env: NodeJS.ProcessEnv) {
+  if (env.NODE_ENV === 'production' || env.VERCEL === '1') {
+    throw new Error('Use the signed Cron jobs for production. dev:news runs local workers only.');
+  }
+  const local = { ...env };
+  for (const key of ['JARVIS_AI_MODE', 'JARVIS_WEB_SEARCH_MODE', 'JARVIS_PUSH_MODE', 'JARVIS_LAPSE_MODE']) {
+    if (local[key] === 'mock') local[key] = 'disabled';
+  }
+  return readConfig({
+    ...local,
+    JARVIS_DISCOVERY_SCHEDULER: 'true',
+    JARVIS_TOPIC_SCHEDULER: 'true',
+    JARVIS_RADAR_SCHEDULER: 'true',
+    JARVIS_PROACTIVE_SCHEDULER: 'true',
+  });
+}
+
 export function loadRootEnv() {
   const filename = resolve(__dirname, '../../../.env');
   if (existsSync(filename)) process.loadEnvFile(filename);
