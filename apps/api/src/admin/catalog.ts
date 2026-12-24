@@ -12,7 +12,8 @@ import { InterestValidation } from '../personalization/validation';
 import { recentMs } from '../radar/types';
 import { normalizeTopic, uuid } from '../schemas';
 import { ensureCoverage, createTopic, markRadarDue } from '../topics/catalog';
-import { coverageKey, dedicatedFeed } from '../topics/types';
+import { publisherFeeds } from '../topics/feeds';
+import { coverageKey, curatedFeed, dedicatedFeed } from '../topics/types';
 import { AdminGuard, change } from './access';
 import { listQuery } from './controller';
 import { mergeTopics } from './merge';
@@ -27,6 +28,11 @@ export class CatalogController {
     private readonly validation: InterestValidation,
     private readonly poller: DiscoveryPoller,
   ) {}
+
+  @Get('publisher-feeds')
+  feeds() {
+    return publisherFeeds;
+  }
 
   @Get('topics')
   topics(@Query() query: unknown) {
@@ -46,9 +52,10 @@ export class CatalogController {
           and (a.topics && array(select l.normalized_alias::text from jarvis_topic_aliases l where l.topic_id=t.id)
             or a.attribution_ids && array(select m.source_id from jarvis_topic_sources m
               join jarvis_sources s on s.id=m.source_id
-              where m.topic_id=t.id and m.status='active' and s.status='active' and m.origin='operator'
-              and ?=any(m.evidence)))) as articles,
-      (select state from jarvis_topic_jobs j where j.kind='coverage' and j.topic_id=t.id) as discovery`, [new Date(Date.now() - recentMs), dedicatedFeed]),
+              where m.topic_id=t.id and m.status='active' and s.status='active' and (
+                (m.origin='operator' and ?=any(m.evidence)) or
+                (m.origin='discovery' and ?=any(m.evidence)))))) as articles,
+      (select state from jarvis_topic_jobs j where j.kind='coverage' and j.topic_id=t.id) as discovery`, [new Date(Date.now() - recentMs), dedicatedFeed, curatedFeed]),
       )
       .where((q) =>
         q

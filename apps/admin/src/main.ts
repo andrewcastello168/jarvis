@@ -384,20 +384,8 @@ function health(result: TestResult) {
     ? badge(result.testOk ? 'validated' : 'failed') + ' ' + when(result.testedAt)
     : badge('unconfirmed');
 }
-// Public publisher feeds only. Nothing is fetched until an administrator approves
-// the association. All registrations use the existing validated source endpoint.
-const publisherFeeds = [
-  ['Artificial Intelligence', 'TechCrunch · AI', 'https://techcrunch.com/category/artificial-intelligence/feed/'],
-  ['Cloud Computing', 'AWS · What’s New', 'https://aws.amazon.com/about-aws/whats-new/recent/feed/'],
-  ['Software Engineering', 'GitHub · Engineering', 'https://github.blog/engineering/feed/'],
-  ['Technology', 'BBC · Technology', 'https://feeds.bbci.co.uk/news/technology/rss.xml'],
-  ['Artificial Intelligence', 'OpenAI · News', 'https://openai.com/news/rss.xml'],
-  ['Cloud Computing', 'AWS · News Blog', 'https://aws.amazon.com/blogs/aws/feed/'],
-  ['Software Engineering', 'InfoQ', 'https://www.infoq.com/feed/'],
-  ['Technology', 'Ars Technica', 'https://feeds.arstechnica.com/arstechnica/index'],
-] as const;
-
-function setupFeeds(choices: Topic[]) {
+async function setupFeeds(choices: Topic[]) {
+  const publisherFeeds = await api<[string, string, string][]>('/admin/publisher-feeds');
   const selected = new Set<string>();
   const feeds = publisherFeeds.flatMap(([channel, name, endpoint]) => {
     const topic = choices.find((t) => !t.paused && t.name === channel);
@@ -527,7 +515,7 @@ function catalog() {
       : card(
           'Canonical topics',
           (topics.some((t) => !t.paused && !Number(t.sources) && Number(t.subscribers)) ?
-            notice('Some followed topics have no sources. Set up feeds or add a public feed under Sources.') : '') +
+            notice('Some followed topics have no sources. Source discovery connects supported feeds automatically for eligible subscriptions. Check execution history or use Set up feeds.') : '') +
           tools('Search topics or aliases', ['active', 'preparing', 'paused']) +
             table(
               ['Topic', 'Status', 'Sources', 'Recent articles', 'Subscribers', 'Actions'],
@@ -1220,7 +1208,7 @@ async function action(name: string, value: string) {
         if (batch.length <= 50) break;
       }
       if (!choices.length) return notify('Create a topic first.');
-      if (name === 'setup-feeds') return setupFeeds(choices);
+      if (name === 'setup-feeds') return await setupFeeds(choices);
       if (name === 'merge') {
         if (choices.length < 2) return notify('Two topics are required.');
         const list = choices.map((t) => [t.id, t.name]);

@@ -18,7 +18,7 @@ The Expo client opens Radar after onboarding and on subsequent sign-ins. Briefin
 
 ## Start news and briefings
 
-With a migrated workspace, use `pnpm dev:news` as the local API process and run `pnpm dev:admin` separately. **Topics & Sources → Set up feeds** suggests dedicated feeds for followed topics with zero active sources. No publisher request is made until you confirm the selection. A whole-feed link accepts every eligible story for its selected topic. Leave this option off for general-purpose feeds. [Local activation and checks](DISCOVERY_ENGINE.md#get-news-into-radar-from-admin)
+With a migrated workspace, use `pnpm dev:news` as the local API process and run `pnpm dev:admin` separately. Source discovery automatically connects eligible subscriptions to supported publisher feeds. **Topics & Sources → Set up feeds** remains available for manual selection. A whole-feed link accepts every eligible story for its selected topic. Leave this option off for general-purpose feeds. [Local activation and checks](DISCOVERY_ENGINE.md#get-news-into-radar-from-admin)
 
 The optional `wholeFeed` boolean on `POST /admin/sources` applies only to the submitted source and topic. Omitting it leaves existing whole-feed choices unchanged. A successful response includes the source `id`, newly imported article count `imported` (null for existing sources), and `recent`, the number of articles attributed to this source in Radar’s time window. User preferences, ranking, filtering and feedback can further restrict the visible stories.
 
@@ -53,6 +53,7 @@ The API checks the current account and session on every request. Privileged muta
 | `PUT /admin/ai/routes/:purpose` | Explicit provider/model, off or inherit for a feature or global default |
 | `GET /admin/system`, `PUT /admin/system` | Registration, BYOK, recommendation, subscription, daily briefing and article retention policies |
 | `GET /admin/topics`, `POST /admin/topics`, `POST /admin/topics/:id/discover` | Canonical topics, aliases, discovery pause and queue requests |
+| `GET /admin/publisher-feeds` | Ordered public feed suggestions shared with Source discovery |
 | `GET /admin/sources`, `POST /admin/sources`, `PATCH /admin/sources/:id` | Validated public feeds, topic associations and polling state |
 | `POST /admin/topics/merge` | Preview with source and destination IDs, then confirm with the matching digest. Active duplicates are consolidated transactionally. |
 | `GET /admin/integrations`, `PUT /admin/integrations/lapse`, `POST /admin/integrations/lapse/test` | Availability and observed issuer health without personal OAuth data |

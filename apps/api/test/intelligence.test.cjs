@@ -415,3 +415,45 @@ test('live adapter contract with isolated transport, explicit consent, receipt v
   assert.equal(writes, 4);
   assert.ok(!JSON.stringify(await db('jarvis_plugin_audit')).includes('license'));
 });
+
+test('scheduled discovery backfills shared channels, retries publishers and respects pauses without web search', async (t) => {
+  const { TopicWorker } = require('../dist/topics/worker');
+  const { SecureFeedHttp } = require('../dist/discovery/http');
+  const { publisherFeeds } = require('../dist/topics/feeds');
+  const worker = app.get(TopicWorker);
+  const calls = [];
+  const user = await register('Automatic');
+  const names = [...new Set(publisherFeeds.map(([name]) => name))];
+  const topics = await db('jarvis_topics').whereIn('name', names);
+  assert.equal(topics.length, 4);
+  for (const topic of topics) await api(user, '/channels', 'POST', { topicId: topic.id });
+  const paused = topics.find(row => row.name === 'Technology');
+  await db('jarvis_topics').where({ id: paused.id }).update({ paused: true });
+  t.mock.method(SecureFeedHttp.prototype, 'fetch', async endpoint => {
+    calls.push(endpoint);
+    if (endpoint === publisherFeeds[0][2]) throw new Error('unreachable');
+    return {
+      url: new URL(endpoint), status: 200,
+      body: '<rss version="2.0"><channel><title>Publisher</title><item><title>Launch ' + calls.length +
+        '</title><link>https://publisher.example/item/' + calls.length + '</link></item></channel></rss>',
+    };
+  });
+  const first = await worker.runCycle(signal(), 1);
+  assert.equal(first.outcomes.filter(item => item === 'connected').length, 3, JSON.stringify(first));
+  assert.ok(calls.includes(publisherFeeds[4][2]));
+  assert.equal(calls.length, 4);
+  const feed = await api(user, '/radar/feed');
+  assert.ok(feed.items.some(item => item.title.startsWith('Launch ')));
+  const source = await db('jarvis_sources').where({ discovery_origin: 'automatic' }).first();
+  await db('jarvis_sources').where({ id: source.id }).update({ status: 'disabled' });
+  await worker.runCycle(signal(), 1);
+  assert.equal(calls.length, 4);
+  await api(user, '/preferences', 'PATCH', { privacy: { sourceDiscoveryConsent: false } });
+  await db('jarvis_topics').where({ id: paused.id }).update({ paused: false });
+  await worker.runCycle(signal(), 0);
+  assert.equal(calls.length, 4);
+  await api(user, '/preferences', 'PATCH', { privacy: { sourceDiscoveryConsent: true } });
+  await worker.runCycle(signal(), 1);
+  assert.equal(calls.length, 5);
+  assert.equal((await db('jarvis_sources').where({ discovery_origin: 'automatic' })).length, 4);
+});
