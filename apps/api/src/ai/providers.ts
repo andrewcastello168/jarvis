@@ -1,9 +1,9 @@
-import { providerRequest, retryAfter } from '../discovery/http';
-import { endpointUrl } from '../discovery/urls';
+import { outbound, retryAfter } from '../discovery/http.js';
+import { endpointUrl } from '../discovery/urls.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { catalogHints, validationHint } from './inferhub';
-import { inferhubBids } from './bids';
+import { catalogHints, validationHint } from './inferhub.js';
+import { inferhubBids } from './bids.js';
 import {
   AiFailure,
   finishReasons,
@@ -13,7 +13,7 @@ import {
   type CompletionResponse,
   type StreamEvent,
   type TokenUsage,
-} from './contracts';
+} from './contracts.js';
 
 // Fixed origins and redirect rejection keep user and managed secrets bound to their vendor.
 export const bases = {
@@ -222,7 +222,7 @@ export class InferHubProvider implements AiProvider {
       const url = providerOptions.parse(options).baseUrl;
       if (!url) throw Error('Endpoint required');
       this.base = url;
-      this.transport = providerRequest;
+      this.transport = outbound.providerRequest;
     } else {
       this.base = bases[key as keyof typeof bases];
       if (!Object.hasOwn(bases, key)) throw Error('Unknown provider');

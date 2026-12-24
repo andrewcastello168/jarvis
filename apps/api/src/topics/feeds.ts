@@ -1,11 +1,11 @@
 import type { Knex } from 'knex';
-import type { DiscoveryConfig } from '../discovery/config';
-import { DiscoveryPoller } from '../discovery/poller';
-import { saveValidatedSource, sourceSpec, validateSource } from '../discovery/registry';
-import type { FeedTransport } from '../discovery/types';
-import { recentMs } from '../radar/types';
-import { consentSql, localCoverageSql, markRadarDue } from './catalog';
-import { curatedFeed } from './types';
+import type { DiscoveryConfig } from '../discovery/config.js';
+import { DiscoveryPoller } from '../discovery/poller.js';
+import { saveValidatedSource, sourceSpec, validateSource } from '../discovery/registry.js';
+import type { FeedTransport } from '../discovery/types.js';
+import { recentMs } from '../radar/types.js';
+import { consentSql, localCoverageSql, markRadarDue } from './catalog.js';
+import { curatedFeed } from './types.js';
 
 // Ordered by preference. Only fixed public URLs, never user-supplied search terms.
 export const publisherFeeds = [

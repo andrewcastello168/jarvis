@@ -11,7 +11,7 @@ test('db:check runs before a build without TS stripping and uses the API environ
   const api = join(root, 'apps/api');
   mkdirSync(join(api, 'scripts'), { recursive: true });
   mkdirSync(join(api, 'src/proactive'), { recursive: true });
-  for (const file of ['scripts/check-db.cjs', 'src/proactive/monitor-storage.js', 'knexfile.cjs']) {
+  for (const file of ['scripts/check-db.cjs', 'src/proactive/monitor-storage.cjs', 'knexfile.cjs']) {
     cpSync(resolve(__dirname, '..', file), join(api, file));
   }
   // Invalid URL keeps this smoke test offline. Only the API file selects hosted configuration.

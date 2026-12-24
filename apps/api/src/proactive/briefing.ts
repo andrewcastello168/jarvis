@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { StructuredOutput } from '../ai/contracts';
-import type { Ranked } from './candidates';
+import type { StructuredOutput } from '../ai/contracts.js';
+import type { Ranked } from './candidates.js';
 
 const selected = z.strictObject({
   items: z.array(z.strictObject({ item: z.number().int().min(1).max(4), excerpt: z.string().max(280) })).min(1).max(4),

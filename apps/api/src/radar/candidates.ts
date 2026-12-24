@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
-import type { ArticleRow } from '../discovery/types';
-import { fingerprint, recentMs, type Candidate, type Signal, type SignalKind } from './types';
+import type { ArticleRow } from '../discovery/types.js';
+import { fingerprint, recentMs, type Candidate, type Signal, type SignalKind } from './types.js';
 
 export const normalized = (value: string) => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ');
 const stop = new Set('a an and are as at be by for from how in is it of on or that the this to was we with you your dan di ke dari untuk pada yang dengan ini itu atau saya kamu tentang akan sudah adalah juga jadi sebuah para dalam atas'.split(' '));

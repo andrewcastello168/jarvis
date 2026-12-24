@@ -1,4 +1,4 @@
-import { endpointUrl } from '../discovery/urls';
+import { endpointUrl } from '../discovery/urls.js';
 import { z } from 'zod';
 
 const schema = z.object({

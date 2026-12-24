@@ -2,9 +2,9 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { CONFIG, DB, type Config } from '../config';
-import { ApiError, type AuthenticatedRequest } from '../http';
-import { activeFamily, settings, type Device } from './types';
+import { CONFIG, DB, type Config } from '../config.js';
+import { ApiError, type AuthenticatedRequest } from '../http.js';
+import { activeFamily, settings, type Device } from './types.js';
 
 export const deviceInput = z.strictObject({
   installationId: z.uuid(), platform: z.enum(['ios', 'android']), permission: z.enum(['granted', 'denied', 'undetermined']),

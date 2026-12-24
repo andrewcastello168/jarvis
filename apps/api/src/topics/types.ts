@@ -1,4 +1,4 @@
-import { normalized, words } from '../radar/candidates';
+import { normalized, words } from '../radar/candidates.js';
 
 // Reserved operator evidence. Automatic relevance checks may only supply keywords.
 export const curatedFeed = 'catalog:whole-feed';

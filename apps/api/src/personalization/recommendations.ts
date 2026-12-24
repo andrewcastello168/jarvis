@@ -2,12 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { AiFailure } from '../ai/contracts';
-import { BrainService } from '../ai/service';
-import { CONFIG, DB, type Config } from '../config';
-import { normalized, words } from '../radar/candidates';
-import { backgroundLabel } from './backgrounds';
-import { InterestValidation, type TopicOption } from './validation';
+import { AiFailure } from '../ai/contracts.js';
+import { BrainService } from '../ai/service.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { normalized, words } from '../radar/candidates.js';
+import { backgroundLabel } from './backgrounds.js';
+import { InterestValidation, type TopicOption } from './validation.js';
 
 type Recommendation = { id?: string; name: string };
 type Batch = { otherInterests?: string[]; occupation?: string; occupationStatus?: string; exclude: string[] };

@@ -4,10 +4,10 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import { SignJWT, jwtVerify } from 'jose';
 import { z } from 'zod';
-import { CONFIG, DB, type Config } from './config';
-import { ApiError, type AuthenticatedRequest, validate } from './http';
-import { hashPassword, verifyPassword } from './password';
-import { credentials, refreshBody, registration, uuid } from './schemas';
+import { CONFIG, DB, type Config } from './config.js';
+import { ApiError, type AuthenticatedRequest, validate } from './http.js';
+import { hashPassword, verifyPassword } from './password.js';
+import { credentials, refreshBody, registration, uuid } from './schemas.js';
 
 interface User {
   id: string;

@@ -1,8 +1,8 @@
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { ApiError } from '../http';
+import { ApiError } from '../http.js';
 
-import { timezone } from '../schemas';
+import { timezone } from '../schemas.js';
 
 export const writeScopes = ['items:create', 'items:update', 'items:delete'] as const;
 export const scopes = [

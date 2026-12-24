@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { nextModel } from './routing';
-import type { Target } from '../admin/runtime';
+import { nextModel } from './routing.js';
+import type { Target } from '../admin/runtime.js';
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import { managedProvider, refreshManagement } from '../admin/runtime';
-import { type Purpose } from './config';
-import type { CatalogHints } from './inferhub';
-import type { Bid } from './bids';
+import { CONFIG, DB, type Config } from '../config.js';
+import { managedProvider, refreshManagement } from '../admin/runtime.js';
+import { type Purpose } from './config.js';
+import type { CatalogHints } from './inferhub.js';
+import type { Bid } from './bids.js';
 import {
   AiFailure,
   type Exchange,
@@ -16,9 +16,9 @@ import {
   type Message,
   type StructuredOutput,
   type TokenUsage,
-} from './contracts';
-import { AiLedger, type Outcome } from './ledger';
-import { InferHubProvider, MockProvider } from './providers';
+} from './contracts.js';
+import { AiLedger, type Outcome } from './ledger.js';
+import { InferHubProvider, MockProvider } from './providers.js';
 
 export const AI_PROVIDER_OVERRIDE = Symbol('AI_PROVIDER_OVERRIDE');
 

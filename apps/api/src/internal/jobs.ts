@@ -1,16 +1,16 @@
-import { MemoryWorker } from '../assistant/memory-worker';
+import { MemoryWorker } from '../assistant/memory-worker.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Controller, Injectable, Get, HttpCode, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { Knex } from 'knex';
-import { backlog, cleanup, operations, type Operation, scheduled } from './schedules';
-import { CONFIG, DB, type Config } from '../config';
-import { DiscoveryPoller } from '../discovery/poller';
-import { ApiError, validate, withinRequest } from '../http';
-import { PushDelivery } from '../proactive/delivery';
-import { ProactiveScheduler } from '../proactive/scheduler';
-import { RadarRanking } from '../radar/ranking';
-import { TopicWorker } from '../topics/worker';
+import { backlog, cleanup, operations, type Operation, scheduled } from './schedules.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { DiscoveryPoller } from '../discovery/poller.js';
+import { ApiError, validate, withinRequest } from '../http.js';
+import { PushDelivery } from '../proactive/delivery.js';
+import { ProactiveScheduler } from '../proactive/scheduler.js';
+import { RadarRanking } from '../radar/ranking.js';
+import { TopicWorker } from '../topics/worker.js';
 
 @Injectable()
 export class JobRunner {

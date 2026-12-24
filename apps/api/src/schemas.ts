@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { notificationPreferencesPatch } from './proactive/config';
+import { notificationPreferencesPatch } from './proactive/config.js';
 
 export const uuid = z.uuid();
 const label = (max: number) => z.string().trim().min(1).max(max);

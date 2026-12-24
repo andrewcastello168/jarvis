@@ -1,13 +1,13 @@
-import { initialManagement } from './admin/runtime';
+import { initialManagement } from './admin/runtime.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { readAiConfig } from './ai/config';
-import { readProactiveConfig } from './proactive/config';
-import { readPluginConfig } from './plugins/config';
-import { topicConfig } from './topics/config';
-import { readRadarConfig } from './radar/config';
-import { readDiscoveryConfig } from './discovery/config';
+import { readAiConfig } from './ai/config.js';
+import { readProactiveConfig } from './proactive/config.js';
+import { readPluginConfig } from './plugins/config.js';
+import { topicConfig } from './topics/config.js';
+import { readRadarConfig } from './radar/config.js';
+import { readDiscoveryConfig } from './discovery/config.js';
 
 const schema = z.object({
   JARVIS_CRON_SECRET: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
@@ -85,12 +85,12 @@ export function readNewsConfig(env: NodeJS.ProcessEnv) {
 }
 
 export function loadRootEnv() {
-  const filename = resolve(__dirname, '../../../.env');
+  const filename = resolve(import.meta.dirname, '../../../.env');
   if (existsSync(filename)) process.loadEnvFile(filename);
 }
 
 export function loadApiEnv() {
-  const filename = resolve(__dirname, '../.env');
+  const filename = resolve(import.meta.dirname, '../.env');
   if (existsSync(filename)) process.loadEnvFile(filename);
   loadRootEnv();
 }

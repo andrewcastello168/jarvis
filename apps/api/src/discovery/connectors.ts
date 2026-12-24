@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { parseDocument } from 'htmlparser2';
 import { SaxesParser } from 'saxes';
-import { canonicalLink, publicLink } from './urls';
+import { canonicalLink, publicLink } from './urls.js';
 import {
   DiscoveryError,
   maxItemsPerFeed,
@@ -10,7 +10,7 @@ import {
   type ImageMetadata,
   type ParsedFeed,
   type SourceConnector,
-} from './types';
+} from './types.js';
 
 type Xml = { name: string; ns: string; attrs: Record<string, string>; children: (Xml | string)[] };
 const atomNamespace = 'http://www.w3.org/2005/Atom';

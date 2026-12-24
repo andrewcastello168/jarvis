@@ -1,24 +1,24 @@
-import { conditions, ordered, routeSettings } from '../ai/routing';
-import { activity, routingReady } from './telemetry';
-import { ApiError, withinRequest } from '../http';
+import { conditions, ordered, routeSettings } from '../ai/routing.js';
+import { activity, routingReady } from './telemetry.js';
+import { ApiError, withinRequest } from '../http.js';
 import type { Response } from 'express';
 import { Injectable, Query, Res, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { providerOptions, bases } from '../ai/providers';
-import { AiFailure } from '../ai/contracts';
+import { providerOptions, bases } from '../ai/providers.js';
+import { AiFailure } from '../ai/contracts.js';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { BrainService } from '../ai/service';
-import { modelSchema, purposes } from '../ai/config';
-import { inferhubBidDefaults } from '../ai/bids';
-import { AccessGuard } from '../auth';
-import { CONFIG, DB, type Config } from '../config';
-import { type AuthenticatedRequest, validate } from '../http';
-import { AdminGuard, change } from './access';
-import { credential, managedProvider, readModel, vendorId, vendors, type Route } from './runtime';
-import { audit, conflict, denied, seal } from './security';
+import { BrainService } from '../ai/service.js';
+import { modelSchema, purposes } from '../ai/config.js';
+import { inferhubBidDefaults } from '../ai/bids.js';
+import { AccessGuard } from '../auth.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { type AuthenticatedRequest, validate } from '../http.js';
+import { AdminGuard, change } from './access.js';
+import { credential, managedProvider, readModel, vendorId, vendors, type Route } from './runtime.js';
+import { audit, conflict, denied, seal } from './security.js';
 
 const providerInput = z.strictObject({
   name: z.string().trim().min(1).max(80),

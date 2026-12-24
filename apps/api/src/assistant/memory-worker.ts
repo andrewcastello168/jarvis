@@ -1,12 +1,12 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
-import { AiFailure } from '../ai/contracts';
-import { BrainService } from '../ai/service';
-import { CONFIG, DB, type Config } from '../config';
-import { eligibleMemory, extractionOutput, suppressedEvidence } from './extraction-policy';
-import { MemoryService, validateDecision } from './memories';
-import { cutoff, lockOwner, privacyFor, type MessageRow } from './types';
+import { AiFailure } from '../ai/contracts.js';
+import { BrainService } from '../ai/service.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { eligibleMemory, extractionOutput, suppressedEvidence } from './extraction-policy.js';
+import { MemoryService, validateDecision } from './memories.js';
+import { cutoff, lockOwner, privacyFor, type MessageRow } from './types.js';
 
 @Injectable()
 export class MemoryWorker implements OnModuleInit, OnModuleDestroy {

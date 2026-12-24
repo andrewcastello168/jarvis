@@ -1,5 +1,5 @@
-import { endpointUrl } from '../discovery/urls';
-import { seal } from './security';
+import { endpointUrl } from '../discovery/urls.js';
+import { seal } from './security.js';
 import { randomUUID } from 'node:crypto';
 import {
   Body,
@@ -17,16 +17,16 @@ import {
 } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { CONFIG, DB, type Config } from '../config';
-import { type AuthenticatedRequest, validate } from '../http';
-import { PluginService } from '../plugins/service';
-import { JobRunner } from '../internal/jobs';
-import { operations } from '../internal/schedules';
-import { clock } from '../proactive/config';
-import { uuid } from '../schemas';
-import { actor, AdminGuard, change } from './access';
-import { conflict, denied } from './security';
+import { AccessGuard } from '../auth.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { type AuthenticatedRequest, validate } from '../http.js';
+import { PluginService } from '../plugins/service.js';
+import { JobRunner } from '../internal/jobs.js';
+import { operations } from '../internal/schedules.js';
+import { clock } from '../proactive/config.js';
+import { uuid } from '../schemas.js';
+import { actor, AdminGuard, change } from './access.js';
+import { conflict, denied } from './security.js';
 
 const limit = z.number().int().min(0).max(1_000_000_000).nullable();
 const userPatch = z

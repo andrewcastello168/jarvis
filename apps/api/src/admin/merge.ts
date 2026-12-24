@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
-import { ensureCoverage, markRadarDue } from '../topics/catalog';
-import { conflict } from './security';
+import { ensureCoverage, markRadarDue } from '../topics/catalog.js';
+import { conflict } from './security.js';
 
 // Both preview and commit use the catalog identity lock. Commit requires a fresh
 // preview of the same pair, with the same references and metadata.

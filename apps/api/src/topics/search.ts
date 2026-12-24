@@ -1,7 +1,7 @@
 import { Parser } from 'htmlparser2';
 import { z } from 'zod';
-import type { SecureFeedHttp } from '../discovery/http';
-import { canonicalLink, endpointUrl } from '../discovery/urls';
+import type { SecureFeedHttp } from '../discovery/http.js';
+import { canonicalLink, endpointUrl } from '../discovery/urls.js';
 
 export interface WebSearchProvider {
   readonly kind: 'brave' | 'mock';

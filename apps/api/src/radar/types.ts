@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ArticleRow } from '../discovery/types';
+import type { ArticleRow } from '../discovery/types.js';
 
 export type SignalKind = 'interest' | 'watchlist' | 'goal' | 'project' | 'memory' | 'source' | 'feedback' | 'related_topic';
 export type Signal = { kind: SignalKind; text: string; priority: number; sourceId?: string; mappedSourceIds?: string[] };

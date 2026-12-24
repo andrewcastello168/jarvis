@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
-import { standardReserveRates, type Bid } from './bids';
-import { topicPurposes, type AiConfig, type Model, type Purpose } from './config';
-import { AiFailure, type AiProvider, type Exchange, type TokenUsage } from './contracts';
+import { standardReserveRates, type Bid } from './bids.js';
+import { topicPurposes, type AiConfig, type Model, type Purpose } from './config.js';
+import { AiFailure, type AiProvider, type Exchange, type TokenUsage } from './contracts.js';
 
 type Period = 'daily' | 'monthly';
 export type Outcome = 'completed' | 'failed' | 'cancelled' | 'timed_out';

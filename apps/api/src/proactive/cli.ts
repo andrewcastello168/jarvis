@@ -1,18 +1,18 @@
 import knex from 'knex';
-import { BrainService } from '../ai/service';
-import { ContextService } from '../assistant/context';
-import { loadRootEnv, readConfig } from '../config';
-import { PluginService } from '../plugins/service';
-import { PushDelivery } from './delivery';
-import { ProactiveEngine } from './engine';
-import { ProactiveScheduler } from './scheduler';
+import { BrainService } from '../ai/service.js';
+import { ContextService } from '../assistant/context.js';
+import { loadRootEnv, readConfig } from '../config.js';
+import { PluginService } from '../plugins/service.js';
+import { PushDelivery } from './delivery.js';
+import { ProactiveEngine } from './engine.js';
+import { ProactiveScheduler } from './scheduler.js';
 
 async function main() {
   const operation = process.argv[2];
   if (!['briefings', 'alerts', 'deliver', 'receipts', 'prune'].includes(operation)) throw new Error('Unknown operation');
   loadRootEnv();
   const config = readConfig();
-  const db = knex(require('../../knexfile.cjs'));
+  const db = knex((await import('../../knexfile.cjs')).default);
   const stop = new AbortController();
   const abort = () => stop.abort();
   process.once('SIGINT', abort);

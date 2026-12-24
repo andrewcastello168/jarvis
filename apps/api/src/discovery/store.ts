@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
-import type { Article, ArticleRow, Source } from './types';
+import type { Article, ArticleRow, Source } from './types.js';
 
 const digest = (values: string[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
 const normalized = (value: string) => value.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();

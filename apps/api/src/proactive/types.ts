@@ -1,5 +1,5 @@
 import type { Knex } from 'knex';
-import { notificationDefaults } from './config';
+import { notificationDefaults } from './config.js';
 
 export const policy = 'proactive-v1';
 export const hour = 3_600_000;

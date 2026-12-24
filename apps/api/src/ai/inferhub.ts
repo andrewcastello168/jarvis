@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Model } from './config';
+import type { Model } from './config.js';
 
 // Keep the provider's free-form messages, echoed inputs and raw field paths out of telemetry.
 const fields = {

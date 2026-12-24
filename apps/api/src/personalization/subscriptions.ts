@@ -1,13 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import { ApiError } from '../http';
-import { presentArticles } from '../discovery/controller';
-import { normalized } from '../radar/candidates';
-import { createTopic, ensureCoverage, exactTopic, freshMappings, requireFollowSlot } from '../topics/catalog';
-import { hasSubscriptionArticles, subscriptionArticles } from '../topics/signals';
-import { cooldownMs, coverageKey, type Subscription } from '../topics/types';
-import { InterestValidation } from './validation';
+import { CONFIG, DB, type Config } from '../config.js';
+import { ApiError } from '../http.js';
+import { presentArticles } from '../discovery/controller.js';
+import { normalized } from '../radar/candidates.js';
+import { createTopic, ensureCoverage, exactTopic, freshMappings, requireFollowSlot } from '../topics/catalog.js';
+import { hasSubscriptionArticles, subscriptionArticles } from '../topics/signals.js';
+import { cooldownMs, coverageKey, type Subscription } from '../topics/types.js';
+import { InterestValidation } from './validation.js';
 
 export type Selection = { topicId: string; candidate?: never } | { candidate: string; topicId?: never };
 type Completion = {

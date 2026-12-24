@@ -1,15 +1,15 @@
-import { GrantExpired, LapseOAuth } from './oauth';
+import { GrantExpired, LapseOAuth } from './oauth.js';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Knex } from 'knex';
-import { CONFIG, DB, type Config } from '../config';
-import { abortable } from '../discovery/http';
-import { ApiError } from '../http';
-import { localTime } from '../proactive/time';
+import { CONFIG, DB, type Config } from '../config.js';
+import { abortable } from '../discovery/http.js';
+import { ApiError } from '../http.js';
+import { localTime } from '../proactive/time.js';
 import { action, mockCategories, mockMaster, resultView, scopes, tools, type Call, type Connection,
-  type Execution, type Origin, type Outcome, type PluginAdapter, type Result, type Scope } from './contracts';
-import { fingerprint, open, seal } from './crypto';
-import { MockLapse } from './lapse';
+  type Execution, type Origin, type Outcome, type PluginAdapter, type Result, type Scope } from './contracts.js';
+import { fingerprint, open, seal } from './crypto.js';
+import { MockLapse } from './lapse.js';
 
 export const PLUGIN_ADAPTER_OVERRIDE = Symbol('PLUGIN_ADAPTER_OVERRIDE');
 const day = 86_400_000;

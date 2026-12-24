@@ -15,17 +15,17 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { CONFIG, DB, type Config } from '../config';
-import { ApiError, type AuthenticatedRequest, validate } from '../http';
-import type { PluginActivity } from '../plugins/service';
-import { PluginService } from '../plugins/service';
-import { subscriptionArticles } from '../topics/signals';
-import { monitorStorage } from './monitor-storage';
-import { clock } from './config';
-import { addEvent } from './events';
-import { daysAfter, localInstant, localTime } from './time';
-import { day, settings } from './types';
+import { AccessGuard } from '../auth.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { ApiError, type AuthenticatedRequest, validate } from '../http.js';
+import type { PluginActivity } from '../plugins/service.js';
+import { PluginService } from '../plugins/service.js';
+import { subscriptionArticles } from '../topics/signals.js';
+import { monitorStorage } from './monitor-storage.cjs';
+import { clock } from './config.js';
+import { addEvent } from './events.js';
+import { daysAfter, localInstant, localTime } from './time.js';
+import { day, settings } from './types.js';
 
 const create = z
   .strictObject({

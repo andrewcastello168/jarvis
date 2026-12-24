@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import type { Knex } from 'knex';
-import type { Config } from '../config';
-import { type Model, type Purpose, modelSchema } from '../ai/config';
-import { InferHubProvider, type ProviderOptions } from '../ai/providers';
-import { unseal } from './security';
+import type { Config } from '../config.js';
+import { type Model, type Purpose, modelSchema } from '../ai/config.js';
+import { InferHubProvider, type ProviderOptions } from '../ai/providers.js';
+import { unseal } from './security.js';
 
 export const vendors = z.enum(['inferhub', 'openai', 'google', 'anthropic']);
 export const vendorId = z.union([vendors, z.string().regex(/^custom-[a-z0-9-]{1,25}$/)]);
@@ -18,7 +18,7 @@ export type Route =
   | (Target & {
       fallback?: Target;
       fallbacks?: (Target & { enabled?: boolean })[];
-      conditions?: import('../ai/routing').Condition[];
+      conditions?: import('../ai/routing.js').Condition[];
       timeoutMs?: number;
       maxAttempts?: number;
       temperature?: number;

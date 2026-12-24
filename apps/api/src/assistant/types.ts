@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { ApiError } from '../http';
+import { ApiError } from '../http.js';
 
 export const kinds = ['fact', 'preference', 'interest', 'goal', 'skill', 'work', 'project', 'decision'] as const;
 export type Kind = typeof kinds[number];

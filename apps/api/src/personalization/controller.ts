@@ -1,16 +1,16 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { type AuthenticatedRequest, validate, withinRequest } from '../http';
-import { PersonalService } from '../personal';
-import { clock } from '../proactive/config';
-import { ProactiveEngine } from '../proactive/engine';
-import { RadarRanking } from '../radar/ranking';
-import { otherInterests, occupationStatus, timezone, uuid } from '../schemas';
-import { InterestRecommendations, maxExclusions } from './recommendations';
-import { ChannelSubscriptions } from './subscriptions';
-import { InterestValidation } from './validation';
+import { AccessGuard } from '../auth.js';
+import { type AuthenticatedRequest, validate, withinRequest } from '../http.js';
+import { PersonalService } from '../personal.js';
+import { clock } from '../proactive/config.js';
+import { ProactiveEngine } from '../proactive/engine.js';
+import { RadarRanking } from '../radar/ranking.js';
+import { otherInterests, occupationStatus, timezone, uuid } from '../schemas.js';
+import { InterestRecommendations, maxExclusions } from './recommendations.js';
+import { ChannelSubscriptions } from './subscriptions.js';
+import { InterestValidation } from './validation.js';
 
 const batch = z.strictObject({
   batch: z.literal(true), otherInterests: otherInterests.optional(), occupationStatus: occupationStatus.optional(),

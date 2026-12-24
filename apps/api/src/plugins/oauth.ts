@@ -1,12 +1,12 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import type { Config } from '../config';
-import { issuerRequest } from '../discovery/http';
-import { ApiError } from '../http';
-import { type Call, type Connection, type PluginAdapter, tools } from './contracts';
-import { liveItem, label, mutate } from './live-items';
-import { fingerprint, open, seal } from './crypto';
+import type { Config } from '../config.js';
+import { outbound } from '../discovery/http.js';
+import { ApiError } from '../http.js';
+import { type Call, type Connection, type PluginAdapter, tools } from './contracts.js';
+import { liveItem, label, mutate } from './live-items.js';
+import { fingerprint, open, seal } from './crypto.js';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('base64url');
 const nonce = () => randomBytes(32).toString('base64url');
@@ -33,7 +33,7 @@ export class GrantExpired extends Error {}
 type Settings = NonNullable<Config['plugins']['oauth']>;
 
 // Public metadata only. No client secret, account or access token is needed.
-export async function checkLapseIssuer(origin: string, send = issuerRequest) {
+export async function checkLapseIssuer(origin: string, send = outbound.issuerRequest) {
   const { status, data } = await send(origin, '/.well-known/oauth-authorization-server', AbortSignal.timeout(4000));
   const ok = (
     status === 200 &&
@@ -58,7 +58,7 @@ export class LapseOAuth implements PluginAdapter {
   constructor(
     private readonly settings: Settings,
     private readonly key: Buffer,
-    private readonly send = issuerRequest,
+    private readonly send = outbound.issuerRequest,
   ) {}
 
   private binding(id: string, user: string) {

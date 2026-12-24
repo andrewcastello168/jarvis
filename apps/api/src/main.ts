@@ -1,7 +1,7 @@
 import { argon2 } from 'node:crypto';
 import knex from 'knex';
-import { createApp } from './app';
-import { loadApiEnv, readConfig, readNewsConfig } from './config';
+import { createApp } from './app.js';
+import { loadApiEnv, readConfig, readNewsConfig } from './config.js';
 
 async function bootstrap() {
   if (typeof argon2 !== 'function') {
@@ -10,7 +10,7 @@ async function bootstrap() {
   loadApiEnv();
   const news = process.argv.includes('--news');
   const config = news ? readNewsConfig(process.env) : readConfig();
-  const db = knex(require('../knexfile.cjs'));
+  const db = knex((await import('../knexfile.cjs')).default);
   try {
     await db.raw('select 1');
     if (news) {

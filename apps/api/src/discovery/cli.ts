@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import knex from 'knex';
 import { z } from 'zod';
-import { loadRootEnv } from '../config';
-import { readDiscoveryConfig } from './config';
-import { SecureFeedHttp } from './http';
-import { DiscoveryPoller } from './poller';
-import { intervalSeconds, publicSource, registerSource, sourceSpec } from './registry';
-import { DiscoveryError, type PollLog, type Source } from './types';
+import { loadRootEnv } from '../config.js';
+import { readDiscoveryConfig } from './config.js';
+import { SecureFeedHttp } from './http.js';
+import { DiscoveryPoller } from './poller.js';
+import { intervalSeconds, publicSource, registerSource, sourceSpec } from './registry.js';
+import { DiscoveryError, type PollLog, type Source } from './types.js';
 
 const usage = 'Usage: discovery register <json-file> | list | enable <uuid> | disable <uuid> | interval <uuid> <seconds> | poll [uuid] | health <uuid> | logs <uuid>';
 
@@ -26,7 +26,7 @@ async function main() {
     (command === 'interval' ? !value : !!value)) throw new Error(usage);
   loadRootEnv();
   const settings = readDiscoveryConfig(process.env);
-  const db = knex(require('../../knexfile.cjs'));
+  const db = knex((await import('../../knexfile.cjs')).default);
   const transport = new SecureFeedHttp(settings.maxBytes);
   const poller = new DiscoveryPoller(db, settings, transport);
   const stop = new AbortController();

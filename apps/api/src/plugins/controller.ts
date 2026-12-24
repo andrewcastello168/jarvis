@@ -1,10 +1,10 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { validate, type AuthenticatedRequest } from '../http';
-import { action, scopes, writeScopes } from './contracts';
-import { PluginService } from './service';
+import { AccessGuard } from '../auth.js';
+import { validate, type AuthenticatedRequest } from '../http.js';
+import { action, scopes, writeScopes } from './contracts.js';
+import { PluginService } from './service.js';
 
 async function cancellable<T>(response: Response, run: (signal: AbortSignal) => Promise<T>) {
   const controller = new AbortController();

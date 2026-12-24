@@ -1,4 +1,4 @@
-import type { Model } from './config';
+import type { Model } from './config.js';
 
 export type Bid = Pick<Model, 'inputMicrosPerMillion' | 'outputMicrosPerMillion'>;
 

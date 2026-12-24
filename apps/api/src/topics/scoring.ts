@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { Message, StructuredOutput } from '../ai/contracts';
-import { publicPhrase } from './types';
+import type { Message, StructuredOutput } from '../ai/contracts.js';
+import { publicPhrase } from './types.js';
 
 const string = (max: number) => ({ type: 'string', maxLength: max });
 const list = (count: number) => ({ type: 'array', maxItems: count, items: string(80) });

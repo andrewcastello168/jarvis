@@ -1,23 +1,23 @@
 import { Body, Controller, Get, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { z } from 'zod';
-import { AccessGuard } from '../auth';
-import { CONFIG, DB, type Config } from '../config';
-import { SecureFeedHttp } from '../discovery/http';
-import { DiscoveryError } from '../discovery/types';
-import { DiscoveryPoller } from '../discovery/poller';
-import { sourceSpec, saveValidatedSource, validateSource } from '../discovery/registry';
-import { type AuthenticatedRequest, validate } from '../http';
-import { InterestValidation } from '../personalization/validation';
-import { recentMs } from '../radar/types';
-import { normalizeTopic, uuid } from '../schemas';
-import { ensureCoverage, createTopic, markRadarDue } from '../topics/catalog';
-import { publisherFeeds } from '../topics/feeds';
-import { coverageKey, curatedFeed, dedicatedFeed } from '../topics/types';
-import { AdminGuard, change } from './access';
-import { listQuery } from './controller';
-import { mergeTopics } from './merge';
-import { conflict } from './security';
+import { AccessGuard } from '../auth.js';
+import { CONFIG, DB, type Config } from '../config.js';
+import { SecureFeedHttp } from '../discovery/http.js';
+import { DiscoveryError } from '../discovery/types.js';
+import { DiscoveryPoller } from '../discovery/poller.js';
+import { sourceSpec, saveValidatedSource, validateSource } from '../discovery/registry.js';
+import { type AuthenticatedRequest, validate } from '../http.js';
+import { InterestValidation } from '../personalization/validation.js';
+import { recentMs } from '../radar/types.js';
+import { normalizeTopic, uuid } from '../schemas.js';
+import { ensureCoverage, createTopic, markRadarDue } from '../topics/catalog.js';
+import { publisherFeeds } from '../topics/feeds.js';
+import { coverageKey, curatedFeed, dedicatedFeed } from '../topics/types.js';
+import { AdminGuard, change } from './access.js';
+import { listQuery } from './controller.js';
+import { mergeTopics } from './merge.js';
+import { conflict } from './security.js';
 
 @Controller('admin')
 @UseGuards(AccessGuard, AdminGuard)

@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
-import { DiscoveryError } from './types';
+import { DiscoveryError } from './types.js';
 
 export function isPublicAddress(value: string) {
   if (!isIP(value) || value.includes('%')) return false;

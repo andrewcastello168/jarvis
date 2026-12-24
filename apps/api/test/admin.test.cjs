@@ -704,7 +704,7 @@ test('consumer provider discovery, test inference, safe fallback, ledger and ret
       usage: { prompt_tokens: 8, completion_tokens: 3 },
     });
   };
-  t.mock.method(require('../dist/discovery/http'), 'providerRequest', transport);
+  t.mock.method(require('../dist/discovery/http').outbound, 'providerRequest', transport);
   const backup = t.mock.method(global, 'fetch', async () =>
     Response.json({ choices: [{ message: { content: 'Second model' } }] }),
   );
@@ -1080,7 +1080,7 @@ test('ordered routes inherit, reject invalid targets and trace only eligible unb
   t.after(() => {
     config.ai.requestsPerMinute = budget;
   });
-  t.mock.method(require('../dist/discovery/http'), 'providerRequest', async (_, init) => {
+  t.mock.method(require('../dist/discovery/http').outbound, 'providerRequest', async (_, init) => {
     const { model, temperature } = JSON.parse(init.body);
     calls.push([model, temperature]);
     if (mode === 'unknown') throw Error('network');
