@@ -783,7 +783,8 @@ type Integration = TestResult & {
   configured: boolean;
   simulated: boolean;
 };
-const suggestedCallback = origin.startsWith('https://') ? origin + '/plugins/lapse/callback' : '';
+const publicApi = document.querySelector<HTMLMetaElement>('meta[name="public-api"]')?.content || origin;
+const suggestedCallback = publicApi.startsWith('https://') ? publicApi + '/plugins/lapse/callback' : '';
 function integration(data: Integration) {
   integrationState = data;
   return (
@@ -799,7 +800,8 @@ function integration(data: Integration) {
         ) +
         row('API and authorization issuer', esc(data.origin || 'Not set')) +
         row('Client ID', esc(data.client || 'Not set')) +
-        row('Callback URL', esc(data.redirect || suggestedCallback || 'Public HTTPS required')) +
+        row('Callback URL', '<span class="callback-url">' +
+          esc(data.redirect || suggestedCallback || 'Public HTTPS required') + '</span>') +
         row('Last issuer check', health(data)) +
         '</div><div class="line"></div>' +
         (!data.editable && owner() ? notice('Set JARVIS_PLUGIN_KEY and JARVIS_CREDENTIAL_KEY on the API to configure Lapse. Keep existing keys unchanged.') : '') +

@@ -18,7 +18,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   let data = fs.readFileSync(path.join(__dirname, 'dist', file), 'utf8');
-  if (file === 'index.html')
+  if (file === 'index.html' && data.includes('name="public-api" content=""'))
     data = data.replace('name="api" content=""', 'name="api" content="http://127.0.0.1:3100"');
   res.writeHead(200, {
     'Content-Type': types[file] + '; charset=utf-8',

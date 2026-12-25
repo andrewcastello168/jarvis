@@ -27,6 +27,7 @@ const lapse = require('./lapse-contract.cjs');
 const readerOnly = process.argv.includes('--reader');
 const personalContext = process.argv.includes('--personal-context');
 const contract = process.argv.includes('--lapse-contract') ? lapse.fixture() : null;
+const proxy = process.argv.includes('--admin-proxy');
 const adminOnly = process.argv.includes('--admin-only');
 const unconfigured = process.argv.includes('--unconfigured');
 const config = readConfig({
@@ -177,7 +178,8 @@ async function run() {
     app = await createApp(db, config, true);
     await app.listen(3102, '127.0.0.1');
     await serve(process.env.JARVIS_TEST_WEB_DIST || 'apps/mobile/dist', 8091);
-    const adminServer = require('../../apps/admin/dev.cjs');
+    const staticAdmin = require('../../apps/admin/dev.cjs');
+    const adminServer = proxy ? require('./admin-proxy.cjs')(staticAdmin, webOrigins[1], apiUrl) : staticAdmin;
     adminServer.listen(8092, '127.0.0.1');
     await once(adminServer, 'listening');
     servers.push(adminServer);
@@ -281,7 +283,7 @@ async function consoleUi(browser, tick, upgrade) {
     await label('Password').fill(password);
     const onceFailure = (path, status, json) =>
       p.route(
-        apiUrl + path,
+        (proxy ? webOrigins[1] : apiUrl) + path,
         async (route) => {
           const response = await route.fetch();
           await route.fulfill({ response, status, json });
