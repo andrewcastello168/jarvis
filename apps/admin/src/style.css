@@ -1312,3 +1312,19 @@ h2 {
 .feed-option .failed {
   color: var(--bad);
 }
+
+.callback-url {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.status-list .row:has(.callback-url) {
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .callback-url {
+    flex-basis: 100%;
+    text-align: left;
+    color: var(--muted);
+  }
+}

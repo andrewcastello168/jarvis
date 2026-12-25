@@ -6,5 +6,10 @@
     "build": "tsc && node build.cjs",
     "dev": "pnpm run build && node dev.cjs"
   },
-  "devDependencies": { "typescript": "6.0.3" }
+  "devDependencies": {
+    "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "@vercel/functions": "4.0.8"
+  }
 }
